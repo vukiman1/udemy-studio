@@ -24,6 +24,7 @@ import {
 } from '@videojs/react/icons'
 import type { ReactElement, ReactNode } from 'react'
 import { PlayerCenterState } from './PlayerCenterState'
+import { SeekPreview } from './SeekPreview'
 
 const SHORT_SEEK_SECONDS = 5
 const LONG_SEEK_SECONDS = 10
@@ -66,6 +67,7 @@ export function StudioSkin(props: StudioSkinProps): ReactElement {
               <TimeSlider.Fill className={SLIDER_FILL} />
             </TimeSlider.Track>
             <TimeSlider.Thumb className={SLIDER_THUMB} />
+            <SeekPreview />
           </TimeSlider.Root>
 
           <Controls.Group

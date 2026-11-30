@@ -56,6 +56,9 @@ func (tools *fakeTools) FetchFile(_ context.Context, fileURL, dir, name string) 
 	if strings.HasSuffix(name, vttExtension) && fileURL != brokenCaptionURL {
 		content = vttBody
 	}
+	if fileURL == spriteVTTURL {
+		content = "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nthumb-sprites.jpg#xywh=0,0,160,90\n"
+	}
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), testFileMode); err != nil {
 		return err
 	}

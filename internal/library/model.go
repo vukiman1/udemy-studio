@@ -39,6 +39,7 @@ type Lecture struct {
 	Kind            LectureKind
 	VideoPath       string
 	DurationSeconds int
+	Thumbnails      *ThumbnailFiles
 	ArticlePath     string
 	Subtitles       []SubtitleFile
 	Attachments     []Attachment

@@ -103,7 +103,7 @@ func Course(ctx context.Context, plan udemy.Plan, tools Tools, options Options, 
 func (run *courseDownload) lecture(ctx context.Context, chapterDir string, lecture udemy.LecturePlan) error {
 	run.onEvent(jobs.Event{Kind: jobs.EventLectureStarted, LectureTitle: lecture.Title})
 	failedBefore := len(run.summary.Failed)
-	steps := []func(context.Context, string, udemy.LecturePlan) error{run.mainFile, run.captions, run.assets}
+	steps := []func(context.Context, string, udemy.LecturePlan) error{run.mainFile, run.captions, run.assets, run.thumbnails}
 	for _, step := range steps {
 		if err := step(ctx, chapterDir, lecture); err != nil {
 			return run.abort(ctx, lecture, err)

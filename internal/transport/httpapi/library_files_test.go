@@ -82,3 +82,19 @@ func TestAttachmentDownloadsUnderItsOwnName(t *testing.T) {
 		t.Errorf("status=%d disposition=%q type=%q", result.status, result.header.Get("Content-Disposition"), result.header.Get("Content-Type"))
 	}
 }
+
+func TestSeekPreviewServesOnlyItsOwnTwoFiles(t *testing.T) {
+	files := maps.Clone(libraryFixture)
+	files["course/"+library.ManifestFile] = `{"format": 1, "lectures": [{"udemy_id": 7, "class": "lecture", "chapter_dir": "01 - Intro", "file": "001 Welcome.mp4"}]}`
+	files["course/01 - Intro/thumbnails/7.vtt"] = "WEBVTT"
+	files["course/01 - Intro/thumbnails/7.jpg"] = "jpeg"
+	app := newTestAppWith(t, files)
+	prefix := "/thumbnails/" + app.lectureID(t, 1) + "/"
+	for name, want := range map[string]string{"7.vtt": vttContentType, "7.jpg": spriteContentType} {
+		result := app.do(t, http.MethodGet, prefix+name, nil)
+		if result.status != http.StatusOK || result.header.Get("Content-Type") != want {
+			t.Errorf("%s: status=%d type=%q", name, result.status, result.header.Get("Content-Type"))
+		}
+	}
+	assertProblem(t, app.do(t, http.MethodGet, prefix+"001%20Welcome.mp4", nil), http.StatusNotFound)
+}

@@ -111,7 +111,11 @@ export function VideoPlayer({
               }))
             }}
           >
-            <Video ref={videoRef} src={videoUrl(lecture.id)} playsInline preload="metadata" />
+            <Video ref={videoRef} src={videoUrl(lecture.id)} playsInline preload="metadata">
+              {lecture.thumbnailsUrl !== undefined && (
+                <track kind="metadata" label="thumbnails" src={lecture.thumbnailsUrl} default />
+              )}
+            </Video>
           </StudioSkin>
         </I18nProvider>
       </Player>

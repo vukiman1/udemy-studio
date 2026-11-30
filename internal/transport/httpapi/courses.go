@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"path"
 
 	"github.com/vukiman1/udemy-studio/internal/learning"
 	"github.com/vukiman1/udemy-studio/internal/library"
@@ -109,6 +110,10 @@ func toLectureSummary(lecture library.Lecture, records map[string]progress.Recor
 	}
 	if lecture.DurationSeconds > 0 {
 		summary.DurationSeconds = &lecture.DurationSeconds
+	}
+	if lecture.Thumbnails != nil {
+		thumbnailsURL := thumbnailsPrefix + lecture.ID + "/" + path.Base(lecture.Thumbnails.VTTPath)
+		summary.ThumbnailsUrl = &thumbnailsURL
 	}
 	for _, subtitle := range lecture.Subtitles {
 		summary.SubtitleLanguages = append(summary.SubtitleLanguages, subtitle.Language)

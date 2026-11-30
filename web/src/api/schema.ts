@@ -768,6 +768,8 @@ export interface components {
             hasArticle: boolean;
             /** @description How long the video runs; absent when the course was downloaded without it */
             durationSeconds?: number;
+            /** @description Where the WebVTT behind the seek bar preview is served; absent when none was downloaded */
+            thumbnailsUrl?: string;
             subtitleLanguages: string[];
             attachments: components["schemas"]["Attachment"][];
             progress?: components["schemas"]["LectureProgress"];

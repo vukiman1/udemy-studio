@@ -554,7 +554,10 @@ type LectureSummary struct {
 	Number            int              `json:"number"`
 	Progress          *LectureProgress `json:"progress,omitempty"`
 	SubtitleLanguages []string         `json:"subtitleLanguages"`
-	Title             string           `json:"title"`
+
+	// ThumbnailsUrl Where the WebVTT behind the seek bar preview is served; absent when none was downloaded
+	ThumbnailsUrl *string `json:"thumbnailsUrl,omitempty"`
+	Title         string  `json:"title"`
 }
 
 // LoginStatus defines model for LoginStatus.
