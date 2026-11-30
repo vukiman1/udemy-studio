@@ -54,18 +54,19 @@ type ChapterPlan struct {
 }
 
 type LecturePlan struct {
-	Number          int           `json:"number"`
-	ID              int64         `json:"id"`
-	Class           string        `json:"class"`
-	Title           string        `json:"title"`
-	Kind            LectureKind   `json:"kind"`
-	File            string        `json:"file"`
-	HTMLBody        string        `json:"-"`
-	DurationSeconds int           `json:"-"`
-	Quiz            *QuizInfo     `json:"-"`
-	Video           *VideoChoice  `json:"video,omitempty"`
-	Captions        []CaptionPlan `json:"captions,omitempty"`
-	Assets          []AssetPlan   `json:"assets,omitempty"`
+	Number          int              `json:"number"`
+	ID              int64            `json:"id"`
+	Class           string           `json:"class"`
+	Title           string           `json:"title"`
+	Kind            LectureKind      `json:"kind"`
+	File            string           `json:"file"`
+	HTMLBody        string           `json:"-"`
+	DurationSeconds int              `json:"-"`
+	Thumbnails      *ThumbnailSprite `json:"-"`
+	Quiz            *QuizInfo        `json:"-"`
+	Video           *VideoChoice     `json:"video,omitempty"`
+	Captions        []CaptionPlan    `json:"captions,omitempty"`
+	Assets          []AssetPlan      `json:"assets,omitempty"`
 }
 
 // BuildPlan decides, without downloading anything, which files a course becomes and where each one comes from.
@@ -120,6 +121,7 @@ func (planner lecturePlanner) plan(ctx context.Context, lecture Lecture) (Lectur
 	}
 	if plan.Kind == KindVideo {
 		plan.DurationSeconds = asset.Length
+		plan.Thumbnails = completeSprite(asset.ThumbnailSprite)
 	}
 	if plan.Kind == KindVideo || plan.Kind == KindDRM {
 		plan.Captions = planner.planCaptions(lecture.Title, asset.Captions)
@@ -128,6 +130,13 @@ func (planner lecturePlanner) plan(ctx context.Context, lecture Lecture) (Lectur
 		plan.Assets = assetPlanner{lecture: lecture, warn: planner.warn}.plan(*asset, lecture.Item.SupplementaryAssets)
 	}
 	return plan, nil
+}
+
+func completeSprite(sprite *ThumbnailSprite) *ThumbnailSprite {
+	if sprite == nil || sprite.ImageURL == "" || sprite.VTTURL == "" {
+		return nil
+	}
+	return sprite
 }
 
 func (planner lecturePlanner) planContent(ctx context.Context, plan *LecturePlan, asset Asset) error {

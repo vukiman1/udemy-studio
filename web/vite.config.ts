@@ -13,6 +13,7 @@ export default defineConfig({
       '/media': GO_DEV_SERVER,
       '/articles': GO_DEV_SERVER,
       '/attachments': GO_DEV_SERVER,
+      '/thumbnails': GO_DEV_SERVER,
     },
   },
   test: {

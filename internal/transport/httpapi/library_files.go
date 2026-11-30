@@ -19,6 +19,8 @@ const (
 	articleContentType = "text/html; charset=utf-8"
 	binaryContentType  = "application/octet-stream"
 	coverContentType   = "image/jpeg"
+	spriteContentType  = "image/jpeg"
+	vttContentType     = "text/vtt; charset=utf-8"
 	articleSandboxCSP  = "sandbox; default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:"
 	// A quiz page runs its own inline scripts, still in a sandbox with an opaque origin and nothing it can fetch.
 	quizSandboxCSP  = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:"
@@ -101,6 +103,21 @@ func (files libraryFiles) serveCover(writer http.ResponseWriter, request *http.R
 		return
 	}
 	files.serve(writer, request, course.CoverPath, http.Header{"Content-Type": {coverContentType}})
+}
+
+func (files libraryFiles) serveThumbnails(writer http.ResponseWriter, request *http.Request) {
+	lecture, ok := files.catalog.Current().Lecture(request.PathValue("lectureId"))
+	if ok && lecture.Thumbnails != nil {
+		switch request.PathValue("fileName") {
+		case path.Base(lecture.Thumbnails.VTTPath):
+			files.serve(writer, request, lecture.Thumbnails.VTTPath, http.Header{"Content-Type": {vttContentType}})
+			return
+		case path.Base(lecture.Thumbnails.SpritePath):
+			files.serve(writer, request, lecture.Thumbnails.SpritePath, http.Header{"Content-Type": {spriteContentType}})
+			return
+		}
+	}
+	writeProblem(writer, http.StatusNotFound, "no thumbnails for lecture "+request.PathValue("lectureId"))
 }
 
 func (files libraryFiles) serve(writer http.ResponseWriter, request *http.Request, filePath string, headers http.Header) {
