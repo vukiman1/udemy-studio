@@ -26,10 +26,11 @@ type Manifest struct {
 }
 
 type ManifestLecture struct {
-	UdemyID    int64  `json:"udemy_id"`
-	Class      string `json:"class"`
-	ChapterDir string `json:"chapter_dir"`
-	File       string `json:"file"`
+	UdemyID         int64  `json:"udemy_id"`
+	Class           string `json:"class"`
+	ChapterDir      string `json:"chapter_dir"`
+	File            string `json:"file"`
+	DurationSeconds int    `json:"duration_seconds,omitempty"`
 }
 
 func readManifest(downloads fs.FS, courseDir string) (Manifest, error) {

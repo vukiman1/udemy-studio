@@ -91,7 +91,7 @@ func (tools *fakeTools) QuizAssessments(_ context.Context, quizID int64) ([]pyjs
 
 func samplePlan() udemy.Plan {
 	videoLecture := udemy.LecturePlan{
-		Number: 1, ID: 101, Title: "001 Welcome", Kind: udemy.KindVideo, File: "001 Welcome.mp4",
+		Number: 1, ID: 101, Title: "001 Welcome", Kind: udemy.KindVideo, File: "001 Welcome.mp4", DurationSeconds: 347,
 		Video:    &udemy.VideoChoice{Type: udemy.SourceMP4, URL: "https://cdn.example/welcome.mp4"},
 		Captions: []udemy.CaptionPlan{{Language: "en", URL: "https://cdn.example/en.vtt", File: "001 Welcome_en.vtt", SRTFile: "001 Welcome_en.srt"}},
 		Assets: []udemy.AssetPlan{
@@ -269,6 +269,25 @@ func TestLibraryKeysDownloadedLecturesByTheirUdemyID(t *testing.T) {
 	renames := scanned.KeyRenames()
 	if renames["backend-basics/01 - Intro/001 Welcome"] != "udemy-lecture:101" {
 		t.Errorf("KeyRenames = %v, want the path key of Welcome moved to its id", renames)
+	}
+}
+
+func TestLibraryShowsHowLongADownloadedVideoRuns(t *testing.T) {
+	outputDir := t.TempDir()
+	if _, _, err := runCourse(t, t.Context(), samplePlan(), &fakeTools{}, outputDir); err != nil {
+		t.Fatalf("Course: %v", err)
+	}
+	scanned, err := library.Scan(os.DirFS(outputDir))
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	durations := map[string]int{}
+	for _, lecture := range scanned.Courses[0].Chapters[0].Lectures {
+		durations[lecture.Title] = lecture.DurationSeconds
+	}
+	want := map[string]int{"Welcome": 347, "Deep dive": 0, "Notes 🚀": 0}
+	if diff := cmp.Diff(want, durations); diff != "" {
+		t.Errorf("durations (-want +got):\n%s", diff)
 	}
 }
 

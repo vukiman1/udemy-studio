@@ -543,7 +543,10 @@ type LectureProgress struct {
 
 // LectureSummary defines model for LectureSummary.
 type LectureSummary struct {
-	Attachments       []Attachment     `json:"attachments"`
+	Attachments []Attachment `json:"attachments"`
+
+	// DurationSeconds How long the video runs; absent when the course was downloaded without it
+	DurationSeconds   *int             `json:"durationSeconds,omitempty"`
 	HasArticle        bool             `json:"hasArticle"`
 	HasVideo          bool             `json:"hasVideo"`
 	Id                string           `json:"id"`

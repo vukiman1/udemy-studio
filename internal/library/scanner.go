@@ -85,6 +85,7 @@ func scanChapter(downloads fs.FS, chapterDir string, entries map[string]Manifest
 		lecture := buildLecture(lectureGroup{chapterDir: chapterDir, prefix: prefix, names: groupNames}, number)
 		lecture.Key, lecture.PathKey = lectureKeys(lecture, path.Join(chapterDir, prefix+lecture.Title), entries)
 		lecture.Kind = lectureKind(lecture, entries)
+		lecture.DurationSeconds = entries[lecture.VideoPath].DurationSeconds
 		lecture.ID = shortID("lecture", lecture.Key)
 		for position := range lecture.Attachments {
 			lecture.Attachments[position].ID = shortID("attachment", lecture.Attachments[position].Path)

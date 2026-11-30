@@ -25,6 +25,7 @@ type Asset struct {
 	AssetType   string `json:"asset_type"`
 	Filename    string `json:"filename"`
 	Body        string `json:"body"`
+	Length      int    `json:"length"`
 	ExternalURL string `json:"external_url"`
 	// nil means Udemy sent no stream_urls (DRM or HTML), an empty non-nil map means an HTML lecture.
 	StreamURLs   map[string][]VideoSource `json:"stream_urls"`

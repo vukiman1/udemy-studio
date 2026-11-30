@@ -107,6 +107,9 @@ func toLectureSummary(lecture library.Lecture, records map[string]progress.Recor
 		SubtitleLanguages: make([]string, 0, len(lecture.Subtitles)),
 		Attachments:       make([]gen.Attachment, 0, len(lecture.Attachments)),
 	}
+	if lecture.DurationSeconds > 0 {
+		summary.DurationSeconds = &lecture.DurationSeconds
+	}
 	for _, subtitle := range lecture.Subtitles {
 		summary.SubtitleLanguages = append(summary.SubtitleLanguages, subtitle.Language)
 	}

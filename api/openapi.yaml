@@ -1088,6 +1088,9 @@ components:
           type: boolean
         hasArticle:
           type: boolean
+        durationSeconds:
+          type: integer
+          description: How long the video runs; absent when the course was downloaded without it
         subtitleLanguages:
           type: array
           items:
