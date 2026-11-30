@@ -54,17 +54,18 @@ type ChapterPlan struct {
 }
 
 type LecturePlan struct {
-	Number   int           `json:"number"`
-	ID       int64         `json:"id"`
-	Class    string        `json:"class"`
-	Title    string        `json:"title"`
-	Kind     LectureKind   `json:"kind"`
-	File     string        `json:"file"`
-	HTMLBody string        `json:"-"`
-	Quiz     *QuizInfo     `json:"-"`
-	Video    *VideoChoice  `json:"video,omitempty"`
-	Captions []CaptionPlan `json:"captions,omitempty"`
-	Assets   []AssetPlan   `json:"assets,omitempty"`
+	Number          int           `json:"number"`
+	ID              int64         `json:"id"`
+	Class           string        `json:"class"`
+	Title           string        `json:"title"`
+	Kind            LectureKind   `json:"kind"`
+	File            string        `json:"file"`
+	HTMLBody        string        `json:"-"`
+	DurationSeconds int           `json:"-"`
+	Quiz            *QuizInfo     `json:"-"`
+	Video           *VideoChoice  `json:"video,omitempty"`
+	Captions        []CaptionPlan `json:"captions,omitempty"`
+	Assets          []AssetPlan   `json:"assets,omitempty"`
 }
 
 // BuildPlan decides, without downloading anything, which files a course becomes and where each one comes from.
@@ -116,6 +117,9 @@ func (planner lecturePlanner) plan(ctx context.Context, lecture Lecture) (Lectur
 	}
 	if err := planner.planContent(ctx, &plan, *asset); err != nil {
 		return LecturePlan{}, err
+	}
+	if plan.Kind == KindVideo {
+		plan.DurationSeconds = asset.Length
 	}
 	if plan.Kind == KindVideo || plan.Kind == KindDRM {
 		plan.Captions = planner.planCaptions(lecture.Title, asset.Captions)

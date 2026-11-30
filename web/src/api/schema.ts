@@ -766,6 +766,8 @@ export interface components {
             kind: components["schemas"]["LectureKind"];
             hasVideo: boolean;
             hasArticle: boolean;
+            /** @description How long the video runs; absent when the course was downloaded without it */
+            durationSeconds?: number;
             subtitleLanguages: string[];
             attachments: components["schemas"]["Attachment"][];
             progress?: components["schemas"]["LectureProgress"];
