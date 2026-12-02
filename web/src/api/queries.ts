@@ -34,6 +34,8 @@ export const QUERY_KEYS = {
   loginStatus: ['login-status'],
   pastedLogins: ['pasted-logins'],
   jobs: ['jobs'],
+  savedCourses: ['saved-courses'],
+  coursePreview: (savedCourseId: number) => ['course-preview', savedCourseId],
   search: (query: string) => ['search', query],
   history: ['history'],
   notes: (lectureId: string) => ['notes', lectureId],

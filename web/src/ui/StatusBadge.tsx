@@ -3,12 +3,16 @@ import type { ReactElement, ReactNode } from 'react'
 export enum StatusTone {
   Success = 'success',
   Danger = 'danger',
+  Accent = 'accent',
+  Neutral = 'neutral',
 }
 
 const TONE_CLASSES: Readonly<Record<StatusTone, { readonly badge: string; readonly dot: string }>> =
   {
     [StatusTone.Success]: { badge: 'bg-success-soft text-success', dot: 'bg-success' },
     [StatusTone.Danger]: { badge: 'bg-danger-soft text-danger', dot: 'bg-danger' },
+    [StatusTone.Accent]: { badge: 'bg-accent/20 text-accent-soft', dot: 'bg-accent' },
+    [StatusTone.Neutral]: { badge: 'bg-button text-muted', dot: 'bg-muted' },
   }
 
 interface StatusBadgeProps {

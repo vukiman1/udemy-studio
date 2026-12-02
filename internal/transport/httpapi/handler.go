@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/vukiman1/udemy-studio/internal/download"
 	"github.com/vukiman1/udemy-studio/internal/jobs"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/llm"
@@ -14,6 +15,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/objectstore"
 	"github.com/vukiman1/udemy-studio/internal/progress"
 	"github.com/vukiman1/udemy-studio/internal/publish"
+	"github.com/vukiman1/udemy-studio/internal/savedcourse"
 	"github.com/vukiman1/udemy-studio/internal/search"
 	"github.com/vukiman1/udemy-studio/internal/transcode"
 	"github.com/vukiman1/udemy-studio/internal/translate"
@@ -22,6 +24,10 @@ import (
 
 type MediaLinks interface {
 	Link(ctx context.Context, filePath, contentDisposition string) (string, error)
+}
+
+type CoursePreviewer interface {
+	Preview(ctx context.Context, courseURL string) (download.Preview, error)
 }
 
 type Deps struct {
@@ -43,7 +49,10 @@ type Deps struct {
 	Publish     *publish.Service
 	Login       *login.Service
 	Jobs        *jobs.Manager
-	Logger      *slog.Logger
+	// Previewer and SavedCourses are nil with Jobs, when downloads cannot run.
+	Previewer    CoursePreviewer
+	SavedCourses *savedcourse.Service
+	Logger       *slog.Logger
 	// PublicHosts are the lowercase hostnames the app is also reached by, such as a tunnel's, besides localhost and IPs.
 	PublicHosts []string
 }

@@ -29,6 +29,14 @@ func (ref CourseRef) Host() string {
 	return ref.Portal + udemyHostSuffix
 }
 
+func (ref CourseRef) URL() string {
+	draft := ""
+	if ref.IsDraft {
+		draft = "/" + draftPathPart
+	}
+	return "https://" + ref.Host() + "/" + coursePathPart + draft + "/" + ref.Slug + "/"
+}
+
 // ParseCourseURL splits https://<portal>.udemy.com/course/<slug-or-id>/... into its portal and slug.
 func ParseCourseURL(raw string) (CourseRef, error) {
 	parsed, err := url.Parse(raw)

@@ -53,6 +53,13 @@ type Note struct {
 	UpdatedAt  string
 }
 
+type SavedCourse struct {
+	ID        int64
+	CourseUrl string
+	Title     string
+	CreatedAt string
+}
+
 type Setting struct {
 	Key   string
 	Value string
