@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/vukiman1/udemy-studio/internal/jobs"
 	"github.com/vukiman1/udemy-studio/internal/platform/pyjson"
@@ -63,6 +65,7 @@ type courseDownload struct {
 	logger  *slog.Logger
 	onEvent func(jobs.Event)
 	summary Summary
+	causes  []error
 }
 
 // Course downloads every selected lecture of the plan; a lecture that fails is recorded and the next one starts.
@@ -115,6 +118,7 @@ func (run *courseDownload) lecture(ctx context.Context, chapter udemy.ChapterPla
 	if len(run.summary.Failed) > failedBefore {
 		failed := withKind(at, jobs.EventLectureFailed)
 		failed.Failures = run.summary.Failed[failedBefore:]
+		failed.Reason, failed.IsRetryable = describeCauses(run.causes[failedBefore:])
 		run.onEvent(failed)
 		return nil
 	}
@@ -129,6 +133,7 @@ func (run *courseDownload) abort(ctx context.Context, at jobs.Event, err error) 
 	}
 	failed := withKind(at, jobs.EventLectureFailed)
 	failed.Failures = []string{fmt.Sprintf("%s (%v)", at.LectureTitle, err)}
+	failed.Reason, failed.IsRetryable = describeCauses([]error{err})
 	run.onEvent(failed)
 	return fmt.Errorf("download %s: %w", at.LectureTitle, err)
 }
@@ -144,6 +149,7 @@ func (run *courseDownload) recordFailure(ctx context.Context, failure string, er
 	}
 	run.logger.Warn("download failed", "item", failure, "err", err)
 	run.summary.Failed = append(run.summary.Failed, failure)
+	run.causes = append(run.causes, err)
 	return nil
 }
 
@@ -172,4 +178,19 @@ func isDownloaded(path string) bool {
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+var permanentFailures = []error{errDRMUnsupported, errNoMedia, errNoVideoSource}
+
+// describeCauses names what went wrong in a lecture; trying again can only help when none of it is permanent.
+func describeCauses(causes []error) (string, bool) {
+	messages := make([]string, len(causes))
+	isRetryable := true
+	for position, cause := range causes {
+		messages[position] = cause.Error()
+		if slices.ContainsFunc(permanentFailures, func(permanent error) bool { return errors.Is(cause, permanent) }) {
+			isRetryable = false
+		}
+	}
+	return strings.Join(messages, "; "), isRetryable
 }

@@ -1243,6 +1243,10 @@ export interface components {
             seconds?: number;
             /** @description pending, active, done, skipped or failed */
             state: string;
+            /** @description Why a failed lecture failed */
+            reason?: string;
+            /** @description False when trying again cannot help, such as DRM-protected video */
+            isRetryable?: boolean;
         };
         PastedLoginCheck: {
             isLive: boolean;

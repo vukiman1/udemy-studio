@@ -1979,6 +1979,12 @@ components:
         state:
           type: string
           description: pending, active, done, skipped or failed
+        reason:
+          type: string
+          description: Why a failed lecture failed
+        isRetryable:
+          type: boolean
+          description: False when trying again cannot help, such as DRM-protected video
 
     PastedLoginCheck:
       type: object

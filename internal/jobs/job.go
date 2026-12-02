@@ -133,6 +133,9 @@ type Event struct {
 	// WasComplete marks a lecture the download found with every file on disk.
 	WasComplete bool
 	Failures    []string
+	// Reason says why a lecture failed; IsRetryable is false when trying again cannot help.
+	Reason      string
+	IsRetryable bool
 }
 
 func (job *Job) apply(event Event) {

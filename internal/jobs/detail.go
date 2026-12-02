@@ -18,10 +18,12 @@ const (
 )
 
 type DetailLecture struct {
-	Number  int
-	Title   string
-	Seconds int
-	State   LectureState
+	Number      int
+	Title       string
+	Seconds     int
+	State       LectureState
+	Reason      string
+	IsRetryable bool
 }
 
 type DetailChapter struct {
@@ -76,6 +78,9 @@ func (detail *Detail) set(event Event, state LectureState) {
 		for lecturePosition := range chapter.Lectures {
 			if chapter.Lectures[lecturePosition].Number == event.LectureNumber {
 				chapter.Lectures[lecturePosition].State = state
+				if state == LectureFailed {
+					chapter.Lectures[lecturePosition].Reason, chapter.Lectures[lecturePosition].IsRetryable = event.Reason, event.IsRetryable
+				}
 				return
 			}
 		}
