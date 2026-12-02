@@ -126,7 +126,7 @@ func (service *Service) Start(ctx context.Context, courseID string, chapters []s
 	if service.isRemoving {
 		return Run{}, fmt.Errorf("%w: removing the course from storage", ErrBusy)
 	}
-	service.run = &Run{CourseID: courseID, Title: plan.Course.Title, State: StateRunning, TotalFiles: len(selection.Files), TotalBytes: selection.TotalBytes}
+	service.run = &Run{CourseID: courseID, Title: plan.Course.Title, State: StateRunning, TotalFiles: len(selection.Files), TotalBytes: selection.PendingBytes}
 	service.done = make(chan struct{})
 	service.requests <- pushRequest{run: service.run, plan: plan, selection: selection, bucket: bucket}
 	return *service.run, nil
@@ -307,7 +307,7 @@ func splitByWanted(listed []objectstore.Object, courseDir string, files []course
 func (service *Service) send(ctx context.Context, bucket objectstore.Bucket, courseDir string, file courseFile, remote map[string]objectstore.Object) error {
 	key := ObjectKey(courseDir, file.Path)
 	if existing, found := remote[key]; found && isUpToDate(existing, file) {
-		service.update(func(run *Run) { run.SkippedFiles++; run.SentBytes += file.SizeBytes })
+		service.update(func(run *Run) { run.SkippedFiles++ })
 		return nil
 	}
 	service.update(func(run *Run) { run.CurrentFile = file.Path })

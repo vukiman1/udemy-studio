@@ -222,6 +222,9 @@ func TestPublishingAgainSendsNothingThatIsAlreadyThere(t *testing.T) {
 	if run.State != StateDone || run.SentFiles != 0 || run.SkippedFiles != firstFileCount {
 		t.Errorf("run = %+v, want nothing sent and %d skipped", run, firstFileCount)
 	}
+	if run.TotalBytes != 0 || run.SentBytes != 0 {
+		t.Errorf("run bytes = %d of %d, want nothing to send", run.SentBytes, run.TotalBytes)
+	}
 }
 
 func TestAFailedRepublishKeepsThePublishedIndex(t *testing.T) {

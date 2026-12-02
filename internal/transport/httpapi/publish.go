@@ -144,7 +144,7 @@ func toPublishRun(run publish.Run) gen.PublishRun {
 func toPublishChapters(chapters []publish.ChapterPlan) []gen.PublishChapter {
 	converted := make([]gen.PublishChapter, len(chapters))
 	for position, chapter := range chapters {
-		converted[position] = gen.PublishChapter{Dir: chapter.Dir, Files: chapter.Files, SizeBytes: chapter.SizeBytes, Published: chapter.IsPublished, Changed: chapter.HasChanges}
+		converted[position] = gen.PublishChapter{Dir: chapter.Dir, Files: chapter.Files, SizeBytes: chapter.SizeBytes, PendingBytes: chapter.PendingBytes, Published: chapter.IsPublished, Changed: chapter.HasChanges}
 	}
 	return converted
 }
