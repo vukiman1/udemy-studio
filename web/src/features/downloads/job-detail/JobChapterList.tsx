@@ -7,6 +7,7 @@ import { FINISHED_STATES, LECTURE_STATE, isChapterOpen } from './lecture-state'
 
 interface JobChapterListProps {
   readonly detail: JobDetail
+  readonly courseUrl: string
   readonly retryQueued: ReadonlySet<number>
   readonly retryingChapter: number | undefined
   readonly onRetry: (chapterIndex: number) => void
@@ -14,6 +15,7 @@ interface JobChapterListProps {
 
 export function JobChapterList({
   detail,
+  courseUrl,
   retryQueued,
   retryingChapter,
   onRetry,
@@ -55,6 +57,7 @@ export function JobChapterList({
                   <JobLectureRow
                     key={lecture.number}
                     lecture={lecture}
+                    courseUrl={courseUrl}
                     isRetryQueued={retryQueued.has(chapter.index)}
                     isRetrying={retryingChapter === chapter.index}
                     onRetry={() => {
