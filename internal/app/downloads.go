@@ -13,6 +13,8 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/jobs"
 	"github.com/vukiman1/udemy-studio/internal/login"
 	"github.com/vukiman1/udemy-studio/internal/platform/sealedbox"
+	"github.com/vukiman1/udemy-studio/internal/savedcourse"
+	"github.com/vukiman1/udemy-studio/internal/transport/httpapi"
 )
 
 const jobLogsDirName = "job-logs"
@@ -40,8 +42,10 @@ func (options DownloadOptions) canFindTools(logger *slog.Logger) bool {
 }
 
 type downloads struct {
-	login *login.Service
-	jobs  *jobs.Manager
+	login        *login.Service
+	jobs         *jobs.Manager
+	previewer    *coursePreviewer
+	savedCourses *savedcourse.Service
 }
 
 func newDownloads(ctx context.Context, config DownloadOptions, dataDir string, database *sql.DB, box *sealedbox.Box, onDownloaded func(context.Context) error, logger *slog.Logger) (downloads, error) {
@@ -72,7 +76,9 @@ func newDownloads(ctx context.Context, config DownloadOptions, dataDir string, d
 		return downloads{}, fmt.Errorf("restore download jobs: %w", err)
 	}
 	logger.Info("downloads enabled", "output", config.OutputDir)
-	return downloads{login: loginService, jobs: manager}, nil
+	previewer := &coursePreviewer{login: loginService, outputDir: config.OutputDir, captionLanguage: config.CaptionLanguage, logger: logger}
+	saved := savedcourse.NewService(sqlite.NewSavedCourseStore(database), time.Now)
+	return downloads{login: loginService, jobs: manager, previewer: previewer, savedCourses: saved}, nil
 }
 
 func (configured downloads) workers() []func(context.Context) error {
@@ -80,4 +86,12 @@ func (configured downloads) workers() []func(context.Context) error {
 		return nil
 	}
 	return []func(context.Context) error{configured.jobs.Run}
+}
+
+// coursePreviewer is a nil interface, not a nil pointer inside one, when downloads are off.
+func (configured downloads) coursePreviewer() httpapi.CoursePreviewer {
+	if configured.previewer == nil {
+		return nil
+	}
+	return configured.previewer
 }

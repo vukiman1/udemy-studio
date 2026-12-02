@@ -679,6 +679,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/saved-courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course links saved for downloading, newest first */
+        get: operations["listSavedCourses"];
+        put?: never;
+        /** Save a course link */
+        post: operations["addSavedCourse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-courses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Point a saved course at another link */
+        put: operations["changeSavedCourseUrl"];
+        post?: never;
+        /** Forget a saved course; downloaded files stay */
+        delete: operations["deleteSavedCourse"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-courses/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Udemy what downloading the course would fetch, without downloading anything */
+        post: operations["previewSavedCourse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -1123,6 +1178,39 @@ export interface components {
             preview: string;
             /** Format: date-time */
             savedAt: string;
+        };
+        SavedCourse: {
+            /** Format: int64 */
+            id: number;
+            courseUrl: string;
+            /** @description Known once the course has been previewed */
+            title?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SavedCourseDraft: {
+            courseUrl: string;
+        };
+        CoursePreview: {
+            title: string;
+            chapters: components["schemas"]["ChapterPreview"][];
+            warnings: string[];
+        };
+        ChapterPreview: {
+            index: number;
+            dir: string;
+            lectures: components["schemas"]["LecturePreview"][];
+        };
+        LecturePreview: {
+            number: number;
+            title: string;
+            /** @description The lecture's media, such as video, html or quiz */
+            kind: string;
+            durationSeconds?: number;
+            /** @description Everything the lecture needs is on disk, so a download skips it */
+            isPresent: boolean;
+            /** @description False for lectures a download skips or can only report as failed, such as practice and DRM */
+            isDownloadable: boolean;
         };
         PastedLoginCheck: {
             isLive: boolean;
@@ -2471,6 +2559,132 @@ export interface operations {
                     "application/json": components["schemas"]["PastedLoginCheck"];
                 };
             };
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["ProviderUnreachable"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    listSavedCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved courses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCourse"][];
+                };
+            };
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    addSavedCourse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedCourseDraft"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCourse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    changeSavedCourseUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedCourseDraft"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCourse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    deleteSavedCourse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    previewSavedCourse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The course's chapters and lectures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
             502: components["responses"]["ProviderUnreachable"];
             503: components["responses"]["DownloadsUnavailable"];
