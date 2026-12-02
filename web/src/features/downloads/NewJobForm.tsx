@@ -1,12 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactElement } from 'react'
-import { Download } from 'lucide-react'
-import { createJob } from '../../api/download-queries'
+import { Download, FolderDown } from 'lucide-react'
+import { createJob, useLoginStatus, usePastedLogins } from '../../api/download-queries'
 import { QUERY_KEYS } from '../../api/queries'
 import type { Job } from '../../api/types'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { TEXT_FIELD } from '../../ui/text-field'
 import { upsertJob } from './job-list'
+import { courseHost, describeLoginSource, resolveLoginSource } from './login-source'
 
 const COURSE_URL_PLACEHOLDER = 'https://<portal>.udemy.com/course/<course-slug>/'
 
@@ -14,6 +15,16 @@ export function NewJobForm(): ReactElement {
   const queryClient = useQueryClient()
   const [courseUrl, setCourseUrl] = useState('')
   const [chapters, setChapters] = useState('')
+  const pastedLogins = usePastedLogins()
+  const loginStatus = useLoginStatus()
+  const host = courseHost(courseUrl)
+  const loginNote =
+    host === undefined
+      ? undefined
+      : describeLoginSource(
+          host,
+          resolveLoginSource(host, pastedLogins.data ?? [], loginStatus.data),
+        )
   const submit = useMutation({
     mutationFn: createJob,
     onSuccess: (job) => {
@@ -39,7 +50,10 @@ export function NewJobForm(): ReactElement {
         submitForm()
       }}
     >
-      <h2 className="text-base font-semibold">New download</h2>
+      <h2 className="flex items-center gap-2 text-base font-semibold">
+        <FolderDown className="size-[18px] text-muted" aria-hidden="true" />
+        New download
+      </h2>
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid min-w-64 flex-1 gap-2 text-sm font-semibold">
           Course link
@@ -75,6 +89,7 @@ export function NewJobForm(): ReactElement {
           Download
         </Button>
       </div>
+      {loginNote !== undefined && <p className="text-[13px] text-muted">{loginNote}</p>}
       {submit.isError && (
         <p className="text-[13px] text-danger" role="alert">
           {submit.error.message}

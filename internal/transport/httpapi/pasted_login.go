@@ -50,6 +50,23 @@ func (server apiServer) ForgetPastedLogin(ctx context.Context, request gen.Forge
 	return gen.ForgetPastedLogin204Response{}, nil
 }
 
+func (server apiServer) CheckPastedLogin(ctx context.Context, request gen.CheckPastedLoginRequestObject) (gen.CheckPastedLoginResponseObject, error) {
+	if server.deps.Login == nil {
+		return gen.CheckPastedLogin503ApplicationProblemPlusJSONResponse{DownloadsUnavailableApplicationProblemPlusJSONResponse: downloadsUnavailable()}, nil
+	}
+	isLive, err := server.deps.Login.CheckPastedLogin(ctx, request.Host)
+	switch {
+	case err == nil:
+		return gen.CheckPastedLogin200JSONResponse{IsLive: isLive}, nil
+	case errors.Is(err, login.ErrNoPastedLogin):
+		return gen.CheckPastedLogin404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+	case errors.Is(err, login.ErrPortalUnreachable):
+		return gen.CheckPastedLogin502ApplicationProblemPlusJSONResponse{ProviderUnreachableApplicationProblemPlusJSONResponse: providerUnreachable(err)}, nil
+	default:
+		return nil, err
+	}
+}
+
 func toPastedLogin(saved login.PastedLogin) gen.PastedLogin {
-	return gen.PastedLogin{Host: saved.Host, UserName: saved.UserName, SavedAt: saved.SavedAt}
+	return gen.PastedLogin{Host: saved.Host, UserName: saved.UserName, Preview: saved.Preview, SavedAt: saved.SavedAt}
 }

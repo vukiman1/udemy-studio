@@ -66,7 +66,7 @@ function HistoryCard({ entry }: HistoryCardProps): ReactElement {
           variant={ButtonVariant.Ghost}
           size={ButtonSize.Large}
           icon={ArrowRight}
-          className="max-md:-mr-5"
+          className="max-md:-mr-4"
         >
           Continue
         </Button>

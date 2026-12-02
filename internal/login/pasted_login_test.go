@@ -79,3 +79,50 @@ func TestPastedTokensThatCannotBeOpenedCanBePastedAgain(t *testing.T) {
 		t.Errorf("SavePastedLogin over unreadable tokens: %v", err)
 	}
 }
+
+func TestASavedTokenIsShownOnlyAsItsEdges(t *testing.T) {
+	service, _ := newService("")
+	saved, err := service.SavePastedLogin(t.Context(), "acme.udemy.com", acceptedToken)
+	if err != nil {
+		t.Fatalf("SavePastedLogin: %v", err)
+	}
+	if want := acceptedToken[:4] + tokenPreviewMask + acceptedToken[len(acceptedToken)-4:]; saved.Preview != want {
+		t.Errorf("Preview = %q; want %q", saved.Preview, want)
+	}
+	if short := tokenPreview("tiny"); short != tokenPreviewMask {
+		t.Errorf("tokenPreview of a short value = %q; want only the mask", short)
+	}
+}
+
+func TestACheckSeparatesALiveTokenFromARefusedOne(t *testing.T) {
+	service, _ := newService("")
+	if _, err := service.SavePastedLogin(t.Context(), "acme.udemy.com", acceptedToken); err != nil {
+		t.Fatalf("SavePastedLogin: %v", err)
+	}
+	if isLive, err := service.CheckPastedLogin(t.Context(), "acme.udemy.com"); err != nil || !isLive {
+		t.Errorf("CheckPastedLogin of a live token = %v, %v; want live", isLive, err)
+	}
+	service.checker = refusingChecker{}
+	if isLive, err := service.CheckPastedLogin(t.Context(), "acme.udemy.com"); err != nil || isLive {
+		t.Errorf("CheckPastedLogin of an expired token = %v, %v; want not live and no error", isLive, err)
+	}
+	service.checker = offlineChecker{}
+	if _, err := service.CheckPastedLogin(t.Context(), "acme.udemy.com"); !errors.Is(err, ErrPortalUnreachable) {
+		t.Errorf("CheckPastedLogin while offline = %v; want ErrPortalUnreachable", err)
+	}
+	if _, err := service.CheckPastedLogin(t.Context(), "other.udemy.com"); !errors.Is(err, ErrNoPastedLogin) {
+		t.Errorf("CheckPastedLogin of an unsaved portal = %v; want ErrNoPastedLogin", err)
+	}
+}
+
+type refusingChecker struct{}
+
+func (refusingChecker) UserName(context.Context, string, secret.Secret) (string, error) {
+	return "", ErrTokenRejected
+}
+
+type offlineChecker struct{}
+
+func (offlineChecker) UserName(context.Context, string, secret.Secret) (string, error) {
+	return "", errors.New("connection refused")
+}

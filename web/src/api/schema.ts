@@ -662,6 +662,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/downloads/tokens/{host}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the portal whether the token saved for it is still accepted */
+        post: operations["checkPastedLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -1102,8 +1119,13 @@ export interface components {
             host: string;
             /** @description The account the token logs in as, as the portal names it */
             userName: string;
+            /** @description The token with its middle hidden */
+            preview: string;
             /** Format: date-time */
             savedAt: string;
+        };
+        PastedLoginCheck: {
+            isLive: boolean;
         };
         PastedLoginDraft: {
             /** @description The portal's host, or any URL on it */
@@ -2426,6 +2448,31 @@ export interface operations {
                 };
                 content?: never;
             };
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    checkPastedLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The portal answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastedLoginCheck"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["ProviderUnreachable"];
             503: components["responses"]["DownloadsUnavailable"];
         };
     };

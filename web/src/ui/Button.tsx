@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react'
+import { LoaderCircle, type LucideIcon } from 'lucide-react'
 import type { ButtonHTMLAttributes, ReactElement } from 'react'
 import { Link, type LinkProps } from 'react-router'
 
@@ -25,8 +25,10 @@ const VARIANT_CLASSES: Readonly<Record<ButtonVariant, string>> = {
 const SIZE_CLASSES: Readonly<Record<ButtonSize, string>> = {
   [ButtonSize.Small]: 'h-8 gap-1.5 rounded-lg px-3 text-xs [&_svg]:size-3.5',
   [ButtonSize.Medium]: 'h-[42px] gap-[7px] rounded-[10px] px-4 text-[13px] [&_svg]:size-[18px]',
-  [ButtonSize.Large]: 'h-12 gap-2 rounded-xl px-5 text-[15px] [&_svg]:size-[18px]',
+  [ButtonSize.Large]: 'h-9 gap-1.5 rounded-lg px-4 text-[13px] [&_svg]:size-4',
 }
+
+const SPIN_ICON_CLASS = '[&_svg]:animate-spin'
 
 function buttonClass(variant: ButtonVariant, size: ButtonSize): string {
   return `inline-flex shrink-0 items-center justify-center font-semibold whitespace-nowrap transition-[translate,scale,background-color,filter] duration-200 ease-soft motion-safe:not-disabled:hover:-translate-y-0.5 motion-safe:not-disabled:active:translate-y-0 motion-safe:not-disabled:active:scale-[0.97] ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]}`
@@ -36,6 +38,7 @@ interface ButtonLook {
   readonly variant?: ButtonVariant
   readonly size?: ButtonSize
   readonly icon?: LucideIcon
+  readonly isLoading?: boolean
 }
 
 type ActionButtonProps = ButtonLook & ButtonHTMLAttributes<HTMLButtonElement>
@@ -47,12 +50,15 @@ type ButtonProps = ActionButtonProps | LinkButtonProps
 export function Button({
   variant = ButtonVariant.Secondary,
   size = ButtonSize.Medium,
-  icon: Icon,
+  icon,
+  isLoading = false,
   className = '',
   children,
   ...target
 }: ButtonProps): ReactElement {
-  const classes = `${buttonClass(variant, size)} ${className}`
+  const Icon = isLoading ? LoaderCircle : icon
+  const spin = isLoading ? SPIN_ICON_CLASS : ''
+  const classes = `${buttonClass(variant, size)} ${spin} ${className}`
   const content = (
     <>
       {Icon !== undefined && <Icon aria-hidden="true" />}

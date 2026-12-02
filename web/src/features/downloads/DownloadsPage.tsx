@@ -1,11 +1,11 @@
 import type { ReactElement } from 'react'
-import { Download } from 'lucide-react'
+import { Download, UserRound } from 'lucide-react'
 import { DOWNLOADS_UNAVAILABLE_STATUS, useJobs } from '../../api/download-queries'
 import { ApiRequestError } from '../../api/queries'
 import { EmptyState } from '../../ui/EmptyState'
 import { JobCard } from './JobCard'
 import { NewJobForm } from './NewJobForm'
-import { PastedLogins } from './PastedLogins'
+import { PastedLogins } from './pasted-logins/PastedLogins'
 import { ProfilePicker } from './ProfilePicker'
 import { useJobEvents } from './use-job-events'
 
@@ -30,7 +30,11 @@ export function DownloadsPage(): ReactElement {
             className="grid gap-4 rounded-[20px] bg-card p-6"
             aria-labelledby="udemy-account-title"
           >
-            <h2 id="udemy-account-title" className="text-base font-semibold">
+            <h2
+              id="udemy-account-title"
+              className="flex items-center gap-2 text-base font-semibold"
+            >
+              <UserRound className="size-[18px] text-muted" aria-hidden="true" />
               Udemy account
             </h2>
             <ProfilePicker />
