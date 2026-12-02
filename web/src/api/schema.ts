@@ -1238,11 +1238,20 @@ export interface components {
             lectures: components["schemas"]["JobDetailLecture"][];
         };
         JobDetailLecture: {
+            /**
+             * Format: int64
+             * @description Udemy lecture id
+             */
+            id: number;
             number: number;
             title: string;
             seconds?: number;
             /** @description pending, active, done, skipped or failed */
             state: string;
+            /** @description Why a failed lecture failed */
+            reason?: string;
+            /** @description False when trying again cannot help, such as DRM-protected video */
+            isRetryable?: boolean;
         };
         PastedLoginCheck: {
             isLive: boolean;

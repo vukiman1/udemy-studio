@@ -87,7 +87,7 @@ func (filter ChapterFilter) schedule(courseDir string, plan udemy.Plan) ([]jobs.
 			chapterDir := filepath.Join(courseDir, chapter.Dir)
 			isComplete := isLectureComplete(chapterDir, lecture)
 			pendingSeconds += videoSecondsToFetch(chapterDir, lecture)
-			scheduled.Lectures = append(scheduled.Lectures, jobs.PlannedLecture{Number: lecture.Number, Title: lecture.Title, Seconds: lecture.DurationSeconds, IsComplete: isComplete})
+			scheduled.Lectures = append(scheduled.Lectures, jobs.PlannedLecture{ID: lecture.ID, Number: lecture.Number, Title: lecture.Title, Seconds: lecture.DurationSeconds, IsComplete: isComplete})
 		}
 		planned = append(planned, scheduled)
 	}

@@ -101,10 +101,12 @@ const (
 	EventLectureStarted EventKind = "lecture_started"
 	EventLectureDone    EventKind = "lecture_done"
 	EventLectureFailed  EventKind = "lecture_failed"
+	EventChapterDone    EventKind = "chapter_done"
 	EventSummary        EventKind = "summary"
 )
 
 type PlannedLecture struct {
+	ID         int64
 	Number     int
 	Title      string
 	Seconds    int
@@ -132,6 +134,9 @@ type Event struct {
 	// WasComplete marks a lecture the download found with every file on disk.
 	WasComplete bool
 	Failures    []string
+	// Reason says why a lecture failed; IsRetryable is false when trying again cannot help.
+	Reason      string
+	IsRetryable bool
 }
 
 func (job *Job) apply(event Event) {
@@ -149,6 +154,7 @@ func (job *Job) apply(event Event) {
 		job.Progress.FinishedCount++
 		job.Progress.CurrentLecture = ""
 		job.Failures = append(job.Failures, event.Failures...)
+	case EventChapterDone:
 	case EventSummary:
 		job.Progress.CurrentLecture = ""
 	}

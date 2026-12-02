@@ -538,8 +538,16 @@ type JobDetailChapter struct {
 
 // JobDetailLecture defines model for JobDetailLecture.
 type JobDetailLecture struct {
-	Number  int  `json:"number"`
-	Seconds *int `json:"seconds,omitempty"`
+	// Id Udemy lecture id
+	Id int64 `json:"id"`
+
+	// IsRetryable False when trying again cannot help, such as DRM-protected video
+	IsRetryable *bool `json:"isRetryable,omitempty"`
+	Number      int   `json:"number"`
+
+	// Reason Why a failed lecture failed
+	Reason  *string `json:"reason,omitempty"`
+	Seconds *int    `json:"seconds,omitempty"`
 
 	// State pending, active, done, skipped or failed
 	State string `json:"state"`

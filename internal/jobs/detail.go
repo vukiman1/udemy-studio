@@ -18,10 +18,13 @@ const (
 )
 
 type DetailLecture struct {
-	Number  int
-	Title   string
-	Seconds int
-	State   LectureState
+	ID          int64
+	Number      int
+	Title       string
+	Seconds     int
+	State       LectureState
+	Reason      string
+	IsRetryable bool
 }
 
 type DetailChapter struct {
@@ -44,7 +47,7 @@ func newDetail(plan []PlannedChapter) *Detail {
 			if lecture.IsComplete {
 				state = LectureSkipped
 			}
-			lectures[lecturePosition] = DetailLecture{Number: lecture.Number, Title: lecture.Title, Seconds: lecture.Seconds, State: state}
+			lectures[lecturePosition] = DetailLecture{ID: lecture.ID, Number: lecture.Number, Title: lecture.Title, Seconds: lecture.Seconds, State: state}
 		}
 		detail.Chapters[position] = DetailChapter{Index: chapter.Index, Dir: chapter.Dir, Lectures: lectures}
 	}
@@ -59,7 +62,7 @@ func (detail *Detail) apply(event Event) {
 		detail.set(event, LectureDone)
 	case EventLectureFailed:
 		detail.set(event, LectureFailed)
-	case EventCourseStarted, EventSummary:
+	case EventCourseStarted, EventChapterDone, EventSummary:
 	}
 }
 
@@ -76,6 +79,9 @@ func (detail *Detail) set(event Event, state LectureState) {
 		for lecturePosition := range chapter.Lectures {
 			if chapter.Lectures[lecturePosition].Number == event.LectureNumber {
 				chapter.Lectures[lecturePosition].State = state
+				if state == LectureFailed {
+					chapter.Lectures[lecturePosition].Reason, chapter.Lectures[lecturePosition].IsRetryable = event.Reason, event.IsRetryable
+				}
 				return
 			}
 		}

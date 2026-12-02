@@ -1968,8 +1968,12 @@ components:
 
     JobDetailLecture:
       type: object
-      required: [number, title, state]
+      required: [id, number, title, state]
       properties:
+        id:
+          type: integer
+          format: int64
+          description: Udemy lecture id
         number:
           type: integer
         title:
@@ -1979,6 +1983,12 @@ components:
         state:
           type: string
           description: pending, active, done, skipped or failed
+        reason:
+          type: string
+          description: Why a failed lecture failed
+        isRetryable:
+          type: boolean
+          description: False when trying again cannot help, such as DRM-protected video
 
     PastedLoginCheck:
       type: object
