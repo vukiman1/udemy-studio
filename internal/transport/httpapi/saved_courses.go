@@ -130,11 +130,12 @@ func toCoursePreview(preview download.Preview) gen.CoursePreview {
 		lectures := make([]gen.LecturePreview, len(chapter.Lectures))
 		for lecturePosition, lecture := range chapter.Lectures {
 			lectures[lecturePosition] = gen.LecturePreview{
-				Number:         lecture.Number,
-				Title:          lecture.Title,
-				Kind:           string(lecture.Kind),
-				IsPresent:      lecture.IsPresent,
-				IsDownloadable: lecture.IsDownloadable,
+				Number:            lecture.Number,
+				Title:             lecture.Title,
+				Kind:              string(lecture.Kind),
+				IsMainFilePresent: lecture.IsMainFilePresent,
+				IsPresent:         lecture.IsPresent,
+				IsDownloadable:    lecture.IsDownloadable,
 			}
 			if lecture.DurationSeconds > 0 {
 				lectures[lecturePosition].DurationSeconds = &lecture.DurationSeconds

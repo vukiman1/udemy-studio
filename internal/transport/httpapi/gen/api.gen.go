@@ -591,6 +591,9 @@ type LecturePreview struct {
 	// IsDownloadable False for lectures a download skips or can only report as failed, such as practice and DRM
 	IsDownloadable bool `json:"isDownloadable"`
 
+	// IsMainFilePresent The video or page is on disk, so a download only adds what is missing beside it
+	IsMainFilePresent bool `json:"isMainFilePresent"`
+
 	// IsPresent Everything the lecture needs is on disk, so a download skips it
 	IsPresent bool `json:"isPresent"`
 
