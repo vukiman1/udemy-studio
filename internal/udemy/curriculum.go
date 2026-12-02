@@ -21,16 +21,23 @@ type CurriculumItem struct {
 }
 
 type Asset struct {
-	ID          int64  `json:"id"`
-	AssetType   string `json:"asset_type"`
-	Filename    string `json:"filename"`
-	Body        string `json:"body"`
-	ExternalURL string `json:"external_url"`
+	ID              int64            `json:"id"`
+	AssetType       string           `json:"asset_type"`
+	Filename        string           `json:"filename"`
+	Body            string           `json:"body"`
+	Length          int              `json:"length"`
+	ExternalURL     string           `json:"external_url"`
+	ThumbnailSprite *ThumbnailSprite `json:"thumbnail_sprite"`
 	// nil means Udemy sent no stream_urls (DRM or HTML), an empty non-nil map means an HTML lecture.
 	StreamURLs   map[string][]VideoSource `json:"stream_urls"`
 	MediaSources []MediaSource            `json:"media_sources"`
 	Captions     []Caption                `json:"captions"`
 	DownloadURLs map[string][]DownloadURL `json:"download_urls"`
+}
+
+type ThumbnailSprite struct {
+	ImageURL string `json:"img_url"`
+	VTTURL   string `json:"vtt_url"`
 }
 
 type VideoSource struct {

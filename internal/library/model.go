@@ -33,14 +33,16 @@ type Lecture struct {
 	ID  string
 	Key string
 	// PathKey is the key progress was saved under before a manifest gave the lecture its Udemy id.
-	PathKey     string
-	Number      int
-	Title       string
-	Kind        LectureKind
-	VideoPath   string
-	ArticlePath string
-	Subtitles   []SubtitleFile
-	Attachments []Attachment
+	PathKey         string
+	Number          int
+	Title           string
+	Kind            LectureKind
+	VideoPath       string
+	DurationSeconds int
+	Thumbnails      *ThumbnailFiles
+	ArticlePath     string
+	Subtitles       []SubtitleFile
+	Attachments     []Attachment
 }
 
 type SubtitleFile struct {

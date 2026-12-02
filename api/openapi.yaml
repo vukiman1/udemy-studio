@@ -1088,6 +1088,12 @@ components:
           type: boolean
         hasArticle:
           type: boolean
+        durationSeconds:
+          type: integer
+          description: How long the video runs; absent when the course was downloaded without it
+        thumbnailsUrl:
+          type: string
+          description: Where the WebVTT behind the seek bar preview is served; absent when none was downloaded
         subtitleLanguages:
           type: array
           items:

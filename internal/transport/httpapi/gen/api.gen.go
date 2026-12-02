@@ -543,7 +543,10 @@ type LectureProgress struct {
 
 // LectureSummary defines model for LectureSummary.
 type LectureSummary struct {
-	Attachments       []Attachment     `json:"attachments"`
+	Attachments []Attachment `json:"attachments"`
+
+	// DurationSeconds How long the video runs; absent when the course was downloaded without it
+	DurationSeconds   *int             `json:"durationSeconds,omitempty"`
 	HasArticle        bool             `json:"hasArticle"`
 	HasVideo          bool             `json:"hasVideo"`
 	Id                string           `json:"id"`
@@ -551,7 +554,10 @@ type LectureSummary struct {
 	Number            int              `json:"number"`
 	Progress          *LectureProgress `json:"progress,omitempty"`
 	SubtitleLanguages []string         `json:"subtitleLanguages"`
-	Title             string           `json:"title"`
+
+	// ThumbnailsUrl Where the WebVTT behind the seek bar preview is served; absent when none was downloaded
+	ThumbnailsUrl *string `json:"thumbnailsUrl,omitempty"`
+	Title         string  `json:"title"`
 }
 
 // LoginStatus defines model for LoginStatus.

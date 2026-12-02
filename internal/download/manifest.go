@@ -14,7 +14,7 @@ func writeManifest(courseDir string, plan udemy.Plan) error {
 	manifest := library.Manifest{Format: library.ManifestFormat, Title: plan.CourseTitle, Lectures: []library.ManifestLecture{}}
 	for _, chapter := range plan.Chapters {
 		for _, lecture := range chapter.Lectures {
-			manifest.Lectures = append(manifest.Lectures, library.ManifestLecture{UdemyID: lecture.ID, Class: lecture.Class, ChapterDir: chapter.Dir, File: lecture.File})
+			manifest.Lectures = append(manifest.Lectures, library.ManifestLecture{UdemyID: lecture.ID, Class: lecture.Class, ChapterDir: chapter.Dir, File: lecture.File, DurationSeconds: lecture.DurationSeconds})
 		}
 	}
 	encoded, err := json.MarshalIndent(manifest, "", "  ")

@@ -121,3 +121,16 @@ func TestOnlyQuizzesCarryTheQuizPageData(t *testing.T) {
 		t.Errorf("quiz info = %+v (quiz), %+v (practice); want it only on the quiz", quiz.Quiz, practice.Quiz)
 	}
 }
+
+func TestOnlyVideoLecturesCarryTheAssetLength(t *testing.T) {
+	video := &Asset{AssetType: "Video", Length: 347, StreamURLs: map[string][]VideoSource{videoStreamKey: {
+		{Type: "video/mp4", Label: "360", File: "https://mp4-c.udemycdn.com/360.mp4"},
+	}}}
+	article := &Asset{AssetType: "Article", Length: 60, Body: "<p>body</p>", StreamURLs: map[string][]VideoSource{}}
+	for asset, want := range map[*Asset]int{video: 347, article: 0} {
+		lecture, _ := planSingleLecture(t, asset, PlanOptions{}, fixturePlaylists{})
+		if lecture.DurationSeconds != want {
+			t.Errorf("%s duration = %d, want %d", asset.AssetType, lecture.DurationSeconds, want)
+		}
+	}
+}
