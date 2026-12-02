@@ -3,7 +3,7 @@ import { Check, ChevronRight } from 'lucide-react'
 import type { ChapterPreview, LecturePreview } from '../../../api/types'
 import { formatRoughDuration } from '../../../app/rough-duration'
 import { toggled } from '../../../ui/toggled'
-import { isNewLecture, totalsOf } from './preview-totals'
+import { isNewLecture, isNewVideo, totalsOf } from './preview-totals'
 
 interface PreviewChapterListProps {
   readonly chapters: readonly ChapterPreview[]
@@ -53,7 +53,9 @@ export function PreviewChapterList({
                 <span className="shrink-0 text-xs text-muted tabular-nums">
                   {newLectureCount === 0
                     ? 'Complete'
-                    : `${String(newLectureCount)} new · ${formatRoughDuration(newSeconds)}`}
+                    : newSeconds === 0
+                      ? `${String(newLectureCount)} to update`
+                      : `${String(newLectureCount)} new · ${formatRoughDuration(newSeconds)}`}
                 </span>
               </label>
             </div>
@@ -87,7 +89,9 @@ interface LectureStateProps {
 
 function LectureState({ lecture }: LectureStateProps): ReactElement {
   if (!lecture.isDownloadable) return <span className="w-14 shrink-0 text-right">Skipped</span>
-  if (isNewLecture(lecture)) return <span className="w-14 shrink-0 text-right text-ink">New</span>
+  if (isNewVideo(lecture)) return <span className="w-14 shrink-0 text-right text-ink">New</span>
+  if (isNewLecture(lecture))
+    return <span className="w-14 shrink-0 text-right text-ink">Update</span>
   return (
     <span className="flex w-14 shrink-0 justify-end text-success">
       <Check className="size-3.5" aria-label="Already downloaded" />

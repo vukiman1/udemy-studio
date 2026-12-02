@@ -1224,6 +1224,8 @@ export interface components {
             /** @description The lecture's media, such as video, html or quiz */
             kind: string;
             durationSeconds?: number;
+            /** @description The video or page is on disk, so a download only adds what is missing beside it */
+            isMainFilePresent: boolean;
             /** @description Everything the lecture needs is on disk, so a download skips it */
             isPresent: boolean;
             /** @description False for lectures a download skips or can only report as failed, such as practice and DRM */
