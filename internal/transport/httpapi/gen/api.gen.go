@@ -524,15 +524,44 @@ type Job struct {
 	Status     JobStatus     `json:"status"`
 }
 
+// JobDetail defines model for JobDetail.
+type JobDetail struct {
+	Chapters []JobDetailChapter `json:"chapters"`
+}
+
+// JobDetailChapter defines model for JobDetailChapter.
+type JobDetailChapter struct {
+	Dir      string             `json:"dir"`
+	Index    int                `json:"index"`
+	Lectures []JobDetailLecture `json:"lectures"`
+}
+
+// JobDetailLecture defines model for JobDetailLecture.
+type JobDetailLecture struct {
+	Number  int  `json:"number"`
+	Seconds *int `json:"seconds,omitempty"`
+
+	// State pending, active, done, skipped or failed
+	State string `json:"state"`
+	Title string `json:"title"`
+}
+
 // JobErrorKind defines model for JobErrorKind.
 type JobErrorKind string
 
 // JobProgress defines model for JobProgress.
 type JobProgress struct {
 	CourseTitle    string  `json:"courseTitle"`
+	CurrentChapter *string `json:"currentChapter,omitempty"`
 	CurrentLecture *string `json:"currentLecture,omitempty"`
-	FinishedCount  int     `json:"finishedCount"`
-	TotalLectures  int     `json:"totalLectures"`
+
+	// DoneSeconds How much of pendingSeconds is fetched so far
+	DoneSeconds   int `json:"doneSeconds"`
+	FinishedCount int `json:"finishedCount"`
+
+	// PendingSeconds Video length the download has to fetch
+	PendingSeconds int `json:"pendingSeconds"`
+	TotalLectures  int `json:"totalLectures"`
 }
 
 // JobRequest defines model for JobRequest.
@@ -1031,6 +1060,9 @@ type ServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (DELETE /api/jobs/{jobId})
 	CancelJob(w http.ResponseWriter, r *http.Request, jobId string)
+	// GetJobDetail Where each lecture of a job stands
+	// (GET /api/jobs/{jobId}/detail)
+	GetJobDetail(w http.ResponseWriter, r *http.Request, jobId string)
 	// GetLectureCues Subtitle cues merged by timing for the bilingual overlay
 	// (GET /api/lectures/{lectureId}/cues)
 	GetLectureCues(w http.ResponseWriter, r *http.Request, lectureId LectureId, params GetLectureCuesParams)
@@ -1743,6 +1775,32 @@ func (siw *ServerInterfaceWrapper) CancelJob(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetJobDetail operation middleware
+func (siw *ServerInterfaceWrapper) GetJobDetail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", r.PathValue("jobId"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetJobDetail(w, r, jobId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetLectureCues operation middleware
 func (siw *ServerInterfaceWrapper) GetLectureCues(w http.ResponseWriter, r *http.Request) {
 
@@ -2439,6 +2497,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/saved-courses/{id}/preview", wrapper.PreviewSavedCourse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/jobs", wrapper.ListJobs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/jobs", wrapper.CreateJob)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/jobs/{jobId}/detail", wrapper.GetJobDetail)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/jobs/{jobId}", wrapper.CancelJob)
 
 	return m
@@ -3905,6 +3964,60 @@ func (response CancelJob503ApplicationProblemPlusJSONResponse) VisitCancelJobRes
 	return err
 }
 
+type GetJobDetailRequestObject struct {
+	JobId string `json:"jobId"`
+}
+
+type GetJobDetailResponseObject interface {
+	VisitGetJobDetailResponse(w http.ResponseWriter) error
+}
+
+type GetJobDetail200JSONResponse JobDetail
+
+func (response GetJobDetail200JSONResponse) VisitGetJobDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDetail404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDetail404ApplicationProblemPlusJSONResponse) VisitGetJobDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDetail503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDetail503ApplicationProblemPlusJSONResponse) VisitGetJobDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetLectureCuesRequestObject struct {
 	LectureId LectureId `json:"lectureId"`
 	Params    GetLectureCuesParams
@@ -5115,6 +5228,9 @@ type StrictServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (DELETE /api/jobs/{jobId})
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
+	// GetJobDetail Where each lecture of a job stands
+	// (GET /api/jobs/{jobId}/detail)
+	GetJobDetail(ctx context.Context, request GetJobDetailRequestObject) (GetJobDetailResponseObject, error)
 	// GetLectureCues Subtitle cues merged by timing for the bilingual overlay
 	// (GET /api/lectures/{lectureId}/cues)
 	GetLectureCues(ctx context.Context, request GetLectureCuesRequestObject) (GetLectureCuesResponseObject, error)
@@ -6059,6 +6175,32 @@ func (sh *strictHandler) CancelJob(w http.ResponseWriter, r *http.Request, jobId
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelJobResponseObject); ok {
 		if err := validResponse.VisitCancelJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetJobDetail operation middleware
+func (sh *strictHandler) GetJobDetail(w http.ResponseWriter, r *http.Request, jobId string) {
+	var request GetJobDetailRequestObject
+
+	request.JobId = jobId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetJobDetail(ctx, request.(GetJobDetailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetJobDetail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetJobDetailResponseObject); ok {
+		if err := validResponse.VisitGetJobDetailResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

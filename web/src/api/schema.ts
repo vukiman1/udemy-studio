@@ -752,6 +752,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{jobId}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where each lecture of a job stands */
+        get: operations["getJobDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -1212,6 +1229,21 @@ export interface components {
             /** @description False for lectures a download skips or can only report as failed, such as practice and DRM */
             isDownloadable: boolean;
         };
+        JobDetail: {
+            chapters: components["schemas"]["JobDetailChapter"][];
+        };
+        JobDetailChapter: {
+            index: number;
+            dir: string;
+            lectures: components["schemas"]["JobDetailLecture"][];
+        };
+        JobDetailLecture: {
+            number: number;
+            title: string;
+            seconds?: number;
+            /** @description pending, active, done, skipped or failed */
+            state: string;
+        };
         PastedLoginCheck: {
             isLive: boolean;
         };
@@ -1269,7 +1301,12 @@ export interface components {
             courseTitle: string;
             totalLectures: number;
             finishedCount: number;
+            currentChapter?: string;
             currentLecture?: string;
+            /** @description Video length the download has to fetch */
+            pendingSeconds: number;
+            /** @description How much of pendingSeconds is fetched so far */
+            doneSeconds: number;
         };
     };
     responses: {
@@ -2734,6 +2771,30 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    getJobDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's chapters and lectures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DownloadsUnavailable"];
         };
     };

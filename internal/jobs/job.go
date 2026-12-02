@@ -74,7 +74,11 @@ type Progress struct {
 	CourseTitle    string
 	TotalLectures  int
 	FinishedCount  int
+	CurrentChapter string
 	CurrentLecture string
+	// PendingSeconds is the video length the download has to fetch; DoneSeconds is how much of it is fetched so far.
+	PendingSeconds int
+	DoneSeconds    int
 }
 
 type Job struct {
@@ -100,23 +104,47 @@ const (
 	EventSummary        EventKind = "summary"
 )
 
+type PlannedLecture struct {
+	Number     int
+	Title      string
+	Seconds    int
+	IsComplete bool
+}
+
+type PlannedChapter struct {
+	Index    int
+	Dir      string
+	Lectures []PlannedLecture
+}
+
 type Event struct {
-	Kind          EventKind
-	CourseTitle   string
-	TotalLectures int
-	LectureTitle  string
-	Failures      []string
+	Kind           EventKind
+	CourseTitle    string
+	TotalLectures  int
+	PendingSeconds int
+	Plan           []PlannedChapter
+	ChapterIndex   int
+	ChapterDir     string
+	LectureNumber  int
+	LectureTitle   string
+	// FetchSeconds is the video length the lecture costs to fetch, zero when its video is already on disk.
+	FetchSeconds int
+	// WasComplete marks a lecture the download found with every file on disk.
+	WasComplete bool
+	Failures    []string
 }
 
 func (job *Job) apply(event Event) {
 	switch event.Kind {
 	case EventCourseStarted:
 		job.Progress.CourseTitle, job.Progress.TotalLectures = event.CourseTitle, event.TotalLectures
+		job.Progress.PendingSeconds = event.PendingSeconds
 	case EventLectureStarted:
-		job.Progress.CurrentLecture = event.LectureTitle
+		job.Progress.CurrentChapter, job.Progress.CurrentLecture = event.ChapterDir, event.LectureTitle
 	case EventLectureDone:
 		job.Progress.FinishedCount++
 		job.Progress.CurrentLecture = ""
+		job.Progress.DoneSeconds += event.FetchSeconds
 	case EventLectureFailed:
 		job.Progress.FinishedCount++
 		job.Progress.CurrentLecture = ""

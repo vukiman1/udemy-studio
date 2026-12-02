@@ -30,7 +30,10 @@ type storedJob struct {
 	CourseTitle    string     `json:"course_title"`
 	TotalLectures  int        `json:"total_lectures"`
 	FinishedCount  int        `json:"finished_count"`
+	CurrentChapter string     `json:"current_chapter,omitempty"`
 	CurrentLecture string     `json:"current_lecture"`
+	PendingSeconds int        `json:"pending_seconds,omitempty"`
+	DoneSeconds    int        `json:"done_seconds,omitempty"`
 	Failures       []string   `json:"failures"`
 	Error          string     `json:"error"`
 	ErrorKind      string     `json:"error_kind,omitempty"`
@@ -41,7 +44,8 @@ func (store *JobStore) Save(ctx context.Context, job jobs.Job) error {
 		ID: job.ID, CourseURL: job.Request.CourseURL, Chapters: job.Request.Chapters, Status: string(job.Status),
 		CreatedAt: job.CreatedAt, StartedAt: job.StartedAt, FinishedAt: job.FinishedAt,
 		CourseTitle: job.Progress.CourseTitle, TotalLectures: job.Progress.TotalLectures,
-		FinishedCount: job.Progress.FinishedCount, CurrentLecture: job.Progress.CurrentLecture,
+		FinishedCount: job.Progress.FinishedCount, CurrentChapter: job.Progress.CurrentChapter, CurrentLecture: job.Progress.CurrentLecture,
+		PendingSeconds: job.Progress.PendingSeconds, DoneSeconds: job.Progress.DoneSeconds,
 		Failures: job.Failures, Error: job.Error, ErrorKind: string(job.ErrorKind),
 	})
 	if err != nil {
@@ -75,7 +79,8 @@ func (store *JobStore) List(ctx context.Context) ([]jobs.Job, error) {
 			FinishedAt: stored.FinishedAt,
 			Progress: jobs.Progress{
 				CourseTitle: stored.CourseTitle, TotalLectures: stored.TotalLectures,
-				FinishedCount: stored.FinishedCount, CurrentLecture: stored.CurrentLecture,
+				FinishedCount: stored.FinishedCount, CurrentChapter: stored.CurrentChapter, CurrentLecture: stored.CurrentLecture,
+				PendingSeconds: stored.PendingSeconds, DoneSeconds: stored.DoneSeconds,
 			},
 			Failures:  stored.Failures,
 			Error:     stored.Error,

@@ -135,3 +135,8 @@ func TestSavedCoursesExplainWhenDownloadsAreOff(t *testing.T) {
 	app := newTestApp(t)
 	assertProblem(t, app.do(t, http.MethodGet, "/api/saved-courses", nil), http.StatusServiceUnavailable)
 }
+
+func TestJobDetailIsAskedForOnlyByAKnownJob(t *testing.T) {
+	assertProblem(t, newDownloadsApp(t).do(t, http.MethodGet, "/api/jobs/missing/detail", nil), http.StatusNotFound)
+	assertProblem(t, newTestApp(t).do(t, http.MethodGet, "/api/jobs/any/detail", nil), http.StatusServiceUnavailable)
+}

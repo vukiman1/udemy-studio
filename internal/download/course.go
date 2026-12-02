@@ -78,7 +78,8 @@ func Course(ctx context.Context, plan udemy.Plan, tools Tools, options Options, 
 	if err := run.cover(ctx, courseDir); err != nil {
 		return Summary{}, err
 	}
-	onEvent(jobs.Event{Kind: jobs.EventCourseStarted, CourseTitle: cmp.Or(plan.CourseTitle, plan.CourseName), TotalLectures: options.Chapters.lectureCount(plan)})
+	planned, pendingSeconds := options.Chapters.schedule(courseDir, plan)
+	onEvent(jobs.Event{Kind: jobs.EventCourseStarted, CourseTitle: cmp.Or(plan.CourseTitle, plan.CourseName), TotalLectures: options.Chapters.lectureCount(plan), PendingSeconds: pendingSeconds, Plan: planned})
 	for _, chapter := range plan.Chapters {
 		if !options.Chapters.includes(chapter.Index) {
 			continue
@@ -91,7 +92,7 @@ func Course(ctx context.Context, plan udemy.Plan, tools Tools, options Options, 
 			if !isSupported(lecture) {
 				continue
 			}
-			if err := run.lecture(ctx, chapterDir, lecture); err != nil {
+			if err := run.lecture(ctx, chapter, chapterDir, lecture); err != nil {
 				return run.summary, err
 			}
 		}
@@ -100,30 +101,40 @@ func Course(ctx context.Context, plan udemy.Plan, tools Tools, options Options, 
 	return run.summary, nil
 }
 
-func (run *courseDownload) lecture(ctx context.Context, chapterDir string, lecture udemy.LecturePlan) error {
-	run.onEvent(jobs.Event{Kind: jobs.EventLectureStarted, LectureTitle: lecture.Title})
+func (run *courseDownload) lecture(ctx context.Context, chapter udemy.ChapterPlan, chapterDir string, lecture udemy.LecturePlan) error {
+	at := jobs.Event{ChapterIndex: chapter.Index, ChapterDir: chapter.Dir, LectureNumber: lecture.Number, LectureTitle: lecture.Title, FetchSeconds: videoSecondsToFetch(chapterDir, lecture), WasComplete: isLectureComplete(chapterDir, lecture)}
+	run.onEvent(withKind(at, jobs.EventLectureStarted))
 	failedBefore := len(run.summary.Failed)
 	steps := []func(context.Context, string, udemy.LecturePlan) error{run.mainFile, run.captions, run.assets, run.thumbnails}
 	for _, step := range steps {
 		if err := step(ctx, chapterDir, lecture); err != nil {
-			return run.abort(ctx, lecture, err)
+			return run.abort(ctx, at, err)
 		}
 	}
 	if len(run.summary.Failed) > failedBefore {
-		run.onEvent(jobs.Event{Kind: jobs.EventLectureFailed, LectureTitle: lecture.Title, Failures: run.summary.Failed[failedBefore:]})
+		failed := withKind(at, jobs.EventLectureFailed)
+		failed.Failures = run.summary.Failed[failedBefore:]
+		run.onEvent(failed)
 		return nil
 	}
-	run.onEvent(jobs.Event{Kind: jobs.EventLectureDone, LectureTitle: lecture.Title})
+	run.onEvent(withKind(at, jobs.EventLectureDone))
 	return nil
 }
 
 // abort ends the course like an exception in the Python downloader; a cancel ends it without a report.
-func (run *courseDownload) abort(ctx context.Context, lecture udemy.LecturePlan, err error) error {
+func (run *courseDownload) abort(ctx context.Context, at jobs.Event, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	run.onEvent(jobs.Event{Kind: jobs.EventLectureFailed, LectureTitle: lecture.Title, Failures: []string{fmt.Sprintf("%s (%v)", lecture.Title, err)}})
-	return fmt.Errorf("download %s: %w", lecture.Title, err)
+	failed := withKind(at, jobs.EventLectureFailed)
+	failed.Failures = []string{fmt.Sprintf("%s (%v)", at.LectureTitle, err)}
+	run.onEvent(failed)
+	return fmt.Errorf("download %s: %w", at.LectureTitle, err)
+}
+
+func withKind(event jobs.Event, kind jobs.EventKind) jobs.Event {
+	event.Kind = kind
+	return event
 }
 
 func (run *courseDownload) recordFailure(ctx context.Context, failure string, err error) error {
