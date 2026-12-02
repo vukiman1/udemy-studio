@@ -5,6 +5,8 @@ import type {
   ChromeProfile,
   CoursePreview,
   Job,
+  JobDetail,
+  JobStatus,
   JobRequest,
   LoginStatus,
   PastedLogin,
@@ -163,5 +165,24 @@ export function useCoursePreview(savedCourseId: number): UseQueryResult<CoursePr
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
+  })
+}
+
+const JOB_DETAIL_REFRESH_MS = 3000
+
+// Fetched only when a job's dialog is open; a running job is polled, and a status change refetches the final state.
+export function useJobDetail(jobId: string, status: JobStatus): UseQueryResult<JobDetail> {
+  return useQuery({
+    queryKey: QUERY_KEYS.jobDetail(jobId, status),
+    queryFn: async () => {
+      const { data, error, response } = await apiClient.GET('/api/jobs/{jobId}/detail', {
+        params: { path: { jobId } },
+      })
+      if (data === undefined)
+        throw new ApiRequestError('load the job detail', response.status, error.detail)
+      return data
+    },
+    retry: false,
+    refetchInterval: status === 'running' ? JOB_DETAIL_REFRESH_MS : false,
   })
 }
