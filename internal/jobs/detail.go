@@ -59,7 +59,7 @@ func (detail *Detail) apply(event Event) {
 		detail.set(event, LectureDone)
 	case EventLectureFailed:
 		detail.set(event, LectureFailed)
-	case EventCourseStarted, EventSummary:
+	case EventCourseStarted, EventChapterDone, EventSummary:
 	}
 }
 

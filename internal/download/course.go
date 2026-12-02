@@ -96,6 +96,7 @@ func Course(ctx context.Context, plan udemy.Plan, tools Tools, options Options, 
 				return run.summary, err
 			}
 		}
+		onEvent(jobs.Event{Kind: jobs.EventChapterDone, ChapterIndex: chapter.Index, ChapterDir: chapter.Dir})
 	}
 	onEvent(jobs.Event{Kind: jobs.EventSummary})
 	return run.summary, nil

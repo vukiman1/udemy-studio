@@ -33,12 +33,15 @@ type Store interface {
 }
 
 type Deps struct {
-	Downloader    Downloader
-	Tokens        TokenSource
-	Store         Store
-	Logger        *slog.Logger
-	Now           func() time.Time
-	OnSucceeded   func(ctx context.Context, job Job)
+	Downloader Downloader
+	Tokens     TokenSource
+	Store      Store
+	Logger     *slog.Logger
+	Now        func() time.Time
+	// OnChapterDone runs while a job goes on, so a finished chapter can be offered at once.
+	OnChapterDone func(ctx context.Context, job Job)
+	// OnFinished runs for every job that ends of its own accord, but not for one cut short by the server stopping.
+	OnFinished    func(ctx context.Context, job Job)
 	ClassifyError func(err error) ErrorKind
 }
 
@@ -249,8 +252,8 @@ func (manager *Manager) run(ctx context.Context, id string) {
 	finished := cloneJob(job)
 	manager.mutex.Unlock()
 	manager.persistAndLog(context.WithoutCancel(ctx), finished)
-	if finished.Status == StatusSucceeded && manager.deps.OnSucceeded != nil {
-		manager.deps.OnSucceeded(ctx, finished)
+	if manager.deps.OnFinished != nil && finished.ErrorKind != ErrorKindInterrupted {
+		manager.deps.OnFinished(ctx, finished)
 	}
 }
 
@@ -274,6 +277,9 @@ func (manager *Manager) download(ctx context.Context, job Job) error {
 		snapshot := cloneJob(current)
 		manager.mutex.Unlock()
 		manager.persistAndLog(context.WithoutCancel(ctx), snapshot)
+		if event.Kind == EventChapterDone && manager.deps.OnChapterDone != nil {
+			manager.deps.OnChapterDone(ctx, snapshot)
+		}
 	})
 }
 

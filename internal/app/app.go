@@ -98,7 +98,7 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	}
 	var downloads downloads
 	if options.Role != RoleCloud {
-		downloads, err = newDownloads(ctx, options.Downloads, options.DataDir, database, box, refresher.afterLibraryChanged, logger)
+		downloads, err = newDownloads(ctx, options.Downloads, options.DataDir, database, box, refresher.afterLibraryChanged, refresher.afterChapterDownloaded, logger)
 		if err != nil {
 			return err
 		}

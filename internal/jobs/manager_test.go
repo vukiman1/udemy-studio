@@ -94,12 +94,16 @@ func startClassifying(t *testing.T, downloader Downloader, tokenErr error, class
 	store := &memoryStore{jobs: map[string]Job{}}
 	succeeded := make(chan Job, 1)
 	manager := NewManager(Deps{
-		Downloader:    downloader,
-		Tokens:        tokens{err: tokenErr},
-		Store:         store,
-		Logger:        slog.New(slog.DiscardHandler),
-		Now:           time.Now,
-		OnSucceeded:   func(_ context.Context, job Job) { succeeded <- job },
+		Downloader: downloader,
+		Tokens:     tokens{err: tokenErr},
+		Store:      store,
+		Logger:     slog.New(slog.DiscardHandler),
+		Now:        time.Now,
+		OnFinished: func(_ context.Context, job Job) {
+			if job.Status == StatusSucceeded {
+				succeeded <- job
+			}
+		},
 		ClassifyError: classify,
 	})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -411,5 +415,47 @@ func TestQueuedJobStaysQueuedWhenSavingItsCancellationFails(t *testing.T) {
 	}
 	if listed := manager.List(); listed[0].Status != StatusQueued || listed[0].FinishedAt != nil {
 		t.Errorf("job = %+v, want it still queued", listed[0])
+	}
+}
+
+func TestAFinishedChapterAndAJobThatStoppedHalfWayBothReachTheLibrary(t *testing.T) {
+	downloader := &scriptedDownloader{
+		events: []Event{{Kind: EventCourseStarted, TotalLectures: 2}, {Kind: EventLectureDone}, {Kind: EventChapterDone, ChapterDir: "01 - Intro"}},
+		err:    errors.New("second chapter failed"),
+	}
+	chapters := make(chan string, 2)
+	finished := make(chan Job, 1)
+	store := &memoryStore{jobs: map[string]Job{}}
+	manager := NewManager(Deps{
+		Downloader: downloader, Tokens: tokens{}, Store: store, Logger: slog.New(slog.DiscardHandler), Now: time.Now,
+		OnChapterDone: func(_ context.Context, _ Job) { chapters <- "chapter" },
+		OnFinished:    func(_ context.Context, job Job) { finished <- job },
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		_ = manager.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	if _, err := manager.Submit(ctx, Request{CourseURL: validCourseURL}); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	select {
+	case <-chapters:
+	case <-time.After(waitTimeout):
+		t.Fatal("a finished chapter was not offered to the library")
+	}
+	select {
+	case job := <-finished:
+		if job.Status != StatusFailed || job.Progress.FinishedCount != 1 {
+			t.Errorf("finished job = %s with %d lectures; want failed after one lecture", job.Status, job.Progress.FinishedCount)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("a job that failed half way was not offered to the library")
 	}
 }
