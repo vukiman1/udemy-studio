@@ -16,8 +16,10 @@ type LecturePreview struct {
 	Title           string
 	Kind            udemy.LectureKind
 	DurationSeconds int
-	IsPresent       bool
-	IsDownloadable  bool
+	// IsMainFilePresent is true when only captions or the seek bar preview are left to fetch.
+	IsMainFilePresent bool
+	IsPresent         bool
+	IsDownloadable    bool
 }
 
 type ChapterPreview struct {
@@ -51,12 +53,13 @@ func NewPreview(outputDir string, plan udemy.Plan) Preview {
 		chapterPreview := ChapterPreview{Index: chapter.Index, Dir: chapter.Dir, Lectures: make([]LecturePreview, len(chapter.Lectures))}
 		for lecturePosition, lecture := range chapter.Lectures {
 			chapterPreview.Lectures[lecturePosition] = LecturePreview{
-				Number:          lecture.Number,
-				Title:           lecture.Title,
-				Kind:            lecture.Kind,
-				DurationSeconds: lecture.DurationSeconds,
-				IsPresent:       isLectureComplete(filepath.Join(outputDir, plan.CourseDir, chapter.Dir), lecture),
-				IsDownloadable:  isDownloadable(lecture),
+				Number:            lecture.Number,
+				Title:             lecture.Title,
+				Kind:              lecture.Kind,
+				DurationSeconds:   lecture.DurationSeconds,
+				IsMainFilePresent: isDownloaded(filepath.Join(filepath.Join(outputDir, plan.CourseDir, chapter.Dir), lecture.File)),
+				IsPresent:         isLectureComplete(filepath.Join(outputDir, plan.CourseDir, chapter.Dir), lecture),
+				IsDownloadable:    isDownloadable(lecture),
 			}
 		}
 		preview.Chapters[position] = chapterPreview

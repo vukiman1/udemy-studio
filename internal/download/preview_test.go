@@ -49,8 +49,9 @@ func TestAnOlderDownloadIsOfferedTheSeekBarPreviewItLacks(t *testing.T) {
 	plan := udemy.Plan{CourseDir: "course", Chapters: []udemy.ChapterPlan{{Index: 1, Dir: "01 - Intro", Lectures: []udemy.LecturePlan{
 		{Number: 1, ID: 42, Title: "Welcome", Kind: udemy.KindVideo, File: "001 Welcome.mp4", Thumbnails: &udemy.ThumbnailSprite{ImageURL: "sprite", VTTURL: "vtt"}},
 	}}}}
-	if NewPreview(outputDir, plan).Chapters[0].Lectures[0].IsPresent {
-		t.Fatal("a lecture without its seek bar preview was reported complete")
+	withoutPreview := NewPreview(outputDir, plan).Chapters[0].Lectures[0]
+	if withoutPreview.IsPresent || !withoutPreview.IsMainFilePresent {
+		t.Fatalf("lecture = %+v; want incomplete, with its video on disk", withoutPreview)
 	}
 
 	thumbnailsDir := filepath.Join(chapterDir, library.ThumbnailsDir)

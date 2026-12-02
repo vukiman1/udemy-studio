@@ -6,6 +6,10 @@ export interface PreviewTotals {
   readonly newSeconds: number
 }
 
+export function isNewVideo(lecture: LecturePreview): boolean {
+  return isNewLecture(lecture) && !lecture.isMainFilePresent
+}
+
 export function isNewLecture(lecture: LecturePreview): boolean {
   return lecture.isDownloadable && !lecture.isPresent
 }
@@ -16,6 +20,8 @@ export function totalsOf(chapters: readonly ChapterPreview[]): PreviewTotals {
   return {
     lectureCount: lectures.length,
     newLectureCount: newLectures.length,
-    newSeconds: newLectures.reduce((sum, lecture) => sum + (lecture.durationSeconds ?? 0), 0),
+    newSeconds: newLectures
+      .filter(isNewVideo)
+      .reduce((sum, lecture) => sum + (lecture.durationSeconds ?? 0), 0),
   }
 }
