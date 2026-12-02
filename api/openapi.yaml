@@ -1021,6 +1021,28 @@ paths:
         "503":
           $ref: "#/components/responses/DownloadsUnavailable"
 
+  /api/jobs/{jobId}/detail:
+    get:
+      operationId: getJobDetail
+      summary: Where each lecture of a job stands
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job's chapters and lectures
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDetail"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
   /api/jobs/{jobId}:
     delete:
       operationId: cancelJob
@@ -1922,6 +1944,42 @@ components:
           type: boolean
           description: False for lectures a download skips or can only report as failed, such as practice and DRM
 
+    JobDetail:
+      type: object
+      required: [chapters]
+      properties:
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobDetailChapter"
+
+    JobDetailChapter:
+      type: object
+      required: [index, dir, lectures]
+      properties:
+        index:
+          type: integer
+        dir:
+          type: string
+        lectures:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobDetailLecture"
+
+    JobDetailLecture:
+      type: object
+      required: [number, title, state]
+      properties:
+        number:
+          type: integer
+        title:
+          type: string
+        seconds:
+          type: integer
+        state:
+          type: string
+          description: pending, active, done, skipped or failed
+
     PastedLoginCheck:
       type: object
       required: [isLive]
@@ -2038,7 +2096,7 @@ components:
 
     JobProgress:
       type: object
-      required: [courseTitle, totalLectures, finishedCount]
+      required: [courseTitle, totalLectures, finishedCount, pendingSeconds, doneSeconds]
       properties:
         courseTitle:
           type: string
@@ -2046,5 +2104,13 @@ components:
           type: integer
         finishedCount:
           type: integer
+        currentChapter:
+          type: string
         currentLecture:
           type: string
+        pendingSeconds:
+          type: integer
+          description: Video length the download has to fetch
+        doneSeconds:
+          type: integer
+          description: How much of pendingSeconds is fetched so far

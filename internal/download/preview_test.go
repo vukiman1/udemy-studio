@@ -82,3 +82,27 @@ func TestLecturesADownloadCannotFetchAreNotOfferedAsNew(t *testing.T) {
 		}
 	}
 }
+
+func TestALectureMissingOnlyItsSeekBarPreviewCostsNoVideoTime(t *testing.T) {
+	outputDir := t.TempDir()
+	chapterDir := filepath.Join(outputDir, "course", "01 - Intro")
+	if err := os.MkdirAll(chapterDir, dirMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chapterDir, "001 Welcome.mp4"), []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := udemy.Plan{CourseDir: "course", Chapters: []udemy.ChapterPlan{{Index: 1, Dir: "01 - Intro", Lectures: []udemy.LecturePlan{
+		{Number: 1, ID: 1, Title: "Welcome", Kind: udemy.KindVideo, File: "001 Welcome.mp4", DurationSeconds: 300, Thumbnails: &udemy.ThumbnailSprite{ImageURL: "sprite", VTTURL: "vtt"}},
+		{Number: 2, ID: 2, Title: "Next", Kind: udemy.KindVideo, File: "002 Next.mp4", DurationSeconds: 120},
+	}}}}
+
+	planned, pendingSeconds := ChapterFilter(nil).schedule(filepath.Join(outputDir, "course"), plan)
+
+	if pendingSeconds != 120 {
+		t.Errorf("pendingSeconds = %d; want only the 120s of the video that is not on disk", pendingSeconds)
+	}
+	if planned[0].Lectures[0].IsComplete {
+		t.Error("the lecture missing its seek bar preview was planned as complete")
+	}
+}
