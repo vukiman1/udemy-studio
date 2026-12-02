@@ -4,8 +4,8 @@ import { DOWNLOADS_UNAVAILABLE_STATUS, useJobs } from '../../api/download-querie
 import { ApiRequestError } from '../../api/queries'
 import { EmptyState } from '../../ui/EmptyState'
 import { JobCard } from './JobCard'
-import { NewJobForm } from './NewJobForm'
 import { PastedLogins } from './pasted-logins/PastedLogins'
+import { SavedCourses } from './saved-courses/SavedCourses'
 import { ProfilePicker } from './ProfilePicker'
 import { useJobEvents } from './use-job-events'
 
@@ -40,7 +40,7 @@ export function DownloadsPage(): ReactElement {
             <ProfilePicker />
             <PastedLogins />
           </section>
-          <NewJobForm />
+          <SavedCourses />
           <section className="grid gap-3" aria-labelledby="job-history-title">
             <h2 id="job-history-title" className="text-[19px] font-semibold">
               Download history
