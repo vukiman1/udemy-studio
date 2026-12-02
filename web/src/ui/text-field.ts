@@ -1,1 +1,1 @@
-export const TEXT_FIELD = 'h-12 w-full rounded-xl px-4 text-[13px] placeholder:text-muted'
+export const TEXT_FIELD = 'h-9 w-full rounded-lg px-3 text-xs placeholder:text-muted'

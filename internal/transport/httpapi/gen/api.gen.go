@@ -315,6 +315,13 @@ type Chapter struct {
 	Title    string           `json:"title"`
 }
 
+// ChapterPreview defines model for ChapterPreview.
+type ChapterPreview struct {
+	Dir      string           `json:"dir"`
+	Index    int              `json:"index"`
+	Lectures []LecturePreview `json:"lectures"`
+}
+
 // ChromeProfile defines model for ChromeProfile.
 type ChromeProfile struct {
 	Dir        string   `json:"dir"`
@@ -428,6 +435,13 @@ type CourseDetail struct {
 	Title     string `json:"title"`
 }
 
+// CoursePreview defines model for CoursePreview.
+type CoursePreview struct {
+	Chapters []ChapterPreview `json:"chapters"`
+	Title    string           `json:"title"`
+	Warnings []string         `json:"warnings"`
+}
+
 // CourseSummary defines model for CourseSummary.
 type CourseSummary struct {
 	CompletedLectures int `json:"completedLectures"`
@@ -510,15 +524,44 @@ type Job struct {
 	Status     JobStatus     `json:"status"`
 }
 
+// JobDetail defines model for JobDetail.
+type JobDetail struct {
+	Chapters []JobDetailChapter `json:"chapters"`
+}
+
+// JobDetailChapter defines model for JobDetailChapter.
+type JobDetailChapter struct {
+	Dir      string             `json:"dir"`
+	Index    int                `json:"index"`
+	Lectures []JobDetailLecture `json:"lectures"`
+}
+
+// JobDetailLecture defines model for JobDetailLecture.
+type JobDetailLecture struct {
+	Number  int  `json:"number"`
+	Seconds *int `json:"seconds,omitempty"`
+
+	// State pending, active, done, skipped or failed
+	State string `json:"state"`
+	Title string `json:"title"`
+}
+
 // JobErrorKind defines model for JobErrorKind.
 type JobErrorKind string
 
 // JobProgress defines model for JobProgress.
 type JobProgress struct {
 	CourseTitle    string  `json:"courseTitle"`
+	CurrentChapter *string `json:"currentChapter,omitempty"`
 	CurrentLecture *string `json:"currentLecture,omitempty"`
-	FinishedCount  int     `json:"finishedCount"`
-	TotalLectures  int     `json:"totalLectures"`
+
+	// DoneSeconds How much of pendingSeconds is fetched so far
+	DoneSeconds   int `json:"doneSeconds"`
+	FinishedCount int `json:"finishedCount"`
+
+	// PendingSeconds Video length the download has to fetch
+	PendingSeconds int `json:"pendingSeconds"`
+	TotalLectures  int `json:"totalLectures"`
 }
 
 // JobRequest defines model for JobRequest.
@@ -532,6 +575,22 @@ type JobStatus string
 
 // LectureKind defines model for LectureKind.
 type LectureKind string
+
+// LecturePreview defines model for LecturePreview.
+type LecturePreview struct {
+	DurationSeconds *int `json:"durationSeconds,omitempty"`
+
+	// IsDownloadable False for lectures a download skips or can only report as failed, such as practice and DRM
+	IsDownloadable bool `json:"isDownloadable"`
+
+	// IsPresent Everything the lecture needs is on disk, so a download skips it
+	IsPresent bool `json:"isPresent"`
+
+	// Kind The lecture's media, such as video, html or quiz
+	Kind   string `json:"kind"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+}
 
 // LectureProgress defines model for LectureProgress.
 type LectureProgress struct {
@@ -590,11 +649,19 @@ type NoteEdit struct {
 
 // PastedLogin defines model for PastedLogin.
 type PastedLogin struct {
-	Host    string    `json:"host"`
+	Host string `json:"host"`
+
+	// Preview The token with its middle hidden
+	Preview string    `json:"preview"`
 	SavedAt time.Time `json:"savedAt"`
 
 	// UserName The account the token logs in as, as the portal names it
 	UserName string `json:"userName"`
+}
+
+// PastedLoginCheck defines model for PastedLoginCheck.
+type PastedLoginCheck struct {
+	IsLive bool `json:"isLive"`
 }
 
 // PastedLoginDraft defines model for PastedLoginDraft.
@@ -693,6 +760,21 @@ type PublishedCourse struct {
 
 	// TotalChapters Chapters the course had when published; 0 when the index predates chapter selection
 	TotalChapters int `json:"totalChapters"`
+}
+
+// SavedCourse defines model for SavedCourse.
+type SavedCourse struct {
+	CourseUrl string    `json:"courseUrl"`
+	CreatedAt time.Time `json:"createdAt"`
+	Id        int64     `json:"id"`
+
+	// Title Known once the course has been previewed
+	Title *string `json:"title,omitempty"`
+}
+
+// SavedCourseDraft defines model for SavedCourseDraft.
+type SavedCourseDraft struct {
+	CourseUrl string `json:"courseUrl"`
 }
 
 // SearchHit defines model for SearchHit.
@@ -871,6 +953,12 @@ type PutLectureProgressJSONRequestBody = ProgressReport
 // EditNoteJSONRequestBody defines body for EditNote for application/json ContentType.
 type EditNoteJSONRequestBody = NoteEdit
 
+// AddSavedCourseJSONRequestBody defines body for AddSavedCourse for application/json ContentType.
+type AddSavedCourseJSONRequestBody = SavedCourseDraft
+
+// ChangeSavedCourseUrlJSONRequestBody defines body for ChangeSavedCourseUrl for application/json ContentType.
+type ChangeSavedCourseUrlJSONRequestBody = SavedCourseDraft
+
 // SaveStorageSettingsJSONRequestBody defines body for SaveStorageSettings for application/json ContentType.
 type SaveStorageSettingsJSONRequestBody = StorageDraft
 
@@ -957,6 +1045,9 @@ type ServerInterface interface {
 	// ForgetPastedLogin Forget the token pasted for a portal
 	// (DELETE /api/downloads/tokens/{host})
 	ForgetPastedLogin(w http.ResponseWriter, r *http.Request, host string)
+	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
+	// (POST /api/downloads/tokens/{host}/check)
+	CheckPastedLogin(w http.ResponseWriter, r *http.Request, host string)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(w http.ResponseWriter, r *http.Request)
@@ -969,6 +1060,9 @@ type ServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (DELETE /api/jobs/{jobId})
 	CancelJob(w http.ResponseWriter, r *http.Request, jobId string)
+	// GetJobDetail Where each lecture of a job stands
+	// (GET /api/jobs/{jobId}/detail)
+	GetJobDetail(w http.ResponseWriter, r *http.Request, jobId string)
 	// GetLectureCues Subtitle cues merged by timing for the bilingual overlay
 	// (GET /api/lectures/{lectureId}/cues)
 	GetLectureCues(w http.ResponseWriter, r *http.Request, lectureId LectureId, params GetLectureCuesParams)
@@ -1008,6 +1102,21 @@ type ServerInterface interface {
 	// GetPublishedCourse The course the cloud storage index lists, if storage is set up and holds one
 	// (GET /api/publish/published)
 	GetPublishedCourse(w http.ResponseWriter, r *http.Request)
+	// ListSavedCourses Course links saved for downloading, newest first
+	// (GET /api/saved-courses)
+	ListSavedCourses(w http.ResponseWriter, r *http.Request)
+	// AddSavedCourse Save a course link
+	// (POST /api/saved-courses)
+	AddSavedCourse(w http.ResponseWriter, r *http.Request)
+	// DeleteSavedCourse Forget a saved course; downloaded files stay
+	// (DELETE /api/saved-courses/{id})
+	DeleteSavedCourse(w http.ResponseWriter, r *http.Request, id int64)
+	// ChangeSavedCourseUrl Point a saved course at another link
+	// (PUT /api/saved-courses/{id})
+	ChangeSavedCourseUrl(w http.ResponseWriter, r *http.Request, id int64)
+	// PreviewSavedCourse Ask Udemy what downloading the course would fetch, without downloading anything
+	// (POST /api/saved-courses/{id}/preview)
+	PreviewSavedCourse(w http.ResponseWriter, r *http.Request, id int64)
 	// SearchSubtitles Find the moments a phrase is said in any lecture, diacritics ignored and the last word matched as a prefix
 	// (GET /api/search)
 	SearchSubtitles(w http.ResponseWriter, r *http.Request, params SearchSubtitlesParams)
@@ -1572,6 +1681,32 @@ func (siw *ServerInterfaceWrapper) ForgetPastedLogin(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// CheckPastedLogin operation middleware
+func (siw *ServerInterfaceWrapper) CheckPastedLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckPastedLogin(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListHistory operation middleware
 func (siw *ServerInterfaceWrapper) ListHistory(w http.ResponseWriter, r *http.Request) {
 
@@ -1631,6 +1766,32 @@ func (siw *ServerInterfaceWrapper) CancelJob(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelJob(w, r, jobId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetJobDetail operation middleware
+func (siw *ServerInterfaceWrapper) GetJobDetail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", r.PathValue("jobId"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetJobDetail(w, r, jobId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1938,6 +2099,112 @@ func (siw *ServerInterfaceWrapper) GetPublishedCourse(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListSavedCourses operation middleware
+func (siw *ServerInterfaceWrapper) ListSavedCourses(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSavedCourses(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddSavedCourse operation middleware
+func (siw *ServerInterfaceWrapper) AddSavedCourse(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddSavedCourse(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSavedCourse operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSavedCourse(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSavedCourse(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeSavedCourseUrl operation middleware
+func (siw *ServerInterfaceWrapper) ChangeSavedCourseUrl(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeSavedCourseUrl(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSavedCourse operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSavedCourse(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSavedCourse(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SearchSubtitles operation middleware
 func (siw *ServerInterfaceWrapper) SearchSubtitles(w http.ResponseWriter, r *http.Request) {
 
@@ -2222,8 +2489,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/downloads/tokens", wrapper.ListPastedLogins)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/downloads/tokens", wrapper.SavePastedLogin)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/downloads/tokens/{host}", wrapper.ForgetPastedLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/downloads/tokens/{host}/check", wrapper.CheckPastedLogin)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/saved-courses", wrapper.ListSavedCourses)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/saved-courses", wrapper.AddSavedCourse)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/saved-courses/{id}", wrapper.DeleteSavedCourse)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/saved-courses/{id}", wrapper.ChangeSavedCourseUrl)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/saved-courses/{id}/preview", wrapper.PreviewSavedCourse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/jobs", wrapper.ListJobs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/jobs", wrapper.CreateJob)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/jobs/{jobId}/detail", wrapper.GetJobDetail)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/jobs/{jobId}", wrapper.CancelJob)
 
 	return m
@@ -3444,6 +3718,76 @@ func (response ForgetPastedLogin503ApplicationProblemPlusJSONResponse) VisitForg
 	return err
 }
 
+type CheckPastedLoginRequestObject struct {
+	Host string `json:"host"`
+}
+
+type CheckPastedLoginResponseObject interface {
+	VisitCheckPastedLoginResponse(w http.ResponseWriter) error
+}
+
+type CheckPastedLogin200JSONResponse PastedLoginCheck
+
+func (response CheckPastedLogin200JSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPastedLogin404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CheckPastedLogin404ApplicationProblemPlusJSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPastedLogin502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response CheckPastedLogin502ApplicationProblemPlusJSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPastedLogin503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CheckPastedLogin503ApplicationProblemPlusJSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListHistoryRequestObject struct {
 }
 
@@ -3609,6 +3953,60 @@ type CancelJob503ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CancelJob503ApplicationProblemPlusJSONResponse) VisitCancelJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDetailRequestObject struct {
+	JobId string `json:"jobId"`
+}
+
+type GetJobDetailResponseObject interface {
+	VisitGetJobDetailResponse(w http.ResponseWriter) error
+}
+
+type GetJobDetail200JSONResponse JobDetail
+
+func (response GetJobDetail200JSONResponse) VisitGetJobDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDetail404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDetail404ApplicationProblemPlusJSONResponse) VisitGetJobDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDetail503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDetail503ApplicationProblemPlusJSONResponse) VisitGetJobDetailResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
@@ -4175,6 +4573,334 @@ func (response GetPublishedCourse502ApplicationProblemPlusJSONResponse) VisitGet
 	return err
 }
 
+type ListSavedCoursesRequestObject struct {
+}
+
+type ListSavedCoursesResponseObject interface {
+	VisitListSavedCoursesResponse(w http.ResponseWriter) error
+}
+
+type ListSavedCourses200JSONResponse []SavedCourse
+
+func (response ListSavedCourses200JSONResponse) VisitListSavedCoursesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSavedCourses503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListSavedCourses503ApplicationProblemPlusJSONResponse) VisitListSavedCoursesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSavedCourseRequestObject struct {
+	Body *AddSavedCourseJSONRequestBody
+}
+
+type AddSavedCourseResponseObject interface {
+	VisitAddSavedCourseResponse(w http.ResponseWriter) error
+}
+
+type AddSavedCourse201JSONResponse SavedCourse
+
+func (response AddSavedCourse201JSONResponse) VisitAddSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSavedCourse400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response AddSavedCourse400ApplicationProblemPlusJSONResponse) VisitAddSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSavedCourse409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response AddSavedCourse409ApplicationProblemPlusJSONResponse) VisitAddSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSavedCourse503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response AddSavedCourse503ApplicationProblemPlusJSONResponse) VisitAddSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSavedCourseRequestObject struct {
+	Id int64 `json:"id"`
+}
+
+type DeleteSavedCourseResponseObject interface {
+	VisitDeleteSavedCourseResponse(w http.ResponseWriter) error
+}
+
+type DeleteSavedCourse204Response struct {
+}
+
+func (response DeleteSavedCourse204Response) VisitDeleteSavedCourseResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteSavedCourse404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteSavedCourse404ApplicationProblemPlusJSONResponse) VisitDeleteSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSavedCourse503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteSavedCourse503ApplicationProblemPlusJSONResponse) VisitDeleteSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeSavedCourseUrlRequestObject struct {
+	Id   int64 `json:"id"`
+	Body *ChangeSavedCourseUrlJSONRequestBody
+}
+
+type ChangeSavedCourseUrlResponseObject interface {
+	VisitChangeSavedCourseUrlResponse(w http.ResponseWriter) error
+}
+
+type ChangeSavedCourseUrl200JSONResponse SavedCourse
+
+func (response ChangeSavedCourseUrl200JSONResponse) VisitChangeSavedCourseUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeSavedCourseUrl400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeSavedCourseUrl400ApplicationProblemPlusJSONResponse) VisitChangeSavedCourseUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeSavedCourseUrl404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeSavedCourseUrl404ApplicationProblemPlusJSONResponse) VisitChangeSavedCourseUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeSavedCourseUrl409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeSavedCourseUrl409ApplicationProblemPlusJSONResponse) VisitChangeSavedCourseUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeSavedCourseUrl503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeSavedCourseUrl503ApplicationProblemPlusJSONResponse) VisitChangeSavedCourseUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSavedCourseRequestObject struct {
+	Id int64 `json:"id"`
+}
+
+type PreviewSavedCourseResponseObject interface {
+	VisitPreviewSavedCourseResponse(w http.ResponseWriter) error
+}
+
+type PreviewSavedCourse200JSONResponse CoursePreview
+
+func (response PreviewSavedCourse200JSONResponse) VisitPreviewSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSavedCourse400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSavedCourse400ApplicationProblemPlusJSONResponse) VisitPreviewSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSavedCourse404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSavedCourse404ApplicationProblemPlusJSONResponse) VisitPreviewSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSavedCourse502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSavedCourse502ApplicationProblemPlusJSONResponse) VisitPreviewSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSavedCourse503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSavedCourse503ApplicationProblemPlusJSONResponse) VisitPreviewSavedCourseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SearchSubtitlesRequestObject struct {
 	Params SearchSubtitlesParams
 }
@@ -4487,6 +5213,9 @@ type StrictServerInterface interface {
 	// ForgetPastedLogin Forget the token pasted for a portal
 	// (DELETE /api/downloads/tokens/{host})
 	ForgetPastedLogin(ctx context.Context, request ForgetPastedLoginRequestObject) (ForgetPastedLoginResponseObject, error)
+	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
+	// (POST /api/downloads/tokens/{host}/check)
+	CheckPastedLogin(ctx context.Context, request CheckPastedLoginRequestObject) (CheckPastedLoginResponseObject, error)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
@@ -4499,6 +5228,9 @@ type StrictServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (DELETE /api/jobs/{jobId})
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
+	// GetJobDetail Where each lecture of a job stands
+	// (GET /api/jobs/{jobId}/detail)
+	GetJobDetail(ctx context.Context, request GetJobDetailRequestObject) (GetJobDetailResponseObject, error)
 	// GetLectureCues Subtitle cues merged by timing for the bilingual overlay
 	// (GET /api/lectures/{lectureId}/cues)
 	GetLectureCues(ctx context.Context, request GetLectureCuesRequestObject) (GetLectureCuesResponseObject, error)
@@ -4538,6 +5270,21 @@ type StrictServerInterface interface {
 	// GetPublishedCourse The course the cloud storage index lists, if storage is set up and holds one
 	// (GET /api/publish/published)
 	GetPublishedCourse(ctx context.Context, request GetPublishedCourseRequestObject) (GetPublishedCourseResponseObject, error)
+	// ListSavedCourses Course links saved for downloading, newest first
+	// (GET /api/saved-courses)
+	ListSavedCourses(ctx context.Context, request ListSavedCoursesRequestObject) (ListSavedCoursesResponseObject, error)
+	// AddSavedCourse Save a course link
+	// (POST /api/saved-courses)
+	AddSavedCourse(ctx context.Context, request AddSavedCourseRequestObject) (AddSavedCourseResponseObject, error)
+	// DeleteSavedCourse Forget a saved course; downloaded files stay
+	// (DELETE /api/saved-courses/{id})
+	DeleteSavedCourse(ctx context.Context, request DeleteSavedCourseRequestObject) (DeleteSavedCourseResponseObject, error)
+	// ChangeSavedCourseUrl Point a saved course at another link
+	// (PUT /api/saved-courses/{id})
+	ChangeSavedCourseUrl(ctx context.Context, request ChangeSavedCourseUrlRequestObject) (ChangeSavedCourseUrlResponseObject, error)
+	// PreviewSavedCourse Ask Udemy what downloading the course would fetch, without downloading anything
+	// (POST /api/saved-courses/{id}/preview)
+	PreviewSavedCourse(ctx context.Context, request PreviewSavedCourseRequestObject) (PreviewSavedCourseResponseObject, error)
 	// SearchSubtitles Find the moments a phrase is said in any lecture, diacritics ignored and the last word matched as a prefix
 	// (GET /api/search)
 	SearchSubtitles(ctx context.Context, request SearchSubtitlesRequestObject) (SearchSubtitlesResponseObject, error)
@@ -5304,6 +6051,32 @@ func (sh *strictHandler) ForgetPastedLogin(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// CheckPastedLogin operation middleware
+func (sh *strictHandler) CheckPastedLogin(w http.ResponseWriter, r *http.Request, host string) {
+	var request CheckPastedLoginRequestObject
+
+	request.Host = host
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckPastedLogin(ctx, request.(CheckPastedLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckPastedLogin")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckPastedLoginResponseObject); ok {
+		if err := validResponse.VisitCheckPastedLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListHistory operation middleware
 func (sh *strictHandler) ListHistory(w http.ResponseWriter, r *http.Request) {
 	var request ListHistoryRequestObject
@@ -5402,6 +6175,32 @@ func (sh *strictHandler) CancelJob(w http.ResponseWriter, r *http.Request, jobId
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelJobResponseObject); ok {
 		if err := validResponse.VisitCancelJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetJobDetail operation middleware
+func (sh *strictHandler) GetJobDetail(w http.ResponseWriter, r *http.Request, jobId string) {
+	var request GetJobDetailRequestObject
+
+	request.JobId = jobId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetJobDetail(ctx, request.(GetJobDetailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetJobDetail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetJobDetailResponseObject); ok {
+		if err := validResponse.VisitGetJobDetailResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5751,6 +6550,146 @@ func (sh *strictHandler) GetPublishedCourse(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetPublishedCourseResponseObject); ok {
 		if err := validResponse.VisitGetPublishedCourseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSavedCourses operation middleware
+func (sh *strictHandler) ListSavedCourses(w http.ResponseWriter, r *http.Request) {
+	var request ListSavedCoursesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListSavedCourses(ctx, request.(ListSavedCoursesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSavedCourses")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSavedCoursesResponseObject); ok {
+		if err := validResponse.VisitListSavedCoursesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddSavedCourse operation middleware
+func (sh *strictHandler) AddSavedCourse(w http.ResponseWriter, r *http.Request) {
+	var request AddSavedCourseRequestObject
+
+	var body AddSavedCourseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddSavedCourse(ctx, request.(AddSavedCourseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddSavedCourse")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddSavedCourseResponseObject); ok {
+		if err := validResponse.VisitAddSavedCourseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSavedCourse operation middleware
+func (sh *strictHandler) DeleteSavedCourse(w http.ResponseWriter, r *http.Request, id int64) {
+	var request DeleteSavedCourseRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteSavedCourse(ctx, request.(DeleteSavedCourseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSavedCourse")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSavedCourseResponseObject); ok {
+		if err := validResponse.VisitDeleteSavedCourseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeSavedCourseUrl operation middleware
+func (sh *strictHandler) ChangeSavedCourseUrl(w http.ResponseWriter, r *http.Request, id int64) {
+	var request ChangeSavedCourseUrlRequestObject
+
+	request.Id = id
+
+	var body ChangeSavedCourseUrlJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ChangeSavedCourseUrl(ctx, request.(ChangeSavedCourseUrlRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeSavedCourseUrl")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeSavedCourseUrlResponseObject); ok {
+		if err := validResponse.VisitChangeSavedCourseUrlResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSavedCourse operation middleware
+func (sh *strictHandler) PreviewSavedCourse(w http.ResponseWriter, r *http.Request, id int64) {
+	var request PreviewSavedCourseRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSavedCourse(ctx, request.(PreviewSavedCourseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSavedCourse")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSavedCourseResponseObject); ok {
+		if err := validResponse.VisitPreviewSavedCourseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

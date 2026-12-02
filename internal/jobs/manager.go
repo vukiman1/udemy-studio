@@ -48,6 +48,7 @@ type Manager struct {
 	mutex       sync.Mutex
 	jobs        map[string]*Job
 	cancels     map[string]context.CancelFunc
+	details     map[string]*Detail
 	subscribers map[chan Job]struct{}
 }
 
@@ -57,6 +58,7 @@ func NewManager(deps Deps) *Manager {
 		wake:        make(chan struct{}, 1),
 		jobs:        map[string]*Job{},
 		cancels:     map[string]context.CancelFunc{},
+		details:     map[string]*Detail{},
 		subscribers: map[chan Job]struct{}{},
 	}
 }
@@ -184,6 +186,29 @@ func (manager *Manager) nextQueued() (string, bool) {
 	return oldest.ID, true
 }
 
+func (manager *Manager) applyToDetail(id string, event Event) {
+	if event.Kind == EventCourseStarted {
+		manager.details[id] = newDetail(event.Plan)
+		return
+	}
+	if detail, ok := manager.details[id]; ok {
+		detail.apply(event)
+	}
+}
+
+func (manager *Manager) Detail(id string) (Detail, error) {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	if _, ok := manager.jobs[id]; !ok {
+		return Detail{}, fmt.Errorf("%w: %s", ErrJobNotFound, id)
+	}
+	detail, ok := manager.details[id]
+	if !ok {
+		return Detail{}, fmt.Errorf("%w: %s", ErrNoDetail, id)
+	}
+	return detail.clone(), nil
+}
+
 func (manager *Manager) signalWork() {
 	select {
 	case manager.wake <- struct{}{}:
@@ -245,6 +270,7 @@ func (manager *Manager) download(ctx context.Context, job Job) error {
 		manager.mutex.Lock()
 		current := manager.jobs[job.ID]
 		current.apply(event)
+		manager.applyToDetail(job.ID, event)
 		snapshot := cloneJob(current)
 		manager.mutex.Unlock()
 		manager.persistAndLog(context.WithoutCancel(ctx), snapshot)

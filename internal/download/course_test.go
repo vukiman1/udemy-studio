@@ -462,3 +462,26 @@ func TestQuizThatCannotBeFetchedIsReportedAsAFailedQuiz(t *testing.T) {
 		t.Errorf("failed = %v, %v; want the quiz reported", summary.Failed, err)
 	}
 }
+
+func TestARerunReportsWhatIsOnDiskSoItsEstimateOnlyCountsWhatIsLeft(t *testing.T) {
+	outputDir := t.TempDir()
+	_, firstEvents, err := runCourse(t, t.Context(), samplePlan(), &fakeTools{}, outputDir)
+	if err != nil {
+		t.Fatalf("Course: %v", err)
+	}
+	if got := firstEvents[0].PendingSeconds; got != 347 {
+		t.Errorf("first run PendingSeconds = %d; want the 347s of the one video with a length", got)
+	}
+
+	_, rerunEvents, err := runCourse(t, t.Context(), samplePlan(), &fakeTools{}, outputDir)
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if got := rerunEvents[0].PendingSeconds; got != 0 {
+		t.Errorf("rerun PendingSeconds = %d; want 0, everything with a length is on disk", got)
+	}
+	welcome := rerunEvents[0].Plan[0].Lectures[0]
+	if !welcome.IsComplete || welcome.Seconds != 347 {
+		t.Errorf("rerun plan lecture = %+v; want complete with its length", welcome)
+	}
+}

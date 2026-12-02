@@ -1,10 +1,14 @@
 import { useMutation } from '@tanstack/react-query'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { cancelJob } from '../../api/download-queries'
 import type { Job } from '../../api/types'
 import { ProgressBar } from '../../app/ProgressBar'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
+import { formatRoughDuration } from '../../app/rough-duration'
+import { JobDetailDialog } from './JobDetailDialog'
 import { jobErrorText } from './job-error'
+import { estimateRemainingSeconds } from './job-estimate'
+import { useNow } from './use-now'
 import { JOB_STATUS_LABELS, isActive } from './job-list'
 import { DISPLAY_LOCALE } from '../../app/display-locale'
 
@@ -27,6 +31,9 @@ interface JobCardProps {
 
 export function JobCard({ job }: JobCardProps): ReactElement {
   const cancel = useMutation({ mutationFn: cancelJob })
+  const [isDetailOpen, setIsDetailOpen] = useState(false)
+  const now = useNow(job.status === 'running')
+  const remainingSeconds = estimateRemainingSeconds(job, now)
   const { progress } = job
 
   return (
@@ -40,6 +47,17 @@ export function JobCard({ job }: JobCardProps): ReactElement {
         >
           {JOB_STATUS_LABELS[job.status]}
         </span>
+        {progress.totalLectures > 0 && (
+          <Button
+            variant={ButtonVariant.Ghost}
+            size={ButtonSize.Small}
+            onClick={() => {
+              setIsDetailOpen(true)
+            }}
+          >
+            Details
+          </Button>
+        )}
         {isActive(job) && (
           <Button
             variant={ButtonVariant.Ghost}
@@ -67,7 +85,19 @@ export function JobCard({ job }: JobCardProps): ReactElement {
         />
       )}
       {progress.currentLecture !== undefined && (
-        <p className="text-[13px] wrap-anywhere">{progress.currentLecture}</p>
+        <p className="text-[13px] wrap-anywhere">
+          {progress.currentChapter !== undefined && (
+            <span className="text-muted">{progress.currentChapter} · </span>
+          )}
+          {progress.currentLecture}
+        </p>
+      )}
+      {job.status === 'running' && (
+        <p className="text-xs text-muted">
+          {remainingSeconds === undefined
+            ? 'Estimating time left…'
+            : `About ${formatRoughDuration(remainingSeconds)} left`}
+        </p>
       )}
       {job.error !== undefined && (
         <p className="text-[13px] wrap-anywhere text-danger" title={job.error}>
@@ -91,6 +121,14 @@ export function JobCard({ job }: JobCardProps): ReactElement {
             ))}
           </ul>
         </details>
+      )}
+      {isDetailOpen && (
+        <JobDetailDialog
+          job={job}
+          onClose={() => {
+            setIsDetailOpen(false)
+          }}
+        />
       )}
     </article>
   )

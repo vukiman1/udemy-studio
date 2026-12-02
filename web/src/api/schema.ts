@@ -662,6 +662,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/downloads/tokens/{host}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the portal whether the token saved for it is still accepted */
+        post: operations["checkPastedLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course links saved for downloading, newest first */
+        get: operations["listSavedCourses"];
+        put?: never;
+        /** Save a course link */
+        post: operations["addSavedCourse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-courses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Point a saved course at another link */
+        put: operations["changeSavedCourseUrl"];
+        post?: never;
+        /** Forget a saved course; downloaded files stay */
+        delete: operations["deleteSavedCourse"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-courses/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Udemy what downloading the course would fetch, without downloading anything */
+        post: operations["previewSavedCourse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -674,6 +746,23 @@ export interface paths {
         put?: never;
         /** Queue a course download */
         post: operations["createJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{jobId}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where each lecture of a job stands */
+        get: operations["getJobDetail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1102,8 +1191,61 @@ export interface components {
             host: string;
             /** @description The account the token logs in as, as the portal names it */
             userName: string;
+            /** @description The token with its middle hidden */
+            preview: string;
             /** Format: date-time */
             savedAt: string;
+        };
+        SavedCourse: {
+            /** Format: int64 */
+            id: number;
+            courseUrl: string;
+            /** @description Known once the course has been previewed */
+            title?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SavedCourseDraft: {
+            courseUrl: string;
+        };
+        CoursePreview: {
+            title: string;
+            chapters: components["schemas"]["ChapterPreview"][];
+            warnings: string[];
+        };
+        ChapterPreview: {
+            index: number;
+            dir: string;
+            lectures: components["schemas"]["LecturePreview"][];
+        };
+        LecturePreview: {
+            number: number;
+            title: string;
+            /** @description The lecture's media, such as video, html or quiz */
+            kind: string;
+            durationSeconds?: number;
+            /** @description Everything the lecture needs is on disk, so a download skips it */
+            isPresent: boolean;
+            /** @description False for lectures a download skips or can only report as failed, such as practice and DRM */
+            isDownloadable: boolean;
+        };
+        JobDetail: {
+            chapters: components["schemas"]["JobDetailChapter"][];
+        };
+        JobDetailChapter: {
+            index: number;
+            dir: string;
+            lectures: components["schemas"]["JobDetailLecture"][];
+        };
+        JobDetailLecture: {
+            number: number;
+            title: string;
+            seconds?: number;
+            /** @description pending, active, done, skipped or failed */
+            state: string;
+        };
+        PastedLoginCheck: {
+            isLive: boolean;
         };
         PastedLoginDraft: {
             /** @description The portal's host, or any URL on it */
@@ -1159,7 +1301,12 @@ export interface components {
             courseTitle: string;
             totalLectures: number;
             finishedCount: number;
+            currentChapter?: string;
             currentLecture?: string;
+            /** @description Video length the download has to fetch */
+            pendingSeconds: number;
+            /** @description How much of pendingSeconds is fetched so far */
+            doneSeconds: number;
         };
     };
     responses: {
@@ -2429,6 +2576,157 @@ export interface operations {
             503: components["responses"]["DownloadsUnavailable"];
         };
     };
+    checkPastedLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The portal answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastedLoginCheck"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["ProviderUnreachable"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    listSavedCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved courses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCourse"][];
+                };
+            };
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    addSavedCourse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedCourseDraft"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCourse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    changeSavedCourseUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedCourseDraft"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCourse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    deleteSavedCourse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    previewSavedCourse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The course's chapters and lectures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["ProviderUnreachable"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
     listJobs: {
         parameters: {
             query?: never;
@@ -2473,6 +2771,30 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            503: components["responses"]["DownloadsUnavailable"];
+        };
+    };
+    getJobDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's chapters and lectures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DownloadsUnavailable"];
         };
     };

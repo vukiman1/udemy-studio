@@ -66,9 +66,11 @@ func toJob(job jobs.Job) gen.Job {
 		FinishedAt: job.FinishedAt,
 		Failures:   job.Failures,
 		Progress: gen.JobProgress{
-			CourseTitle:   job.Progress.CourseTitle,
-			TotalLectures: job.Progress.TotalLectures,
-			FinishedCount: job.Progress.FinishedCount,
+			CourseTitle:    job.Progress.CourseTitle,
+			TotalLectures:  job.Progress.TotalLectures,
+			FinishedCount:  job.Progress.FinishedCount,
+			PendingSeconds: job.Progress.PendingSeconds,
+			DoneSeconds:    job.Progress.DoneSeconds,
 		},
 	}
 	if response.Failures == nil {
@@ -76,6 +78,9 @@ func toJob(job jobs.Job) gen.Job {
 	}
 	if job.Request.Chapters != "" {
 		response.Chapters = &job.Request.Chapters
+	}
+	if job.Progress.CurrentChapter != "" {
+		response.Progress.CurrentChapter = &job.Progress.CurrentChapter
 	}
 	if job.Progress.CurrentLecture != "" {
 		response.Progress.CurrentLecture = &job.Progress.CurrentLecture
@@ -86,6 +91,35 @@ func toJob(job jobs.Job) gen.Job {
 	if job.ErrorKind != "" {
 		kind := gen.JobErrorKind(job.ErrorKind)
 		response.ErrorKind = &kind
+	}
+	return response
+}
+
+func (server apiServer) GetJobDetail(_ context.Context, request gen.GetJobDetailRequestObject) (gen.GetJobDetailResponseObject, error) {
+	if server.deps.Jobs == nil {
+		return gen.GetJobDetail503ApplicationProblemPlusJSONResponse{DownloadsUnavailableApplicationProblemPlusJSONResponse: downloadsUnavailable()}, nil
+	}
+	detail, err := server.deps.Jobs.Detail(request.JobId)
+	if errors.Is(err, jobs.ErrJobNotFound) || errors.Is(err, jobs.ErrNoDetail) {
+		return gen.GetJobDetail404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetJobDetail200JSONResponse(toJobDetail(detail)), nil
+}
+
+func toJobDetail(detail jobs.Detail) gen.JobDetail {
+	response := gen.JobDetail{Chapters: make([]gen.JobDetailChapter, len(detail.Chapters))}
+	for position, chapter := range detail.Chapters {
+		lectures := make([]gen.JobDetailLecture, len(chapter.Lectures))
+		for lecturePosition, lecture := range chapter.Lectures {
+			lectures[lecturePosition] = gen.JobDetailLecture{Number: lecture.Number, Title: lecture.Title, State: string(lecture.State)}
+			if lecture.Seconds > 0 {
+				lectures[lecturePosition].Seconds = &lecture.Seconds
+			}
+		}
+		response.Chapters[position] = gen.JobDetailChapter{Index: chapter.Index, Dir: chapter.Dir, Lectures: lectures}
 	}
 	return response
 }

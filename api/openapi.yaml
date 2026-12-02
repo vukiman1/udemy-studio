@@ -853,6 +853,138 @@ paths:
         "503":
           $ref: "#/components/responses/DownloadsUnavailable"
 
+  /api/downloads/tokens/{host}/check:
+    post:
+      operationId: checkPastedLogin
+      summary: Ask the portal whether the token saved for it is still accepted
+      parameters:
+        - name: host
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The portal answered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PastedLoginCheck"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
+  /api/saved-courses:
+    get:
+      operationId: listSavedCourses
+      summary: Course links saved for downloading, newest first
+      responses:
+        "200":
+          description: Saved courses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SavedCourse"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+    post:
+      operationId: addSavedCourse
+      summary: Save a course link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavedCourseDraft"
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedCourse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
+  /api/saved-courses/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    put:
+      operationId: changeSavedCourseUrl
+      summary: Point a saved course at another link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavedCourseDraft"
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedCourse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+    delete:
+      operationId: deleteSavedCourse
+      summary: Forget a saved course; downloaded files stay
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
+  /api/saved-courses/{id}/preview:
+    post:
+      operationId: previewSavedCourse
+      summary: Ask Udemy what downloading the course would fetch, without downloading anything
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The course's chapters and lectures
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoursePreview"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
   /api/jobs:
     get:
       operationId: listJobs
@@ -886,6 +1018,28 @@ paths:
                 $ref: "#/components/schemas/Job"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
+  /api/jobs/{jobId}/detail:
+    get:
+      operationId: getJobDetail
+      summary: Where each lecture of a job stands
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job's chapters and lectures
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDetail"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/DownloadsUnavailable"
 
@@ -1705,16 +1859,133 @@ components:
 
     PastedLogin:
       type: object
-      required: [host, userName, savedAt]
+      required: [host, userName, preview, savedAt]
       properties:
         host:
           type: string
         userName:
           type: string
           description: The account the token logs in as, as the portal names it
+        preview:
+          type: string
+          description: The token with its middle hidden
         savedAt:
           type: string
           format: date-time
+
+    SavedCourse:
+      type: object
+      required: [id, courseUrl, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        courseUrl:
+          type: string
+        title:
+          type: string
+          description: Known once the course has been previewed
+        createdAt:
+          type: string
+          format: date-time
+
+    SavedCourseDraft:
+      type: object
+      required: [courseUrl]
+      properties:
+        courseUrl:
+          type: string
+
+    CoursePreview:
+      type: object
+      required: [title, chapters, warnings]
+      properties:
+        title:
+          type: string
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChapterPreview"
+        warnings:
+          type: array
+          items:
+            type: string
+
+    ChapterPreview:
+      type: object
+      required: [index, dir, lectures]
+      properties:
+        index:
+          type: integer
+        dir:
+          type: string
+        lectures:
+          type: array
+          items:
+            $ref: "#/components/schemas/LecturePreview"
+
+    LecturePreview:
+      type: object
+      required: [number, title, kind, isPresent, isDownloadable]
+      properties:
+        number:
+          type: integer
+        title:
+          type: string
+        kind:
+          type: string
+          description: The lecture's media, such as video, html or quiz
+        durationSeconds:
+          type: integer
+        isPresent:
+          type: boolean
+          description: Everything the lecture needs is on disk, so a download skips it
+        isDownloadable:
+          type: boolean
+          description: False for lectures a download skips or can only report as failed, such as practice and DRM
+
+    JobDetail:
+      type: object
+      required: [chapters]
+      properties:
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobDetailChapter"
+
+    JobDetailChapter:
+      type: object
+      required: [index, dir, lectures]
+      properties:
+        index:
+          type: integer
+        dir:
+          type: string
+        lectures:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobDetailLecture"
+
+    JobDetailLecture:
+      type: object
+      required: [number, title, state]
+      properties:
+        number:
+          type: integer
+        title:
+          type: string
+        seconds:
+          type: integer
+        state:
+          type: string
+          description: pending, active, done, skipped or failed
+
+    PastedLoginCheck:
+      type: object
+      required: [isLive]
+      properties:
+        isLive:
+          type: boolean
 
     PastedLoginDraft:
       type: object
@@ -1825,7 +2096,7 @@ components:
 
     JobProgress:
       type: object
-      required: [courseTitle, totalLectures, finishedCount]
+      required: [courseTitle, totalLectures, finishedCount, pendingSeconds, doneSeconds]
       properties:
         courseTitle:
           type: string
@@ -1833,5 +2104,13 @@ components:
           type: integer
         finishedCount:
           type: integer
+        currentChapter:
+          type: string
         currentLecture:
           type: string
+        pendingSeconds:
+          type: integer
+          description: Video length the download has to fetch
+        doneSeconds:
+          type: integer
+          description: How much of pendingSeconds is fetched so far

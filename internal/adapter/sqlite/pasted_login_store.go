@@ -20,6 +20,7 @@ type sealedPastedLogin struct {
 	Host     string    `json:"host"`
 	Token    string    `json:"token"` //nolint:gosec // reason: the whole row is sealed before it is stored
 	UserName string    `json:"userName"`
+	Preview  string    `json:"preview"`
 	SavedAt  time.Time `json:"savedAt"`
 }
 
@@ -51,7 +52,7 @@ func (store *PastedLoginStore) LoadPastedLogins(ctx context.Context) ([]login.Pa
 	}
 	logins := make([]login.PastedLogin, len(stored))
 	for position, saved := range stored {
-		logins[position] = login.PastedLogin{Host: saved.Host, Token: secret.New(saved.Token), UserName: saved.UserName, SavedAt: saved.SavedAt}
+		logins[position] = login.PastedLogin{Host: saved.Host, Token: secret.New(saved.Token), UserName: saved.UserName, Preview: saved.Preview, SavedAt: saved.SavedAt}
 	}
 	return logins, nil
 }
@@ -59,7 +60,7 @@ func (store *PastedLoginStore) LoadPastedLogins(ctx context.Context) ([]login.Pa
 func (store *PastedLoginStore) SavePastedLogins(ctx context.Context, logins []login.PastedLogin) error {
 	stored := make([]sealedPastedLogin, len(logins))
 	for position, saved := range logins {
-		stored[position] = sealedPastedLogin{Host: saved.Host, Token: saved.Token.Reveal(), UserName: saved.UserName, SavedAt: saved.SavedAt}
+		stored[position] = sealedPastedLogin{Host: saved.Host, Token: saved.Token.Reveal(), UserName: saved.UserName, Preview: saved.Preview, SavedAt: saved.SavedAt}
 	}
 	plain, err := json.Marshal(stored)
 	if err != nil {
