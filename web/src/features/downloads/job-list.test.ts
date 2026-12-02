@@ -9,7 +9,13 @@ function job(id: string, createdAt: string, overrides: Partial<Job> = {}): Job {
     status: 'queued',
     createdAt,
     failures: [],
-    progress: { courseTitle: '', totalLectures: 0, finishedCount: 0 },
+    progress: {
+      courseTitle: '',
+      totalLectures: 0,
+      finishedCount: 0,
+      pendingSeconds: 0,
+      doneSeconds: 0,
+    },
     ...overrides,
   }
 }
