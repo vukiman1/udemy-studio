@@ -13,17 +13,19 @@ var (
 )
 
 type ChapterPlan struct {
-	Dir         string
-	Files       int
-	SizeBytes   int64
-	IsPublished bool
-	HasChanges  bool
+	Dir          string
+	Files        int
+	SizeBytes    int64
+	PendingBytes int64
+	IsPublished  bool
+	HasChanges   bool
 }
 
 type Selection struct {
-	Files      []courseFile
-	TotalBytes int64
-	Chapters   []string
+	Files        []courseFile
+	TotalBytes   int64
+	PendingBytes int64
+	Chapters     []string
 }
 
 func chapterOf(filePath string) string {
@@ -46,6 +48,7 @@ func (plan Plan) Chapters() []ChapterPlan {
 		}
 		chapters[len(chapters)-1].Files++
 		chapters[len(chapters)-1].SizeBytes += file.SizeBytes
+		chapters[len(chapters)-1].PendingBytes += plan.pendingBytes(file)
 	}
 	return chapters
 }
@@ -81,6 +84,7 @@ func (plan Plan) Select(chapters []string) (Selection, error) {
 		if chapter == "" || slices.Contains(chapters, chapter) {
 			selection.Files = append(selection.Files, file)
 			selection.TotalBytes += file.SizeBytes
+			selection.PendingBytes += plan.pendingBytes(file)
 		}
 	}
 	return selection, nil
@@ -91,4 +95,12 @@ func (plan Plan) isChapterPublished(dir string) bool {
 		return false
 	}
 	return len(plan.Published.Chapters) == 0 || slices.Contains(plan.Published.Chapters, dir)
+}
+
+func (plan Plan) pendingBytes(file courseFile) int64 {
+	object, found := plan.Remote[ObjectKey(plan.Course.Dir, file.Path)]
+	if found && isUpToDate(object, file) {
+		return 0
+	}
+	return file.SizeBytes
 }

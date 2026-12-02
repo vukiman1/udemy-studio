@@ -104,6 +104,9 @@ function PublishPlanForm({
                 {chapter.published && (
                   <Cloud className="size-3.5 text-accent-soft" aria-label="On R2" />
                 )}
+                {chapter.published && chapter.pendingBytes > 0 && (
+                  <span className="text-accent-soft">+{formatBytes(chapter.pendingBytes)}</span>
+                )}
                 {formatBytes(chapter.sizeBytes)}
               </>
             ),

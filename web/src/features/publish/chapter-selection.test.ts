@@ -12,9 +12,9 @@ function plan(published: PublishPlan['published']): PublishPlan {
     sharedChanged: false,
     published,
     chapters: [
-      { dir: '01 - Intro', files: 3, sizeBytes: 1_000, published: true, changed: false },
-      { dir: '02 - Deep', files: 3, sizeBytes: 1_000, published: false, changed: true },
-      { dir: '03 - Extra', files: 3, sizeBytes: 1_000, published: true, changed: false },
+      { dir: '01 - Intro', files: 3, sizeBytes: 1_000, pendingBytes: 0, published: true, changed: false },
+      { dir: '02 - Deep', files: 3, sizeBytes: 1_000, pendingBytes: 0, published: false, changed: true },
+      { dir: '03 - Extra', files: 3, sizeBytes: 1_000, pendingBytes: 0, published: true, changed: false },
     ],
   }
 }
