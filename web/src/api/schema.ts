@@ -1098,6 +1098,11 @@ export interface components {
             files: number;
             /** Format: int64 */
             sizeBytes: number;
+            /**
+             * Format: int64
+             * @description Bytes of the chapter's files that publishing would send, leaving out those already in the bucket
+             */
+            pendingBytes: number;
             published: boolean;
             /** @description Whether publishing the chapter again would send or remove files */
             changed: boolean;

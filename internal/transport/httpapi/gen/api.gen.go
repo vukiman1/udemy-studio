@@ -707,11 +707,14 @@ type ProgressReport struct {
 // PublishChapter defines model for PublishChapter.
 type PublishChapter struct {
 	// Changed Whether publishing the chapter again would send or remove files
-	Changed   bool   `json:"changed"`
-	Dir       string `json:"dir"`
-	Files     int    `json:"files"`
-	Published bool   `json:"published"`
-	SizeBytes int64  `json:"sizeBytes"`
+	Changed bool   `json:"changed"`
+	Dir     string `json:"dir"`
+	Files   int    `json:"files"`
+
+	// PendingBytes Bytes of the chapter's files that publishing would send, leaving out those already in the bucket
+	PendingBytes int64 `json:"pendingBytes"`
+	Published    bool  `json:"published"`
+	SizeBytes    int64 `json:"sizeBytes"`
 }
 
 // PublishPlan defines model for PublishPlan.

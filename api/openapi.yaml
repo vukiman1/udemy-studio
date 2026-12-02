@@ -1693,7 +1693,7 @@ components:
 
     PublishChapter:
       type: object
-      required: [dir, files, sizeBytes, published, changed]
+      required: [dir, files, sizeBytes, pendingBytes, published, changed]
       properties:
         dir:
           type: string
@@ -1702,6 +1702,10 @@ components:
         sizeBytes:
           type: integer
           format: int64
+        pendingBytes:
+          type: integer
+          format: int64
+          description: Bytes of the chapter's files that publishing would send, leaving out those already in the bucket
         published:
           type: boolean
         changed:
