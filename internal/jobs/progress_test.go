@@ -41,3 +41,12 @@ func TestDetailFollowsEachLectureFromPendingToItsOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestAFailedLectureKeepsItsReasonInTheDetail(t *testing.T) {
+	detail := newDetail([]PlannedChapter{{Index: 1, Lectures: []PlannedLecture{{Number: 1, Title: "Locked"}}}})
+	detail.apply(Event{Kind: EventLectureFailed, ChapterIndex: 1, LectureNumber: 1, Reason: "DRM-protected", IsRetryable: false})
+	lecture := detail.Chapters[0].Lectures[0]
+	if lecture.State != LectureFailed || lecture.Reason != "DRM-protected" || lecture.IsRetryable {
+		t.Errorf("lecture = %+v; want failed with its reason and no retry", lecture)
+	}
+}

@@ -118,6 +118,9 @@ func toJobDetail(detail jobs.Detail) gen.JobDetail {
 			if lecture.Seconds > 0 {
 				lectures[lecturePosition].Seconds = &lecture.Seconds
 			}
+			if lecture.Reason != "" {
+				lectures[lecturePosition].Reason, lectures[lecturePosition].IsRetryable = &lecture.Reason, &lecture.IsRetryable
+			}
 		}
 		response.Chapters[position] = gen.JobDetailChapter{Index: chapter.Index, Dir: chapter.Dir, Lectures: lectures}
 	}

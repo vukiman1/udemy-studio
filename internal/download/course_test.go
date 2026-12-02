@@ -213,8 +213,9 @@ func TestFailedCaptionIsRetriedFourTimesThenRecorded(t *testing.T) {
 	if attempts != captionAttempts || !slices.Equal(summary.Failed, []string{"001 Welcome (caption: en)"}) {
 		t.Errorf("attempts = %d, failed = %v", attempts, summary.Failed)
 	}
-	if lectureEnd := events[len(events)-3]; lectureEnd.Kind != jobs.EventLectureFailed {
-		t.Errorf("lecture ended with %+v, want a failure", lectureEnd)
+	lectureEnd := events[len(events)-3]
+	if lectureEnd.Kind != jobs.EventLectureFailed || !lectureEnd.IsRetryable || lectureEnd.Reason == "" {
+		t.Errorf("lecture ended with %+v, want a retryable failure with its reason", lectureEnd)
 	}
 }
 
@@ -505,4 +506,20 @@ func TestEachFinishedChapterIsAnnouncedSoItCanBePlayedBeforeTheCourseEnds(t *tes
 	if want := []string{"01 - Intro", "02 - Skipped", "03 - More"}; !slices.Equal(announced, want) {
 		t.Errorf("chapters announced = %v; want %v", announced, want)
 	}
+}
+
+func TestADRMLectureFailsWithItsReasonAndNoRetry(t *testing.T) {
+	_, events, err := runCourse(t, t.Context(), samplePlan(), &fakeTools{}, t.TempDir())
+	if err != nil {
+		t.Fatalf("Course: %v", err)
+	}
+	for _, event := range events {
+		if event.Kind == jobs.EventLectureFailed && event.LectureTitle == "004 Locked" {
+			if event.IsRetryable || event.Reason != errDRMUnsupported.Error() {
+				t.Errorf("DRM failure = %+v; want its reason and no retry", event)
+			}
+			return
+		}
+	}
+	t.Error("no failure event for the DRM lecture")
 }
