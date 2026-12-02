@@ -538,6 +538,9 @@ type JobDetailChapter struct {
 
 // JobDetailLecture defines model for JobDetailLecture.
 type JobDetailLecture struct {
+	// Id Udemy lecture id
+	Id int64 `json:"id"`
+
 	// IsRetryable False when trying again cannot help, such as DRM-protected video
 	IsRetryable *bool `json:"isRetryable,omitempty"`
 	Number      int   `json:"number"`

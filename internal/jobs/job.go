@@ -106,6 +106,7 @@ const (
 )
 
 type PlannedLecture struct {
+	ID         int64
 	Number     int
 	Title      string
 	Seconds    int

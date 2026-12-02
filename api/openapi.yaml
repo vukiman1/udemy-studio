@@ -1968,8 +1968,12 @@ components:
 
     JobDetailLecture:
       type: object
-      required: [number, title, state]
+      required: [id, number, title, state]
       properties:
+        id:
+          type: integer
+          format: int64
+          description: Udemy lecture id
         number:
           type: integer
         title:

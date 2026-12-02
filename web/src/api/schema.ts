@@ -1238,6 +1238,11 @@ export interface components {
             lectures: components["schemas"]["JobDetailLecture"][];
         };
         JobDetailLecture: {
+            /**
+             * Format: int64
+             * @description Udemy lecture id
+             */
+            id: number;
             number: number;
             title: string;
             seconds?: number;

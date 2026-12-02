@@ -114,7 +114,7 @@ func toJobDetail(detail jobs.Detail) gen.JobDetail {
 	for position, chapter := range detail.Chapters {
 		lectures := make([]gen.JobDetailLecture, len(chapter.Lectures))
 		for lecturePosition, lecture := range chapter.Lectures {
-			lectures[lecturePosition] = gen.JobDetailLecture{Number: lecture.Number, Title: lecture.Title, State: string(lecture.State)}
+			lectures[lecturePosition] = gen.JobDetailLecture{Id: lecture.ID, Number: lecture.Number, Title: lecture.Title, State: string(lecture.State)}
 			if lecture.Seconds > 0 {
 				lectures[lecturePosition].Seconds = &lecture.Seconds
 			}
