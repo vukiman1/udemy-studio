@@ -101,6 +101,7 @@ const (
 	EventLectureStarted EventKind = "lecture_started"
 	EventLectureDone    EventKind = "lecture_done"
 	EventLectureFailed  EventKind = "lecture_failed"
+	EventChapterDone    EventKind = "chapter_done"
 	EventSummary        EventKind = "summary"
 )
 
@@ -149,6 +150,7 @@ func (job *Job) apply(event Event) {
 		job.Progress.FinishedCount++
 		job.Progress.CurrentLecture = ""
 		job.Failures = append(job.Failures, event.Failures...)
+	case EventChapterDone:
 	case EventSummary:
 		job.Progress.CurrentLecture = ""
 	}

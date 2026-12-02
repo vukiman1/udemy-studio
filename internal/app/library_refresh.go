@@ -42,6 +42,15 @@ func (refresher libraryRefresher) afterLibraryChanged(ctx context.Context) error
 	)
 }
 
+// afterChapterDownloaded makes a finished chapter playable while its course goes on downloading: only the catalog
+// and the keys follow, since rebuilding the subtitle index for every chapter would cost more than it offers.
+func (refresher libraryRefresher) afterChapterDownloaded(ctx context.Context) error {
+	if err := refresher.catalog.Rescan(); err != nil {
+		return fmt.Errorf("rescan library: %w", err)
+	}
+	return adoptLectureKeys(ctx, refresher.catalog, refresher.progress, refresher.notes)
+}
+
 // adoptLectureKeys moves what was saved under a lecture's path key once a manifest gives it its Udemy id.
 func adoptLectureKeys(ctx context.Context, catalog *library.Catalog, progressService *progress.Service, notesService *notes.Service) error {
 	renames := catalog.Current().KeyRenames()

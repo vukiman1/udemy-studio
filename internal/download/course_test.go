@@ -213,7 +213,7 @@ func TestFailedCaptionIsRetriedFourTimesThenRecorded(t *testing.T) {
 	if attempts != captionAttempts || !slices.Equal(summary.Failed, []string{"001 Welcome (caption: en)"}) {
 		t.Errorf("attempts = %d, failed = %v", attempts, summary.Failed)
 	}
-	if lectureEnd := events[len(events)-2]; lectureEnd.Kind != jobs.EventLectureFailed {
+	if lectureEnd := events[len(events)-3]; lectureEnd.Kind != jobs.EventLectureFailed {
 		t.Errorf("lecture ended with %+v, want a failure", lectureEnd)
 	}
 }
@@ -483,5 +483,26 @@ func TestARerunReportsWhatIsOnDiskSoItsEstimateOnlyCountsWhatIsLeft(t *testing.T
 	welcome := rerunEvents[0].Plan[0].Lectures[0]
 	if !welcome.IsComplete || welcome.Seconds != 347 {
 		t.Errorf("rerun plan lecture = %+v; want complete with its length", welcome)
+	}
+}
+
+func TestEachFinishedChapterIsAnnouncedSoItCanBePlayedBeforeTheCourseEnds(t *testing.T) {
+	plan := samplePlan()
+	plan.Chapters = append(plan.Chapters, udemy.ChapterPlan{Index: 3, Dir: "03 - More", Lectures: []udemy.LecturePlan{
+		{Number: 1, Title: "001 More", Kind: udemy.KindHTML, File: "001 More.html", HTMLBody: "x"},
+	}})
+	var announced []string
+	options := Options{OutputDir: t.TempDir(), TempDir: t.TempDir()}
+	tools := &fakeTools{}
+	_, err := Course(t.Context(), plan, Tools{Files: tools, Streams: tools, Playlists: tools, Quizzes: tools}, options, slog.New(slog.DiscardHandler), func(event jobs.Event) {
+		if event.Kind == jobs.EventChapterDone {
+			announced = append(announced, event.ChapterDir)
+		}
+	})
+	if err != nil {
+		t.Fatalf("Course: %v", err)
+	}
+	if want := []string{"01 - Intro", "02 - Skipped", "03 - More"}; !slices.Equal(announced, want) {
+		t.Errorf("chapters announced = %v; want %v", announced, want)
 	}
 }
