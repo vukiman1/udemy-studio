@@ -1,12 +1,28 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 
+export enum DialogWidth {
+  Narrow = 'narrow',
+  Wide = 'wide',
+}
+
+const WIDTH_CLASSES: Readonly<Record<DialogWidth, string>> = {
+  [DialogWidth.Narrow]: 'w-[min(560px,92vw)]',
+  [DialogWidth.Wide]: 'w-[min(800px,92vw)]',
+}
+
 interface DialogProps {
   readonly label: string
+  readonly width?: DialogWidth
   readonly onClose: () => void
   readonly children: ReactNode
 }
 
-export function Dialog({ label, onClose, children }: DialogProps): ReactElement {
+export function Dialog({
+  label,
+  width = DialogWidth.Narrow,
+  onClose,
+  children,
+}: DialogProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   useEffect(() => {
     dialogRef.current?.showModal()
@@ -17,7 +33,7 @@ export function Dialog({ label, onClose, children }: DialogProps): ReactElement 
       ref={dialogRef}
       onClose={onClose}
       aria-label={label}
-      className="m-auto w-[min(560px,92vw)] overflow-hidden rounded-[20px] bg-card p-0 text-ink shadow-[0_30px_106px_rgba(0,0,0,0.6)] backdrop:bg-black/50 motion-safe:animate-dialog-in motion-safe:backdrop:animate-fade-in max-md:mb-0 max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:motion-safe:animate-sheet-up"
+      className={`m-auto ${WIDTH_CLASSES[width]} overflow-hidden rounded-[20px] bg-card p-0 text-ink shadow-[0_30px_106px_rgba(0,0,0,0.6)] backdrop:bg-black/50 motion-safe:animate-dialog-in motion-safe:backdrop:animate-fade-in max-md:mb-0 max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:motion-safe:animate-sheet-up`}
     >
       {children}
     </dialog>

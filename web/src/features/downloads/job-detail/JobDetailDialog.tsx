@@ -4,7 +4,7 @@ import { LoaderCircle } from 'lucide-react'
 import { createJob, useJobDetail } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { Job } from '../../../api/types'
-import { Dialog, DialogBody, DialogFooter } from '../../../app/Dialog'
+import { Dialog, DialogBody, DialogFooter, DialogWidth } from '../../../app/Dialog'
 import { Button, ButtonVariant } from '../../../ui/Button'
 import { upsertJob } from '../job-list'
 import { JobChapterList } from './JobChapterList'
@@ -33,6 +33,7 @@ export function JobDetailDialog({ job, onClose }: JobDetailDialogProps): ReactEl
   return (
     <Dialog
       label={`Download detail: ${job.progress.courseTitle || job.courseUrl}`}
+      width={DialogWidth.Wide}
       onClose={onClose}
     >
       <DialogBody>

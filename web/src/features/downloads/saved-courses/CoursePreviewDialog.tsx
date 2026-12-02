@@ -4,7 +4,7 @@ import { Download, LoaderCircle } from 'lucide-react'
 import { createJob, useCoursePreview } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { ChapterPreview, Job, SavedCourse } from '../../../api/types'
-import { Dialog, DialogBody, DialogFooter } from '../../../app/Dialog'
+import { Dialog, DialogBody, DialogFooter, DialogWidth } from '../../../app/Dialog'
 import { formatRoughDuration } from '../../../app/rough-duration'
 import { Button, ButtonVariant } from '../../../ui/Button'
 import { upsertJob } from '../job-list'
@@ -20,7 +20,11 @@ interface CoursePreviewDialogProps {
 export function CoursePreviewDialog({ course, onClose }: CoursePreviewDialogProps): ReactElement {
   const preview = useCoursePreview(course.id)
   return (
-    <Dialog label={`Download ${course.title ?? course.courseUrl}`} onClose={onClose}>
+    <Dialog
+      label={`Download ${course.title ?? course.courseUrl}`}
+      width={DialogWidth.Wide}
+      onClose={onClose}
+    >
       {preview.data === undefined ? (
         <PreviewPending
           error={preview.error}
