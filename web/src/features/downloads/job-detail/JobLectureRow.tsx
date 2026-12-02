@@ -1,12 +1,14 @@
 import type { ReactElement } from 'react'
-import { Check, CircleAlert, LoaderCircle, Minus, RotateCw } from 'lucide-react'
+import { Check, CircleAlert, ExternalLink, LoaderCircle, Minus, RotateCw } from 'lucide-react'
 import type { JobDetail } from '../../../api/types'
 import { formatRoughDuration } from '../../../app/rough-duration'
 import { Button, ButtonSize, ButtonVariant } from '../../../ui/Button'
 import { LECTURE_STATE } from './lecture-state'
+import { lectureUrl } from './lecture-url'
 
 interface JobLectureRowProps {
   readonly lecture: JobDetail['chapters'][number]['lectures'][number]
+  readonly courseUrl: string
   readonly isRetryQueued: boolean
   readonly isRetrying: boolean
   readonly onRetry: () => void
@@ -14,11 +16,14 @@ interface JobLectureRowProps {
 
 export function JobLectureRow({
   lecture,
+  courseUrl,
   isRetryQueued,
   isRetrying,
   onRetry,
 }: JobLectureRowProps): ReactElement {
-  const canRetry = lecture.state === LECTURE_STATE.failed && lecture.isRetryable === true
+  const isFailed = lecture.state === LECTURE_STATE.failed
+  const canRetry = isFailed && lecture.isRetryable === true
+  const udemyUrl = isFailed && !canRetry ? lectureUrl(courseUrl, lecture.id) : undefined
   return (
     <li className="grid gap-0.5 text-xs">
       <div className="flex items-center gap-2">
@@ -30,6 +35,17 @@ export function JobLectureRow({
           <span className="shrink-0 text-muted tabular-nums">
             {formatRoughDuration(lecture.seconds)}
           </span>
+        )}
+        {udemyUrl !== undefined && (
+          <a
+            href={udemyUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-accent hover:underline"
+          >
+            <ExternalLink className="size-3.5" aria-hidden="true" />
+            Open on Udemy
+          </a>
         )}
         {canRetry &&
           (isRetryQueued ? (

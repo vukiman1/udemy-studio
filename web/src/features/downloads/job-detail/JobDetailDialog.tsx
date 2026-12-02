@@ -8,6 +8,7 @@ import { Dialog, DialogBody, DialogFooter } from '../../../app/Dialog'
 import { Button, ButtonVariant } from '../../../ui/Button'
 import { upsertJob } from '../job-list'
 import { JobChapterList } from './JobChapterList'
+import { UnavailableSummary } from './UnavailableSummary'
 
 interface JobDetailDialogProps {
   readonly job: Job
@@ -35,9 +36,11 @@ export function JobDetailDialog({ job, onClose }: JobDetailDialogProps): ReactEl
       onClose={onClose}
     >
       <DialogBody>
+        {detail.data !== undefined && <UnavailableSummary detail={detail.data} />}
         {detail.data !== undefined && (
           <JobChapterList
             detail={detail.data}
+            courseUrl={job.courseUrl}
             retryQueued={retryQueued}
             retryingChapter={retry.isPending ? retry.variables : undefined}
             onRetry={retry.mutate}
