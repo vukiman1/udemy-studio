@@ -590,11 +590,19 @@ type NoteEdit struct {
 
 // PastedLogin defines model for PastedLogin.
 type PastedLogin struct {
-	Host    string    `json:"host"`
+	Host string `json:"host"`
+
+	// Preview The token with its middle hidden
+	Preview string    `json:"preview"`
 	SavedAt time.Time `json:"savedAt"`
 
 	// UserName The account the token logs in as, as the portal names it
 	UserName string `json:"userName"`
+}
+
+// PastedLoginCheck defines model for PastedLoginCheck.
+type PastedLoginCheck struct {
+	IsLive bool `json:"isLive"`
 }
 
 // PastedLoginDraft defines model for PastedLoginDraft.
@@ -957,6 +965,9 @@ type ServerInterface interface {
 	// ForgetPastedLogin Forget the token pasted for a portal
 	// (DELETE /api/downloads/tokens/{host})
 	ForgetPastedLogin(w http.ResponseWriter, r *http.Request, host string)
+	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
+	// (POST /api/downloads/tokens/{host}/check)
+	CheckPastedLogin(w http.ResponseWriter, r *http.Request, host string)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(w http.ResponseWriter, r *http.Request)
@@ -1563,6 +1574,32 @@ func (siw *ServerInterfaceWrapper) ForgetPastedLogin(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ForgetPastedLogin(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckPastedLogin operation middleware
+func (siw *ServerInterfaceWrapper) CheckPastedLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckPastedLogin(w, r, host)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2222,6 +2259,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/downloads/tokens", wrapper.ListPastedLogins)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/downloads/tokens", wrapper.SavePastedLogin)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/downloads/tokens/{host}", wrapper.ForgetPastedLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/downloads/tokens/{host}/check", wrapper.CheckPastedLogin)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/jobs", wrapper.ListJobs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/jobs", wrapper.CreateJob)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/jobs/{jobId}", wrapper.CancelJob)
@@ -3444,6 +3482,76 @@ func (response ForgetPastedLogin503ApplicationProblemPlusJSONResponse) VisitForg
 	return err
 }
 
+type CheckPastedLoginRequestObject struct {
+	Host string `json:"host"`
+}
+
+type CheckPastedLoginResponseObject interface {
+	VisitCheckPastedLoginResponse(w http.ResponseWriter) error
+}
+
+type CheckPastedLogin200JSONResponse PastedLoginCheck
+
+func (response CheckPastedLogin200JSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPastedLogin404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CheckPastedLogin404ApplicationProblemPlusJSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPastedLogin502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response CheckPastedLogin502ApplicationProblemPlusJSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPastedLogin503ApplicationProblemPlusJSONResponse struct {
+	DownloadsUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CheckPastedLogin503ApplicationProblemPlusJSONResponse) VisitCheckPastedLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DownloadsUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListHistoryRequestObject struct {
 }
 
@@ -4487,6 +4595,9 @@ type StrictServerInterface interface {
 	// ForgetPastedLogin Forget the token pasted for a portal
 	// (DELETE /api/downloads/tokens/{host})
 	ForgetPastedLogin(ctx context.Context, request ForgetPastedLoginRequestObject) (ForgetPastedLoginResponseObject, error)
+	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
+	// (POST /api/downloads/tokens/{host}/check)
+	CheckPastedLogin(ctx context.Context, request CheckPastedLoginRequestObject) (CheckPastedLoginResponseObject, error)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
@@ -5297,6 +5408,32 @@ func (sh *strictHandler) ForgetPastedLogin(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ForgetPastedLoginResponseObject); ok {
 		if err := validResponse.VisitForgetPastedLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckPastedLogin operation middleware
+func (sh *strictHandler) CheckPastedLogin(w http.ResponseWriter, r *http.Request, host string) {
+	var request CheckPastedLoginRequestObject
+
+	request.Host = host
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckPastedLogin(ctx, request.(CheckPastedLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckPastedLogin")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckPastedLoginResponseObject); ok {
+		if err := validResponse.VisitCheckPastedLoginResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

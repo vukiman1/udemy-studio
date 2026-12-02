@@ -66,6 +66,15 @@ export async function savePastedLogin(host: string, token: string): Promise<Past
   return data
 }
 
+export async function checkPastedLogin(host: string): Promise<boolean> {
+  const { data, error, response } = await apiClient.POST('/api/downloads/tokens/{host}/check', {
+    params: { path: { host } },
+  })
+  if (data === undefined)
+    throw new ApiRequestError(`check the token for ${host}`, response.status, error.detail)
+  return data.isLive
+}
+
 export async function forgetPastedLogin(host: string): Promise<void> {
   const { error, response } = await apiClient.DELETE('/api/downloads/tokens/{host}', {
     params: { path: { host } },

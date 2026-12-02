@@ -12,12 +12,17 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/platform/secret"
 )
 
-const udemyHostSuffix = ".udemy.com"
+const (
+	udemyHostSuffix        = ".udemy.com"
+	tokenPreviewEdgeLength = 4
+	tokenPreviewMask       = "******"
+)
 
 var (
 	ErrInvalidHost   = errors.New("not a Udemy portal such as acme.udemy.com")
 	ErrEmptyToken    = errors.New("paste the value of the access_token cookie")
 	ErrTokenRejected = errors.New("udemy did not accept the pasted token")
+	ErrNoPastedLogin = errors.New("no token is saved for this Udemy portal")
 	// ErrPortalUnreachable means the token could not be checked at all, which is no verdict on the token.
 	ErrPortalUnreachable = errors.New("could not ask Udemy about the token")
 	// ErrUnreadablePastedLogins means the saved tokens cannot be opened, for example after the sealing key was lost.
@@ -29,7 +34,9 @@ type PastedLogin struct {
 	Host     string
 	Token    secret.Secret
 	UserName string
-	SavedAt  time.Time
+	// Preview is the token with its middle hidden, safe to show where the token itself must not appear.
+	Preview string
+	SavedAt time.Time
 }
 
 type PastedLoginStore interface {
@@ -67,12 +74,31 @@ func (service *Service) SavePastedLogin(ctx context.Context, hostOrURL, token st
 	if err != nil {
 		return PastedLogin{}, err
 	}
-	saved := PastedLogin{Host: host, Token: secret.New(value), UserName: userName, SavedAt: service.now()}
+	saved := PastedLogin{Host: host, Token: secret.New(value), UserName: userName, Preview: tokenPreview(value), SavedAt: service.now()}
 	logins = append(withoutHost(logins, host), saved)
 	if err := service.pasted.SavePastedLogins(ctx, logins); err != nil {
 		return PastedLogin{}, fmt.Errorf("save the token for %s: %w", host, err)
 	}
 	return saved, nil
+}
+
+// CheckPastedLogin reports whether the portal still accepts the token saved for it; a token it refuses is no error.
+func (service *Service) CheckPastedLogin(ctx context.Context, host string) (bool, error) {
+	token, isSaved, err := service.pastedToken(ctx, host)
+	if err != nil {
+		return false, err
+	}
+	if !isSaved {
+		return false, fmt.Errorf("%w: %s", ErrNoPastedLogin, host)
+	}
+	_, err = service.checker.UserName(ctx, host, token)
+	if errors.Is(err, ErrTokenRejected) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w %s: %w", ErrPortalUnreachable, host, err)
+	}
+	return true, nil
 }
 
 func (service *Service) ForgetPastedLogin(ctx context.Context, host string) error {
@@ -108,7 +134,19 @@ func (service *Service) loadPastedLogins(ctx context.Context) ([]PastedLogin, er
 	if err != nil {
 		return nil, fmt.Errorf("load pasted Udemy tokens: %w", err)
 	}
+	for position := range logins {
+		if logins[position].Preview == "" {
+			logins[position].Preview = tokenPreview(logins[position].Token.Reveal())
+		}
+	}
 	return logins, nil
+}
+
+func tokenPreview(value string) string {
+	if len(value) <= 2*tokenPreviewEdgeLength {
+		return tokenPreviewMask
+	}
+	return value[:tokenPreviewEdgeLength] + tokenPreviewMask + value[len(value)-tokenPreviewEdgeLength:]
 }
 
 // normalizeHost accepts the portal's host or any URL on it, as copied from the address bar.

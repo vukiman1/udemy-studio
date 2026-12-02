@@ -853,6 +853,30 @@ paths:
         "503":
           $ref: "#/components/responses/DownloadsUnavailable"
 
+  /api/downloads/tokens/{host}/check:
+    post:
+      operationId: checkPastedLogin
+      summary: Ask the portal whether the token saved for it is still accepted
+      parameters:
+        - name: host
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The portal answered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PastedLoginCheck"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+        "503":
+          $ref: "#/components/responses/DownloadsUnavailable"
+
   /api/jobs:
     get:
       operationId: listJobs
@@ -1705,16 +1729,26 @@ components:
 
     PastedLogin:
       type: object
-      required: [host, userName, savedAt]
+      required: [host, userName, preview, savedAt]
       properties:
         host:
           type: string
         userName:
           type: string
           description: The account the token logs in as, as the portal names it
+        preview:
+          type: string
+          description: The token with its middle hidden
         savedAt:
           type: string
           format: date-time
+
+    PastedLoginCheck:
+      type: object
+      required: [isLive]
+      properties:
+        isLive:
+          type: boolean
 
     PastedLoginDraft:
       type: object
