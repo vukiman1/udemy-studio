@@ -11,6 +11,7 @@ import { PublishPlanSummary } from './PublishPlanSummary'
 import { PublishProgress } from './PublishProgress'
 import { PublishResult } from './PublishResult'
 import { RemoveFromR2Button } from './RemoveFromR2Button'
+import { useHasWatchedRun } from './use-has-watched-run'
 import { useRemoveFromR2 } from './use-remove-from-r2'
 
 interface PublishDialogProps {
@@ -30,6 +31,7 @@ export function PublishDialog({ courseId, title, run, onClose }: PublishDialogPr
   })
   const cancel = useMutation({ mutationFn: cancelPublish, onSuccess: refresh })
   const removal = useRemoveFromR2(onClose)
+  const hasWatchedRun = useHasWatchedRun(run !== undefined && isPublishing(run), start.isSuccess)
   const error = start.error ?? cancel.error ?? removal.error
   const errorNote = error !== null && (
     <p className="text-[13px] text-danger" role="alert">
@@ -70,7 +72,7 @@ export function PublishDialog({ courseId, title, run, onClose }: PublishDialogPr
           onDismiss={onClose}
           removeButton={<RemoveFromR2Button removal={removal} label="Remove from R2" />}
         >
-          {run !== undefined && run.state !== 'running' && (
+          {hasWatchedRun && run !== undefined && run.state !== 'running' && (
             <PublishResult run={run} state={run.state} />
           )}
           {errorNote}
