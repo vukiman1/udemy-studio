@@ -40,7 +40,9 @@ export function ChapterPicker({ chapters, selected, onChange }: ChapterPickerPro
                   onChange(toggled(selected, chapter.dir))
                 }}
               />
-              <span className="min-w-0 flex-1 truncate">{chapter.dir}</span>
+              <span className="min-w-0 flex-1 truncate" title={chapter.dir}>
+                {chapter.dir}
+              </span>
               <span className="flex shrink-0 items-center gap-2 text-xs text-muted tabular-nums">
                 {chapter.detail}
               </span>

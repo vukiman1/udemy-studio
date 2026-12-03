@@ -49,7 +49,9 @@ export function PreviewChapterList({
                     onChange(toggled(selected, chapter.index))
                   }}
                 />
-                <span className="min-w-0 flex-1 truncate">{chapter.dir}</span>
+                <span className="min-w-0 flex-1 truncate" title={chapter.dir}>
+                  {chapter.dir}
+                </span>
                 <span className="shrink-0 text-xs text-muted tabular-nums">
                   {newLectureCount === 0
                     ? 'Complete'
@@ -63,7 +65,10 @@ export function PreviewChapterList({
               <ul className="m-0 grid list-none gap-0.5 py-1 pr-2 pl-12">
                 {chapter.lectures.map((lecture) => (
                   <li key={lecture.number} className="flex items-center gap-2 text-xs text-muted">
-                    <span className="min-w-0 flex-1 truncate">
+                    <span
+                      className="min-w-0 flex-1 truncate"
+                      title={`${String(lecture.number)}. ${lecture.title}`}
+                    >
                       {lecture.number}. {lecture.title}
                     </span>
                     {lecture.durationSeconds !== undefined && (

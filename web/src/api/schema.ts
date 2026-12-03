@@ -991,6 +991,7 @@ export interface components {
             failed: components["schemas"]["CompressionOutcome"][];
         };
         CompressionCurrent: {
+            chapter: string;
             lectureTitle: string;
             /** Format: double */
             encodedSeconds: number;
