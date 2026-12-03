@@ -1489,8 +1489,10 @@ components:
 
     CompressionCurrent:
       type: object
-      required: [lectureTitle, encodedSeconds, lengthSeconds]
+      required: [chapter, lectureTitle, encodedSeconds, lengthSeconds]
       properties:
+        chapter:
+          type: string
         lectureTitle:
           type: string
         encodedSeconds:

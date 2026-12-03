@@ -100,6 +100,7 @@ func toCompressionRun(run transcode.Run) gen.CompressionRun {
 	}
 	if run.Current != nil {
 		converted.Current = &gen.CompressionCurrent{
+			Chapter:        run.Current.Chapter,
 			LectureTitle:   run.Current.LectureTitle,
 			EncodedSeconds: run.Current.Encoded.Seconds(),
 			LengthSeconds:  run.Current.Length.Seconds(),

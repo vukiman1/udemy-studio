@@ -91,6 +91,7 @@ const (
 func (state State) IsActive() bool { return state == StateQueued || state == StateRunning }
 
 type Current struct {
+	Chapter      string
 	LectureTitle string
 	Encoded      time.Duration
 	Length       time.Duration

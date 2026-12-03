@@ -31,7 +31,8 @@ export function CompressionProgress({ run }: CompressionProgressProps): ReactEle
         </span>
       </p>
       <p className="wrap-anywhere text-muted">
-        {current?.lectureTitle ?? '…'} ({currentPercent}%)
+        {current === undefined ? '…' : `${current.chapter} · ${current.lectureTitle}`} (
+        {currentPercent}%)
       </p>
       <ProgressBar className="h-2 rounded" completed={overallDone} total={overallTotal} />
       {run.bytesBefore > 0 && (

@@ -28,7 +28,10 @@ export function JobLectureRow({
     <li className="grid gap-0.5 text-xs">
       <div className="flex items-center gap-2">
         <LectureStateIcon state={lecture.state} />
-        <span className="min-w-0 flex-1 truncate">
+        <span
+          className="min-w-0 flex-1 truncate"
+          title={`${String(lecture.number)}. ${lecture.title}`}
+        >
           {lecture.number}. {lecture.title}
         </span>
         {lecture.seconds !== undefined && (
