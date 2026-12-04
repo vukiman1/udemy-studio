@@ -344,6 +344,7 @@ type CompressionChapter struct {
 
 // CompressionCurrent defines model for CompressionCurrent.
 type CompressionCurrent struct {
+	Chapter        string  `json:"chapter"`
 	EncodedSeconds float64 `json:"encodedSeconds"`
 	LectureTitle   string  `json:"lectureTitle"`
 	LengthSeconds  float64 `json:"lengthSeconds"`

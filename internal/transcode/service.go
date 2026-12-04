@@ -248,7 +248,7 @@ func (service *Service) compressCourse(ctx context.Context, courseID string, pla
 			break
 		}
 		service.update(courseID, func(run *Run) {
-			run.Current = &Current{LectureTitle: candidate.LectureTitle, Length: candidate.Media.Duration}
+			run.Current = &Current{Chapter: chapterOf(candidate.Path), LectureTitle: candidate.LectureTitle, Length: candidate.Media.Duration}
 		})
 		result := service.compressFile(ctx, candidate, func(encoded time.Duration) {
 			service.update(courseID, func(run *Run) { run.Current.Encoded = encoded })

@@ -46,7 +46,9 @@ export function JobChapterList({
                 className={`size-4 shrink-0 text-muted transition-transform ${isOpen ? 'rotate-90' : ''}`}
                 aria-hidden="true"
               />
-              <span className="min-w-0 flex-1 truncate">{chapter.dir}</span>
+              <span className="min-w-0 flex-1 truncate" title={chapter.dir}>
+                {chapter.dir}
+              </span>
               <span className="shrink-0 text-xs text-muted tabular-nums">
                 {doneCount}/{chapter.lectures.length}
               </span>

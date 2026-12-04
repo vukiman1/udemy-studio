@@ -29,9 +29,13 @@ export function CompressionDialog({
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.courseTools })
   const start = useMutation({
     mutationFn: (chapters: readonly string[]) => startCompression(courseId, chapters),
-    onSuccess: refresh,
+    onSuccess: () => {
+      cancel.reset()
+      return refresh()
+    },
   })
   const cancel = useMutation({ mutationFn: () => cancelCompression(courseId), onSuccess: refresh })
+  const isStopping = cancel.isPending || cancel.isSuccess
   const error = start.error ?? cancel.error
   const errorNote = error !== null && (
     <p className="text-[13px] text-danger" role="alert">
@@ -51,12 +55,13 @@ export function CompressionDialog({
             <Button
               variant={ButtonVariant.Ghost}
               icon={Pause}
-              disabled={cancel.isPending}
+              isLoading={isStopping}
+              disabled={isStopping}
               onClick={() => {
                 cancel.mutate()
               }}
             >
-              Stop
+              {isStopping ? 'Stopping…' : 'Stop'}
             </Button>
             <RunInBackgroundButton onClick={onClose} />
           </DialogFooter>

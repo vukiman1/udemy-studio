@@ -6,8 +6,8 @@ export enum DialogWidth {
 }
 
 const WIDTH_CLASSES: Readonly<Record<DialogWidth, string>> = {
-  [DialogWidth.Narrow]: 'w-[min(560px,92vw)]',
-  [DialogWidth.Wide]: 'w-[min(800px,92vw)]',
+  [DialogWidth.Narrow]: 'w-[min(720px,94vw)]',
+  [DialogWidth.Wide]: 'w-[min(960px,94vw)]',
 }
 
 interface DialogProps {
