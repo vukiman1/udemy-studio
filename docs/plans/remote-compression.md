@@ -1,0 +1,174 @@
+# Plan: nén phân tán — nhờ Mac nén H.265 cùng server
+
+Ngày lập: 2026-12-23 · Nhánh: `feat/remote-compression` (tách từ `develop`)
+
+## 1. Mục tiêu
+
+```
+              hàng chờ nén (các khoá đã bấm "Nén")
+   khoá A: ch1 ch2 ch3 …          …          khoá C: … ch8 ch9
+   ───────────────────────────────────────────────────────────
+   server  ──▶ từ đầu đi xuống                 từ cuối đi lên ◀── Mac mini, MacBook
+   (libx265 như hiện nay)                      (cùng lệnh libx265, qua Tailscale)
+```
+
+- Server vẫn nén như hiện nay, không đổi tham số (`libx265 -crf 28 -preset fast`).
+- Mỗi Mac chạy **một lệnh** trong terminal. Script nhận từng **chương** từ cuối hàng chờ, tải video về, nén, rồi gửi trả **từng video**.
+- Server kiểm tra từng video nhận về rồi mới thay bản gốc.
+- Hai bên gặp nhau ở giữa thì xong.
+
+Vì sao đáng làm:
+
+| | Tốc độ nén 1080p (libx265 fast) |
+|---|---|
+| Server (i5-6440HQ, giới hạn 75% CPU) | ~0,6–1x thời gian thực (đo 2026-12-21) |
+| Mac Apple Silicon | ~3,5–4x (con số đã đo, ghi trong `transcode/service.go`) |
+
+Thư viện hiện có 981 video, 67 GB. Ước lượng thô: server nén một mình mất khoảng 6–10 ngày. Thêm Mac mini M4 thì còn khoảng 1,5–2 ngày. Video bài giảng chỉ khoảng 1 Mbps, nên thời gian truyền rất nhỏ so với thời gian nén.
+
+**Không làm** trong plan này:
+
+- Không mở ra Internet, không đi qua Cloudflare, không sửa cấu hình mạng trong `homeserver-infra`. Ngoại lệ duy nhất: tăng tag image lên bản mới khi phát hành.
+- Không tự nén cả thư viện. Chỉ nén các khoá đã bấm "Nén".
+- Không dùng AI để kiểm tra video. Không có thùng rác. Video hỏng thì xoá đi rồi tải lại khoá, vì bước tải đã tự bỏ qua video có sẵn và chỉ tải video còn thiếu.
+- Không hỗ trợ Windows. Máy nén là macOS hoặc Linux.
+
+## 2. Nguyên tắc an toàn
+
+- **Máy nén không bao giờ ghi vào bản gốc.** Nó chỉ tải về một bản sao. Server nhận kết quả vào file tạm ẩn (`.<tên>.h265.remote.tmp`, đã bị lệnh quét thư viện bỏ qua), kiểm tra đạt mới `rename` đè lên bản gốc. Đây là cách `compressFile` đang làm cho bước nén trên server.
+- **Không bao giờ nén trùng.** Mỗi video phải có khoá trong SQLite thì mới được nén, kể cả bước nén trên server.
+- **Lỗi ở đâu cũng không mất bản gốc.** Mac tắt, mất mạng, ffmpeg lỗi hay gửi file hỏng: khoá hết hạn, video quay lại hàng chờ, bản gốc giữ nguyên.
+- **API máy nén chỉ nhận qua Tailscale hoặc LAN.** Request có header `Cf-Ray`, tức là đi qua Cloudflare Tunnel `studio.kimanlab.online`, bị trả 404. Cách chặn này chỉ dùng để từ chối, nên dù header bị giả cũng không mở thêm quyền gì.
+- **Tắt mặc định.** Chưa tạo token thì toàn bộ API máy nén trả 404.
+
+## 3. Thiết kế
+
+### 3.1 Khoá video (lease)
+
+Migration mới `00009_create_compression_leases.sql`:
+
+```sql
+CREATE TABLE compression_leases (
+    video_path    TEXT PRIMARY KEY,
+    claim_id      TEXT NOT NULL,      -- 'server' hoặc id ngẫu nhiên của một lần nhận việc
+    worker_name   TEXT NOT NULL,      -- 'server', 'mac-mini-ca-an', …
+    source_size   INTEGER NOT NULL,   -- để biết bản gốc có bị đổi trong lúc nén không
+    source_mtime  INTEGER NOT NULL,
+    expires_at    TEXT NOT NULL
+) STRICT;
+```
+
+- Lấy khoá bằng `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at < now`, chạy trong một transaction, nên hai bên không thể cùng giữ một video.
+- Hạn khoá là 3 phút. Máy nén gửi heartbeat 30 giây một lần để gia hạn. Server tự gia hạn khoá của chính mình trong lúc nén.
+- Khoá hết hạn thì video quay lại hàng chờ. Kết quả gửi về muộn cho một khoá đã mất thì bị từ chối (409).
+
+Migration `00010_create_compression_history.sql` ghi lại ai nén video nào: `video_path, worker_name, finished_at, bytes_before, bytes_after, ssim_min`. Bảng này giúp tìm lại video do một máy nén nếu sau này phát hiện lỗi.
+
+### 3.2 Chia việc
+
+- Hàng chờ vẫn là `Service.queue`/`plans`, nằm trong bộ nhớ.
+- **Server** duyệt từ đầu như hiện nay. Trước mỗi video nó lấy khoá `server`. Video đang bị máy khác khoá thì bỏ qua, ghi là "đang nén ở <máy>".
+- **Máy nén** gọi `claim` và nhận **chương cuối cùng** còn video chưa ai khoá: khoá học cuối hàng chờ, rồi lùi dần. Mỗi lần tối đa **15 video hoặc 2 GB**, để mỗi lần mất việc chỉ mất ít. Hai Mac tự nhận hai chương khác nhau.
+- Khi server duyệt hết danh sách, run chưa chuyển sang `done` ngay. Nó chờ các khoá của máy nén: xong thì cộng vào kết quả, hết hạn thì server tự nén nốt video đó.
+- Kết quả từ máy nén được cộng vào `Run` (`Finished`, `BytesBefore`/`BytesAfter`, `Skipped`/`Failed`), nên thanh tiến độ hiện có vẫn đúng.
+- Server khởi động lại thì mất hàng chờ, như hiện nay. Khoá vẫn còn trong SQLite, nên kết quả gửi về với khoá còn hạn vẫn được nhận và thay file, ghi vào savings/history, chỉ là không còn run nào để cộng vào.
+
+### 3.3 API máy nén
+
+Khai báo trong `api/openapi.yaml`. Mọi route trừ script đều cần `Authorization: Bearer <token>`.
+
+| Route | Việc |
+|---|---|
+| `GET /api/compression/worker.sh` | Script máy nén, địa chỉ server đã điền sẵn. Không cần token. |
+| `POST /api/compression/claims` | Body `{worker: {name, os, cores}, maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
+| `GET /api/compression/claims/{claimId}/videos/{videoId}/source` | Tải bản gốc qua `http.ServeContent`, hỗ trợ `Range` để tải tiếp khi đứt mạng. |
+| `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn khoá và cập nhật tiến độ. |
+| `PUT /api/compression/claims/{claimId}/videos/{videoId}/result` | Body là file mp4, header `X-Content-SHA256`. Server ghi ra file tạm, kiểm tra, rồi trả `{outcome: compressed/notWorthIt/failed, reason}`. |
+| `POST /api/compression/claims/{claimId}/videos/{videoId}/failure` | Máy nén báo nén lỗi. Video được trả về hàng chờ. |
+| `DELETE /api/compression/claims/{claimId}` | Trả lại các video chưa làm, khi bấm Ctrl+C. |
+
+- `videoId` là lecture id có sẵn trong catalog. Đường dẫn thật không gửi cho máy nén.
+- Tham số ffmpeg (`ffmpegArgs`) do server gửi xuống. Server và máy nén dùng chung một nguồn: hằng số trong `adapter/ffmpeg/encode.go` được tách thành một danh sách.
+
+### 3.4 Kiểm tra trước khi thay
+
+Theo thứ tự, sai ở bước nào thì dừng ở đó, xoá file tạm và giữ bản gốc:
+
+1. Khoá vẫn thuộc `claimId` này và chưa hết hạn.
+2. Kích thước và SHA-256 khớp với thông tin máy nén gửi kèm.
+3. `ffprobe`: codec `hevc`, độ dài lệch ≤ 0,5 s, **cùng độ phân giải** với bản gốc (thêm `Width`/`Height` vào `transcode.Media`), và nhỏ hơn bản gốc. Nếu không nhỏ hơn thì ghi vào `compression_skips` như hiện nay.
+4. Bản gốc chưa bị đổi: size và mtime vẫn bằng lúc nhận khoá.
+5. **SSIM tại 10 thời điểm** chia đều trên video, cộng một độ lệch ngẫu nhiên. Mỗi điểm so một khung hình của bản nén với bản gốc. Đạt khi trung bình ≥ 0,95 và không điểm nào < 0,90. Ngưỡng sẽ hiệu chỉnh ở phase 2 bằng các bản nén thử; bản thử ngày 2026-12-21 đạt 0,989.
+6. Đạt hết thì `rename` đè bản gốc, ghi vào `compression_savings` và `compression_history`, rồi bỏ khoá.
+
+**Chế độ "chờ duyệt"** (tuỳ chọn, mặc định tắt): bước 6 chuyển file vào `.compression-pending/` thay vì thay ngay. Trang Nén liệt kê các video đang chờ, có nút xem thử và nút Đồng ý hoặc Bỏ. Khi duyệt, server kiểm tra lại bước 4 rồi mới thay file.
+
+### 3.5 Script máy nén
+
+Chạy bằng:
+
+```sh
+curl -fsS http://homeserver:8765/api/compression/worker.sh | bash -s -- --token <TOKEN>
+```
+
+Chạy lệnh một lần là script làm liên tục cho tới khi hết việc hoặc bị Ctrl+C:
+
+```
+lặp:
+  nhận 1 chương (tối đa 15 video / 2 GB)
+    video 1: tải → nén → gửi trả      (trong lúc nén video 1 thì tải sẵn video 2)
+    video 2: nén → gửi trả
+    … hết chương
+  nhận chương tiếp theo, lùi dần lên đầu hàng chờ
+hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
+```
+
+- Script là bash, chỉ cần `curl` và `shasum` hoặc `sha256sum`.
+- Dùng `ffmpeg` có sẵn trên máy. Nếu không có thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag server trả về>`. Không có cả hai thì báo `brew install ffmpeg` rồi thoát.
+- Thư mục làm việc là `~/.cache/udemy-studio-worker/`, và mỗi video được xoá ngay sau khi gửi trả.
+- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng hết các nhân. Có tuỳ chọn `--parallel N` cho máy nhiều nhân.
+- Một tiến trình chạy nền gửi heartbeat 30 giây một lần, kèm tiến độ đọc từ `ffmpeg -progress`.
+- Trên macOS, script chạy dưới `caffeinate -i` để máy không ngủ giữa chừng.
+- Bấm Ctrl+C thì script gọi `DELETE claim` để trả việc, rồi dọn file tạm.
+- Hết việc (`204`) thì script chờ 60 giây rồi hỏi lại. Tuỳ chọn `--once` để thoát luôn khi hết việc.
+- Terminal hiện từng dòng: chương, bài, tốc độ nén, dung lượng trước → sau, kết quả kiểm tra của server.
+
+### 3.6 Giao diện
+
+Thêm mục **"Máy nén phụ"** trên trang Nén:
+
+- Tạo hoặc đổi token. Token chỉ hiện một lần; server chỉ lưu bản băm SHA-256 trong bảng settings. Hiện kèm lệnh ở 3.5, có nút sao chép.
+- Danh sách máy: tên, lần cuối liên lạc, video đang làm, tốc độ, số video đã xong.
+- Công tắc bật hoặc tắt "chờ duyệt", và danh sách video đang chờ duyệt.
+- Trên tiến độ của từng khoá học, video đang nén ở máy khác có nhãn tên máy.
+
+### 3.7 Thay đổi theo gói
+
+| Gói | Thay đổi |
+|---|---|
+| `adapter/sqlite` | 2 migration, `LeaseStore`, `HistoryStore`, lưu token và công tắc duyệt vào settings |
+| `adapter/ffmpeg` | Tách tham số x265 dùng chung; `Probe` đọc thêm width và height; `SampledSSIM(a, b, n)` |
+| `transcode` | Khoá trong `compressFile`; `Claim`/`Heartbeat`/`AcceptResult`/`Release`; run chờ các khoá của máy nén; kiểm tra 3.4 |
+| `transport/httpapi` | Các route ở 3.3, kiểm tra token, chặn `Cf-Ray`, phục vụ `worker.sh` từ template nhúng trong binary |
+| `web/src/features/compression` | Mục "Máy nén phụ", nhãn máy trong tiến độ, danh sách chờ duyệt |
+| `tools/worker.sh` | Script máy nén, nhúng bằng `embed` |
+
+## 4. Các phase (mỗi phase một PR vào `develop`)
+
+| Phase | Nội dung | Xong khi |
+|---|---|---|
+| 1 | Khoá video, bảng history, width/height trong `Media`. Server dùng khoá cho chính nó. | Test Go đạt; nén trên server chạy như cũ |
+| 2 | API máy nén, token (route tạo token chưa có UI), kiểm tra 3.4 kèm SSIM, hiệu chỉnh ngưỡng | Test đạt; gọi API bằng `curl` tới server chạy local |
+| 3 | `worker.sh` | Mac mini nén một khoá thử với server chạy local, rồi với homeserver (sau khi phát hành) |
+| 4 | Giao diện "Máy nén phụ", nhãn máy, chế độ chờ duyệt | Dùng được hoàn toàn trên trang Nén |
+
+Phát hành: `develop` → `main` → CI build image → tăng tag image trong `homeserver-infra/apps/udemy-studio/compose.yaml` → `make deploy`.
+
+## 5. Rủi ro và việc cần nhớ
+
+- **Tailscale phải đang chạy trên Mac.** Hôm 2026-12-21 Tailscale trên Mac mini bị tắt. Script kiểm tra kết nối tới server trước và báo rõ nếu không vào được.
+- **Bản x265 trên Mac (brew) khác bản trên server (Debian).** File ra sẽ hơi khác nhau, nhưng bước kiểm tra 3.4 vẫn áp dụng như nhau.
+- **Mạng của server** (Wi-Fi ~80/85 Mbps): trung bình một video ~68 MB tải xuống và ~27 MB gửi lên. Hai Mac chỉ dùng vài Mbps, không ảnh hưởng tới các dịch vụ khác.
+- **Server tốn thêm CPU cho bước kiểm tra:** ffprobe, 10 khung hình SSIM và hash, mỗi video vài giây. Các bước này chạy với `nice` như bước nén.
+- **Ổ đĩa:** file tạm trên server tối đa bằng số video đang gửi lên cùng lúc. Chế độ chờ duyệt giữ thêm các bản nén, khoảng 40% bản gốc mỗi video.
+- **Trang Nén cần làm rõ các chương máy nén đã làm xong**, vì người dùng có thể thấy run chạy "nhảy cóc" khi server bỏ qua các video đang bị khoá.
