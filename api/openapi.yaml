@@ -707,6 +707,24 @@ paths:
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
+  /api/compression/worker.sh:
+    get:
+      tags: [raw]
+      operationId: getCompressionWorkerScript
+      summary: The bash script a machine runs to help with compression, pointed at the address it was fetched from
+      description: Needs no token, since it holds none; a request through Cloudflare answers 404.
+      responses:
+        "200":
+          description: The script
+          content:
+            text/x-shellscript:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/compression/claims:
     post:
       operationId: claimCompressionVideos

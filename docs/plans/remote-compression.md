@@ -138,10 +138,12 @@ lặp:
 hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 ```
 
-- Script là bash, chỉ cần `curl` và `shasum` hoặc `sha256sum`.
-- Dùng `ffmpeg` có sẵn trên máy. Nếu không có thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag server trả về>`. Không có cả hai thì báo `brew install ffmpeg` rồi thoát.
-- Thư mục làm việc là `~/.cache/udemy-studio-worker/`, và mỗi video được xoá ngay sau khi gửi trả.
-- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng hết các nhân. Có tuỳ chọn `--parallel N` cho máy nhiều nhân.
+- Script là bash, chạy được với bash 3.2 có sẵn trên macOS. Chỉ cần `curl` và `shasum` hoặc `sha256sum`; JSON được đọc bằng `grep`/`sed`, không cần `jq` hay Python. Toàn bộ nằm trong hàm `main` gọi ở dòng cuối, nên khi chạy qua `curl | bash` thì bash đã đọc hết script trước khi chạy.
+- Server điền sẵn địa chỉ (lấy từ header `Host` của request tải script) và tag image (`sha-<7 ký tự commit>` của bản đang chạy, hoặc `latest` với bản build local).
+- Dùng `ffmpeg` có sẵn trên máy nếu nó có `libx265`. Nếu không thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag>`, mount thư mục làm việc vào cùng đường dẫn. Không có cả hai thì báo `brew install ffmpeg` rồi thoát. Tuỳ chọn `--docker` để luôn dùng Docker.
+- Thư mục làm việc là `~/.cache/udemy-studio-worker/` (`--work-dir` để đổi), và mỗi video được xoá ngay sau khi gửi trả.
+- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng gần hết các nhân (đo trên Mac mini: khoảng 7,8 nhân bận trong lúc nén), nên bỏ tuỳ chọn `--parallel`. Nén chạy dưới `nice -n 10`.
+- Tải bị đứt thì tải tiếp bằng `curl -C -`, tối đa 5 lần. Gửi kết quả bị server báo sai hash hoặc mất mạng thì gửi lại, tối đa 3 lần.
 - Một tiến trình chạy nền gửi heartbeat 30 giây một lần, kèm tiến độ đọc từ `ffmpeg -progress`.
 - Trên macOS, script chạy dưới `caffeinate -i` để máy không ngủ giữa chừng.
 - Bấm Ctrl+C thì script gọi `DELETE claim` để trả việc, rồi dọn file tạm.
@@ -166,7 +168,7 @@ Thêm mục **"Máy nén phụ"** trên trang Nén:
 | `transcode` | Khoá trong `compressFile`; `Claim`/`Heartbeat`/`AcceptResult`/`Release`; run chờ các khoá của máy nén; kiểm tra 3.4 |
 | `transport/httpapi` | Các route ở 3.3, kiểm tra token, chặn `Cf-Ray`, phục vụ `worker.sh` từ template nhúng trong binary |
 | `web/src/features/compression` | Mục "Máy nén phụ", nhãn máy trong tiến độ, danh sách chờ duyệt |
-| `tools/worker.sh` | Script máy nén, nhúng bằng `embed` |
+| `transport/httpapi/worker.sh` | Script máy nén, nhúng bằng `embed` (đặt cạnh `lan_login.html` vì `embed` chỉ đọc được file trong thư mục của gói) |
 
 ## 4. Các phase (mỗi phase một PR vào `develop`)
 
@@ -174,7 +176,7 @@ Thêm mục **"Máy nén phụ"** trên trang Nén:
 |---|---|---|
 | 1 | Khoá video, bảng history, width/height trong `Media`. Server dùng khoá cho chính nó. | Test Go đạt; nén trên server chạy như cũ |
 | 2 | API máy nén, token (route tạo token chưa có UI), kiểm tra 3.4 kèm SSIM, hiệu chỉnh ngưỡng | Test đạt; gọi API bằng `curl` tới server chạy local (đã chạy 2026-12-23: server nén chương 1, `curl` nén chương 2, run xong 2/2) |
-| 3 | `worker.sh` | Mac mini nén một khoá thử với server chạy local, rồi với homeserver (sau khi phát hành) |
+| 3 | `worker.sh` | Mac mini nén một khoá thử với server chạy local (đã chạy 2026-12-23, kể cả Ctrl+C giữa lúc nén), rồi với homeserver (sau khi phát hành) |
 | 4 | Giao diện "Máy nén phụ", nhãn máy, chế độ chờ duyệt | Dùng được hoàn toàn trên trang Nén |
 
 Phát hành: `develop` → `main` → CI build image → tăng tag image trong `homeserver-infra/apps/udemy-studio/compose.yaml` → `make deploy`.

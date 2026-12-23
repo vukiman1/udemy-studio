@@ -74,6 +74,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET "+jobEventsPath, jobEventStream{jobs: deps.Jobs}.serve)
 	if deps.Compression != nil {
 		mux.HandleFunc(compressionSource, files.serveCompressionSource(deps.Compression))
+		mux.HandleFunc("GET "+workerScriptPath, serveWorkerScript(deps.Version))
 	}
 
 	if deps.Frontend != nil {

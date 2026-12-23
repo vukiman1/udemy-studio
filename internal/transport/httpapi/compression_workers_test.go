@@ -128,3 +128,30 @@ func TestTheSourceGoesOnlyToTheClaimHoldingItAndResumes(t *testing.T) {
 		t.Errorf("source without the token = %d, want 401", status)
 	}
 }
+
+func TestTheWorkerScriptPointsBackAtTheServerItCameFrom(t *testing.T) {
+	app := newWorkerApp(t)
+	status, script := app.send(t, http.MethodGet, "/api/compression/worker.sh", "", "", nil)
+	host := strings.TrimPrefix(app.server.URL, "http://")
+	if status != http.StatusOK || !strings.Contains(string(script), "SERVER_URL='http://"+host+"'") ||
+		!strings.Contains(string(script), "DOCKER_IMAGE='ghcr.io/vukiman1/udemy-studio:latest'") || strings.Contains(string(script), "__") {
+		t.Errorf("script = %d, want it filled in with %s and the image:\n%.400s", status, host, script)
+	}
+	if status, _ := app.send(t, http.MethodGet, "/api/compression/worker.sh", "", "", map[string]string{"Cf-Ray": "8f0c-SIN"}); status != http.StatusNotFound {
+		t.Errorf("script through Cloudflare = %d, want 404", status)
+	}
+}
+
+func TestTheWorkerScriptTakesOnlyAHostNameAndThisBuildsImage(t *testing.T) {
+	for host, want := range map[string]bool{"homeserver:8765": true, "100.99.61.56:8765": true, "[fd7a::1]:8765": true, "evil'host": false, "a b": false} {
+		if got := scriptHost.MatchString(host); got != want {
+			t.Errorf("host %q accepted = %v, want %v", host, got, want)
+		}
+	}
+	if tag := imageTag("c850926b1e4d2a5c0f9e8d7c6b5a4f3e2d1c0b9a"); tag != "sha-c850926" {
+		t.Errorf("tag of a CI build = %q, want sha-c850926", tag)
+	}
+	if tag := imageTag("dev"); tag != "latest" {
+		t.Errorf("tag of a local build = %q, want latest", tag)
+	}
+}

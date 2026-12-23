@@ -545,6 +545,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compression/worker.sh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bash script a machine runs to help with compression, pointed at the address it was fetched from
+         * @description Needs no token, since it holds none; a request through Cloudflare answers 404.
+         */
+        get: operations["getCompressionWorkerScript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compression/claims": {
         parameters: {
             query?: never;
@@ -2589,6 +2609,28 @@ export interface operations {
                 };
             };
             503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    getCompressionWorkerScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/x-shellscript": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
         };
     };
     claimCompressionVideos: {

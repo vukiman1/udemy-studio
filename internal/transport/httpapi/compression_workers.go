@@ -49,6 +49,10 @@ func requireWorkerToken(compression *transcode.Service, next http.Handler) http.
 	})
 }
 
+func isWorkerRoute(path string) bool {
+	return strings.HasPrefix(path, workerRoutesPrefix) || path == workerScriptPath
+}
+
 // serveCompressionSource sends a helping machine the original of a video its claim holds, with Range support.
 func (files libraryFiles) serveCompressionSource(compression *transcode.Service) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
