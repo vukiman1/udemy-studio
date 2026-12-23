@@ -38,6 +38,8 @@ func newCompression(options CompressionOptions, libraryDir string, media *os.Roo
 		Files:   media,
 		Skips:   sqlite.NewCompressionSkipStore(database),
 		Savings: sqlite.NewCompressionSavingStore(database),
+		Leases:  sqlite.NewCompressionLeaseStore(database),
+		History: sqlite.NewCompressionHistoryStore(database),
 		Logger:  logger,
 	})
 }

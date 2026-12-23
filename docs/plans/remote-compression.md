@@ -49,20 +49,21 @@ Migration mới `00009_create_compression_leases.sql`:
 
 ```sql
 CREATE TABLE compression_leases (
-    video_path    TEXT PRIMARY KEY,
-    claim_id      TEXT NOT NULL,      -- 'server' hoặc id ngẫu nhiên của một lần nhận việc
-    worker_name   TEXT NOT NULL,      -- 'server', 'mac-mini-ca-an', …
-    source_size   INTEGER NOT NULL,   -- để biết bản gốc có bị đổi trong lúc nén không
-    source_mtime  INTEGER NOT NULL,
-    expires_at    TEXT NOT NULL
+    video_path   TEXT PRIMARY KEY,
+    claim_id     TEXT NOT NULL,      -- 'server' hoặc id ngẫu nhiên của một lần nhận việc
+    worker_name  TEXT NOT NULL,      -- 'server', 'mac-mini-ca-an', …
+    source_size  INTEGER NOT NULL,   -- để biết bản gốc có bị đổi trong lúc nén không
+    source_mtime INTEGER NOT NULL,   -- Unix nano giây
+    expires_at   INTEGER NOT NULL    -- Unix mili giây, để so sánh hết hạn bằng số
 ) STRICT;
 ```
 
-- Lấy khoá bằng `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at < now`, chạy trong một transaction, nên hai bên không thể cùng giữ một video.
-- Hạn khoá là 3 phút. Máy nén gửi heartbeat 30 giây một lần để gia hạn. Server tự gia hạn khoá của chính mình trong lúc nén.
+- Lấy khoá trong một transaction gồm hai bước: xoá khoá đã hết hạn của video đó, rồi `INSERT … ON CONFLICT DO UPDATE … WHERE claim_id = excluded.claim_id`. Hai bên không thể cùng giữ một video. (sqlc không xử lý được tham số trong `ON CONFLICT … WHERE`, nên không gộp được thành một câu.)
+- Hạn khoá là 3 phút. Máy nén gửi heartbeat 30 giây một lần để gia hạn. Server tự gia hạn khoá của chính mình mỗi phút trong lúc nén; mất khoá thì dừng nén video đó và giữ bản gốc.
 - Khoá hết hạn thì video quay lại hàng chờ. Kết quả gửi về muộn cho một khoá đã mất thì bị từ chối (409).
+- Khi khởi động, server bỏ hết các khoá `server` còn sót lại từ lần chạy trước.
 
-Migration `00010_create_compression_history.sql` ghi lại ai nén video nào: `video_path, worker_name, finished_at, bytes_before, bytes_after, ssim_min`. Bảng này giúp tìm lại video do một máy nén nếu sau này phát hiện lỗi.
+Migration `00010_create_compression_history.sql` ghi lại ai nén video nào: `video_path, worker_name, finished_at, bytes_before, bytes_after`. Phase 2 thêm cột `ssim_min`. Bảng này giúp tìm lại video do một máy nén nếu sau này phát hiện lỗi.
 
 ### 3.2 Chia việc
 

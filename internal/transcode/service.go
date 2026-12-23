@@ -21,7 +21,11 @@ type Deps struct {
 	Files   Files
 	Skips   SkipStore
 	Savings SavingStore
+	Leases  LeaseStore
+	History HistoryStore
 	Logger  *slog.Logger
+	// Now is the clock leases expire by; nil means time.Now.
+	Now func() time.Time
 }
 
 // Service compresses one course at a time; the others wait in the order they were started.
@@ -35,10 +39,12 @@ type Service struct {
 	cancelRunning context.CancelFunc
 	cache         mediaCache
 	resurvey      chan struct{}
+	// renewEvery is how often a held lease is extended; tests shorten it.
+	renewEvery time.Duration
 }
 
 func NewService(deps Deps) *Service {
-	return &Service{deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, plans: map[string]Plan{}, cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1)}
+	return &Service{deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, plans: map[string]Plan{}, cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), renewEvery: leaseRenewal}
 }
 
 func (service *Service) Plan(ctx context.Context, courseID string) (Plan, error) {
@@ -213,6 +219,10 @@ func (service *Service) Status(courseID string) (Run, bool) {
 }
 
 func (service *Service) Run(ctx context.Context) error {
+	// Leases this server held when it stopped belong to encodes that are gone.
+	if err := service.deps.Leases.ReleaseClaim(ctx, serverClaim); err != nil {
+		service.deps.Logger.Warn("leases of the last run left to expire", "err", err)
+	}
 	for ctx.Err() == nil {
 		if courseID, plan, runCtx, ok := service.nextCourse(ctx); ok {
 			service.compressCourse(runCtx, courseID, plan)
@@ -250,7 +260,7 @@ func (service *Service) compressCourse(ctx context.Context, courseID string, pla
 		service.update(courseID, func(run *Run) {
 			run.Current = &Current{Chapter: chapterOf(candidate.Path), LectureTitle: candidate.LectureTitle, Length: candidate.Media.Duration}
 		})
-		result := service.compressFile(ctx, candidate, func(encoded time.Duration) {
+		result := service.compressLeased(ctx, candidate, func(encoded time.Duration) {
 			service.update(courseID, func(run *Run) { run.Current.Encoded = encoded })
 		})
 		service.update(courseID, func(run *Run) { result.applyTo(run, candidate) })

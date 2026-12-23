@@ -23,6 +23,9 @@ type Media struct {
 	Codec     string
 	Duration  time.Duration
 	SizeBytes int64
+	// Width and Height are the video's frame size in pixels.
+	Width  int
+	Height int
 }
 
 type Prober interface {
