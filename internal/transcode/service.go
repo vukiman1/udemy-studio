@@ -23,7 +23,12 @@ type Deps struct {
 	Savings SavingStore
 	Leases  LeaseStore
 	History HistoryStore
-	Logger  *slog.Logger
+	// Comparer and Tokens serve the machines that help with encoding.
+	Comparer Comparer
+	Tokens   TokenStore
+	// EncodeArguments are the ffmpeg output options a helping machine encodes with, the same as this server's.
+	EncodeArguments []string
+	Logger          *slog.Logger
 	// Now is the clock leases expire by; nil means time.Now.
 	Now func() time.Time
 }
@@ -34,17 +39,35 @@ type Service struct {
 	wake          chan struct{}
 	mutex         sync.Mutex
 	runs          map[string]*Run
-	plans         map[string]Plan
+	work          map[string]*courseWork
 	queue         []string
+	running       string
 	cancelRunning context.CancelFunc
 	cache         mediaCache
 	resurvey      chan struct{}
-	// renewEvery is how often a held lease is extended; tests shorten it.
+	// remoteDone wakes a run waiting on videos other machines leased, when one is settled or given back.
+	remoteDone chan struct{}
+	// renewEvery is how often a held lease is extended, and retryEvery how often a run waiting on
+	// other machines checks for leases they let expire; tests shorten both.
 	renewEvery time.Duration
+	retryEvery time.Duration
+}
+
+// courseWork is a queued or running course's plan and what has become of its videos.
+type courseWork struct {
+	plan Plan
+	// settled are the videos whose result is counted in the run, whichever machine encoded them.
+	settled map[string]bool
+	// serverOnly are videos a helping machine failed on, so this server encodes them itself.
+	serverOnly map[string]bool
 }
 
 func NewService(deps Deps) *Service {
-	return &Service{deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, plans: map[string]Plan{}, cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), renewEvery: leaseRenewal}
+	return &Service{
+		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
+		cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), remoteDone: make(chan struct{}, 1),
+		renewEvery: leaseRenewal, retryEvery: leaseRetry,
+	}
 }
 
 func (service *Service) Plan(ctx context.Context, courseID string) (Plan, error) {
@@ -91,7 +114,7 @@ func (service *Service) addToPlan(ctx context.Context, plan *Plan, lecture libra
 	case videoNotWorthIt:
 		plan.NotWorthIt++
 	case videoPending:
-		plan.Candidates = append(plan.Candidates, Candidate{LectureTitle: lecture.Title, Path: lecture.VideoPath, Media: media})
+		plan.Candidates = append(plan.Candidates, Candidate{LectureID: lecture.ID, LectureTitle: lecture.Title, Path: lecture.VideoPath, Media: media})
 	}
 	return nil
 }
@@ -184,7 +207,7 @@ func (service *Service) Start(ctx context.Context, courseID string, chapters []s
 	}
 	service.runs[courseID] = run
 	if run.State == StateQueued {
-		service.plans[courseID] = plan
+		service.work[courseID] = &courseWork{plan: plan, settled: map[string]bool{}, serverOnly: map[string]bool{}}
 		service.queue = append(service.queue, courseID)
 		service.signalWork()
 	}
@@ -203,7 +226,7 @@ func (service *Service) Cancel(courseID string) error {
 		return nil
 	}
 	service.queue = slices.DeleteFunc(service.queue, func(queued string) bool { return queued == courseID })
-	delete(service.plans, courseID)
+	delete(service.work, courseID)
 	run.State = StateCancelled
 	return nil
 }
@@ -224,8 +247,8 @@ func (service *Service) Run(ctx context.Context) error {
 		service.deps.Logger.Warn("leases of the last run left to expire", "err", err)
 	}
 	for ctx.Err() == nil {
-		if courseID, plan, runCtx, ok := service.nextCourse(ctx); ok {
-			service.compressCourse(runCtx, courseID, plan)
+		if courseID, work, runCtx, ok := service.nextCourse(ctx); ok {
+			service.compressCourse(runCtx, courseID, work)
 			continue
 		}
 		select {
@@ -236,46 +259,76 @@ func (service *Service) Run(ctx context.Context) error {
 	return nil
 }
 
-func (service *Service) nextCourse(ctx context.Context) (string, Plan, context.Context, bool) {
+func (service *Service) nextCourse(ctx context.Context) (string, *courseWork, context.Context, bool) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	if len(service.queue) == 0 {
-		return "", Plan{}, nil, false
+		return "", nil, nil, false
 	}
 	courseID := service.queue[0]
 	service.queue = service.queue[1:]
-	plan := service.plans[courseID]
-	delete(service.plans, courseID)
 	runCtx, cancel := context.WithCancel(ctx)
 	service.cancelRunning = cancel
+	service.running = courseID
 	service.runs[courseID].State = StateRunning
-	return courseID, plan, runCtx, true
+	return courseID, service.work[courseID], runCtx, true
 }
 
-func (service *Service) compressCourse(ctx context.Context, courseID string, plan Plan) {
-	for _, candidate := range plan.Candidates {
+func (service *Service) compressCourse(ctx context.Context, courseID string, work *courseWork) {
+	var elsewhere []Candidate
+	for _, candidate := range work.plan.Candidates {
 		if ctx.Err() != nil {
 			break
 		}
-		service.update(courseID, func(run *Run) {
-			run.Current = &Current{Chapter: chapterOf(candidate.Path), LectureTitle: candidate.LectureTitle, Length: candidate.Media.Duration}
-		})
-		result := service.compressLeased(ctx, candidate, func(encoded time.Duration) {
-			service.update(courseID, func(run *Run) { run.Current.Encoded = encoded })
-		})
-		service.update(courseID, func(run *Run) { result.applyTo(run, candidate) })
-	}
-	service.update(courseID, func(run *Run) {
-		run.Current = nil
-		run.State = StateDone
-		if ctx.Err() != nil {
-			run.State = StateCancelled
+		if !service.compressUnlessElsewhere(ctx, courseID, candidate) {
+			elsewhere = append(elsewhere, candidate)
 		}
-	})
+	}
+	// Another machine's results are counted as they come in; a video it gives up or lets expire is encoded here.
+	for len(elsewhere) > 0 && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-service.remoteDone:
+		case <-time.After(service.retryEvery):
+		}
+		elsewhere = slices.DeleteFunc(elsewhere, func(candidate Candidate) bool {
+			return service.compressUnlessElsewhere(ctx, courseID, candidate)
+		})
+	}
 	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	run := service.runs[courseID]
+	run.Current = nil
+	run.State = StateDone
+	if ctx.Err() != nil {
+		run.State = StateCancelled
+	}
+	delete(service.work, courseID)
+	service.running = ""
 	service.cancelRunning()
 	service.cancelRunning = nil
-	service.mutex.Unlock()
+}
+
+// settle counts a video's result in its run, once, whichever machine encoded it.
+func (service *Service) settle(courseID string, candidate Candidate, result fileResult) {
+	if result.kind == fileCancelled {
+		return
+	}
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	work, ok := service.work[courseID]
+	if !ok || work.settled[candidate.Path] {
+		return
+	}
+	work.settled[candidate.Path] = true
+	result.applyTo(service.runs[courseID], candidate)
+}
+
+func (service *Service) isSettled(courseID, path string) bool {
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	work, ok := service.work[courseID]
+	return ok && work.settled[path]
 }
 
 func (service *Service) update(courseID string, change func(run *Run)) {

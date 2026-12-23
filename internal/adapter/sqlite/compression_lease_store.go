@@ -75,6 +75,31 @@ func (store *CompressionLeaseStore) Renew(ctx context.Context, path, claimID str
 	return renewed > 0, nil
 }
 
+// Find returns the lease on a video, expired or not.
+func (store *CompressionLeaseStore) Find(ctx context.Context, path string) (transcode.Lease, bool, error) {
+	row, err := store.queries.FindCompressionLease(ctx, path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return transcode.Lease{}, false, nil
+	}
+	if err != nil {
+		return transcode.Lease{}, false, fmt.Errorf("find the lease on %q: %w", path, err)
+	}
+	return leaseFromRow(row), true, nil
+}
+
+// RenewClaim extends every unexpired lease of a claim, returning how many it still holds.
+func (store *CompressionLeaseStore) RenewClaim(ctx context.Context, claimID string, expiresAt, now time.Time) (int, error) {
+	renewed, err := store.queries.RenewCompressionClaim(ctx, gen.RenewCompressionClaimParams{
+		ExpiresAt: expiresAt.UnixMilli(),
+		ClaimID:   claimID,
+		Now:       now.UnixMilli(),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("renew the leases of claim %q: %w", claimID, err)
+	}
+	return int(renewed), nil
+}
+
 func (store *CompressionLeaseStore) Release(ctx context.Context, path, claimID string) error {
 	if err := store.queries.ReleaseCompressionLease(ctx, gen.ReleaseCompressionLeaseParams{VideoPath: path, ClaimID: claimID}); err != nil {
 		return fmt.Errorf("release the lease on %q: %w", path, err)

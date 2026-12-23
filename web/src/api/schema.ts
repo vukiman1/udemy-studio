@@ -525,6 +525,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compression/worker-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the token machines that help with encoding present, replacing any earlier one
+         * @description The token is shown only in this response; the server keeps its SHA-256. Until one is made, the routes for helping machines answer 404.
+         */
+        post: operations["createCompressionWorkerToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lease a helping machine videos to encode, from the last chapter of the compression queue
+         * @description For machines on Tailscale or the LAN only: a request that came through Cloudflare answers 404, as do all these routes until a worker token is made.
+         */
+        post: operations["claimCompressionVideos"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/claims/{claimId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Give back the videos of a claim not yet sent, as when the machine stops */
+        delete: operations["releaseCompressionClaim"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/claims/{claimId}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep a claim's videos leased; send one every heartbeatSeconds */
+        post: operations["heartbeatCompressionClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/claims/{claimId}/videos/{videoId}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The original of a leased video, with Range support to resume a download */
+        get: operations["getCompressionSource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/claims/{claimId}/videos/{videoId}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Send the H.265 encode of a leased video; it replaces the original only once verified */
+        put: operations["submitCompressionResult"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/claims/{claimId}/videos/{videoId}/failure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give back a leased video the machine could not encode; the server encodes it itself */
+        post: operations["reportCompressionFailure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/{lectureId}": {
         parameters: {
             query?: never;
@@ -974,6 +1099,57 @@ export interface components {
             /** @description Videos ffprobe cannot read, such as an unfinished download */
             unreadable: number;
         };
+        CompressionWorkerToken: {
+            token: string;
+        };
+        CompressionWorker: {
+            /** @description Shown on the Compression page and kept in the history of each video it encodes */
+            name: string;
+            os?: string;
+            cores?: number;
+        };
+        CompressionClaimRequest: {
+            worker: components["schemas"]["CompressionWorker"];
+            /** @description At most this many videos; the server also caps a claim at 15 videos and 2 GB */
+            maxVideos?: number;
+        };
+        CompressionClaim: {
+            claimId: string;
+            heartbeatSeconds: number;
+            /** @description ffmpeg output options to encode with, the same as the server's */
+            ffmpegArgs: string[];
+            videos: components["schemas"]["CompressionClaimedVideo"][];
+        };
+        CompressionClaimedVideo: {
+            id: string;
+            chapter: string;
+            lectureTitle: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: double */
+            durationSeconds: number;
+        };
+        CompressionHeartbeat: {
+            videos: components["schemas"]["CompressionVideoProgress"][];
+        };
+        CompressionVideoProgress: {
+            id: string;
+            /** @enum {string} */
+            state: "downloading" | "encoding" | "uploading";
+            /** Format: double */
+            encodedSeconds?: number;
+        };
+        CompressionResult: {
+            /**
+             * @description failed leaves the video to the server, which encodes it itself
+             * @enum {string}
+             */
+            outcome: "compressed" | "notWorthIt" | "failed";
+            reason?: string;
+        };
+        CompressionFailure: {
+            reason: string;
+        };
         CompressionRun: {
             /** @enum {string} */
             state: "queued" | "running" | "done" | "cancelled";
@@ -1372,6 +1548,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The worker token is missing or not the current one */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The request failed validation */
         BadRequest: {
             headers: {
@@ -1383,6 +1568,9 @@ export interface components {
         };
     };
     parameters: {
+        ClaimId: string;
+        /** @description The lecture id of the video */
+        VideoId: string;
         CourseId: string;
         LectureId: string;
         NoteId: number;
@@ -2379,6 +2567,208 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createCompressionWorkerToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new token */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionWorkerToken"];
+                };
+            };
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    claimCompressionVideos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description The leased videos, all from one chapter */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionClaim"];
+                };
+            };
+            /** @description Nothing left to encode */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    releaseCompressionClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["ClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Released */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    heartbeatCompressionClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["ClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionHeartbeat"];
+            };
+        };
+        responses: {
+            /** @description Leases renewed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getCompressionSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["ClaimId"];
+                /** @description The lecture id of the video */
+                videoId: components["parameters"]["VideoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whole file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": string;
+                };
+            };
+            /** @description Requested byte range */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    submitCompressionResult: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Hex SHA-256 of the body, to catch an upload damaged on the way */
+                "X-Content-SHA256": string;
+            };
+            path: {
+                claimId: components["parameters"]["ClaimId"];
+                /** @description The lecture id of the video */
+                videoId: components["parameters"]["VideoId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description What the server made of the encode; the lease is released either way */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    reportCompressionFailure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["ClaimId"];
+                /** @description The lecture id of the video */
+                videoId: components["parameters"]["VideoId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionFailure"];
+            };
+        };
+        responses: {
+            /** @description Taken back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
     };

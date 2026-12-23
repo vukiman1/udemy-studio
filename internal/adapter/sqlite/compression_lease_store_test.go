@@ -110,15 +110,62 @@ func TestTheHistoryKeepsTheLatestEncodeOfEachVideo(t *testing.T) {
 	finished := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	for _, entry := range []transcode.HistoryEntry{
 		{Path: leasedVideo, Worker: "server", FinishedAt: finished, BytesBefore: 1000, BytesAfter: 400},
-		{Path: leasedVideo, Worker: "mac-mini", FinishedAt: finished.Add(time.Hour), BytesBefore: 1000, BytesAfter: 380},
+		{Path: leasedVideo, Worker: "mac-mini", FinishedAt: finished.Add(time.Hour), BytesBefore: 1000, BytesAfter: 380, SSIMMin: 0.97},
 	} {
 		if err := store.Record(t.Context(), entry); err != nil {
 			t.Fatalf("Record: %v", err)
 		}
 	}
 	entry, found, err := store.Find(t.Context(), leasedVideo)
-	want := transcode.HistoryEntry{Path: leasedVideo, Worker: "mac-mini", FinishedAt: finished.Add(time.Hour), BytesBefore: 1000, BytesAfter: 380}
+	want := transcode.HistoryEntry{Path: leasedVideo, Worker: "mac-mini", FinishedAt: finished.Add(time.Hour), BytesBefore: 1000, BytesAfter: 380, SSIMMin: 0.97}
 	if err != nil || !found || entry != want {
 		t.Errorf("Find = %+v, %v, %v; want %+v", entry, found, err, want)
+	}
+}
+
+func TestAHeartbeatRenewsOnlyTheClaimsUnexpiredLeases(t *testing.T) {
+	store := openLeaseStore(t)
+	now := time.UnixMilli(1_800_000_000_000)
+	expiring := leaseFor("mac", now.Add(10*time.Second))
+	expiring.Path = "course/01 - Intro/002 Setup.mp4"
+	for _, lease := range []transcode.Lease{leaseFor("mac", now.Add(time.Minute)), expiring} {
+		if _, acquired, err := store.Acquire(t.Context(), lease, now); err != nil || !acquired {
+			t.Fatalf("Acquire %s = %v, %v", lease.Path, acquired, err)
+		}
+	}
+
+	later := now.Add(30 * time.Second)
+	if renewed, err := store.RenewClaim(t.Context(), "mac", later.Add(3*time.Minute), later); err != nil || renewed != 1 {
+		t.Fatalf("RenewClaim = %d, %v; want only the unexpired lease renewed", renewed, err)
+	}
+	lease, found, err := store.Find(t.Context(), leasedVideo)
+	if err != nil || !found || !lease.ExpiresAt.Equal(later.Add(3*time.Minute)) {
+		t.Errorf("Find = %+v, %v, %v; want the renewed expiry", lease, found, err)
+	}
+	if renewed, err := store.RenewClaim(t.Context(), "gone", later, now); err != nil || renewed != 0 {
+		t.Errorf("RenewClaim of an unknown claim = %d, %v", renewed, err)
+	}
+	if _, found, err := store.Find(t.Context(), "course/missing.mp4"); err != nil || found {
+		t.Errorf("Find of an unleased video = %v, %v", found, err)
+	}
+}
+
+func TestTheWorkerTokenIsKeptAsItsHashOnly(t *testing.T) {
+	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	store := NewCompressionTokenStore(database)
+	if _, found, err := store.WorkerTokenHash(t.Context()); err != nil || found {
+		t.Fatalf("WorkerTokenHash before any = %v, %v", found, err)
+	}
+	for _, hash := range []string{"first", "second"} {
+		if err := store.SaveWorkerTokenHash(t.Context(), hash); err != nil {
+			t.Fatalf("SaveWorkerTokenHash: %v", err)
+		}
+	}
+	if hash, found, err := store.WorkerTokenHash(t.Context()); err != nil || !found || hash != "second" {
+		t.Errorf("WorkerTokenHash = %q, %v, %v; want the latest", hash, found, err)
 	}
 }

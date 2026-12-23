@@ -7,10 +7,11 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 )
 
 const findCompressionHistory = `-- name: FindCompressionHistory :one
-SELECT video_path, worker_name, finished_at, bytes_before, bytes_after FROM compression_history WHERE video_path = ?
+SELECT video_path, worker_name, finished_at, bytes_before, bytes_after, ssim_min FROM compression_history WHERE video_path = ?
 `
 
 func (q *Queries) FindCompressionHistory(ctx context.Context, videoPath string) (CompressionHistory, error) {
@@ -22,17 +23,19 @@ func (q *Queries) FindCompressionHistory(ctx context.Context, videoPath string) 
 		&i.FinishedAt,
 		&i.BytesBefore,
 		&i.BytesAfter,
+		&i.SsimMin,
 	)
 	return i, err
 }
 
 const recordCompressionHistory = `-- name: RecordCompressionHistory :exec
-INSERT INTO compression_history (video_path, worker_name, finished_at, bytes_before, bytes_after) VALUES (?, ?, ?, ?, ?)
+INSERT INTO compression_history (video_path, worker_name, finished_at, bytes_before, bytes_after, ssim_min) VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (video_path) DO UPDATE SET
     worker_name = excluded.worker_name,
     finished_at = excluded.finished_at,
     bytes_before = excluded.bytes_before,
-    bytes_after = excluded.bytes_after
+    bytes_after = excluded.bytes_after,
+    ssim_min = excluded.ssim_min
 `
 
 type RecordCompressionHistoryParams struct {
@@ -41,6 +44,7 @@ type RecordCompressionHistoryParams struct {
 	FinishedAt  string
 	BytesBefore int64
 	BytesAfter  int64
+	SsimMin     sql.NullFloat64
 }
 
 func (q *Queries) RecordCompressionHistory(ctx context.Context, arg RecordCompressionHistoryParams) error {
@@ -50,6 +54,7 @@ func (q *Queries) RecordCompressionHistory(ctx context.Context, arg RecordCompre
 		arg.FinishedAt,
 		arg.BytesBefore,
 		arg.BytesAfter,
+		arg.SsimMin,
 	)
 	return err
 }

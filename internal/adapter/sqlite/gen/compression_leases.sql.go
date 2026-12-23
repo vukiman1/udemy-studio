@@ -101,6 +101,25 @@ func (q *Queries) ReleaseCompressionLease(ctx context.Context, arg ReleaseCompre
 	return err
 }
 
+const renewCompressionClaim = `-- name: RenewCompressionClaim :execrows
+UPDATE compression_leases SET expires_at = ?1
+WHERE claim_id = ?2 AND expires_at > ?3
+`
+
+type RenewCompressionClaimParams struct {
+	ExpiresAt int64
+	ClaimID   string
+	Now       int64
+}
+
+func (q *Queries) RenewCompressionClaim(ctx context.Context, arg RenewCompressionClaimParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renewCompressionClaim, arg.ExpiresAt, arg.ClaimID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const renewCompressionLease = `-- name: RenewCompressionLease :execrows
 UPDATE compression_leases SET expires_at = ?1
 WHERE video_path = ?2 AND claim_id = ?3 AND expires_at > ?4

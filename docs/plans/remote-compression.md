@@ -68,23 +68,25 @@ Migration `00010_create_compression_history.sql` ghi lại ai nén video nào: `
 ### 3.2 Chia việc
 
 - Hàng chờ vẫn là `Service.queue`/`plans`, nằm trong bộ nhớ.
-- **Server** duyệt từ đầu như hiện nay. Trước mỗi video nó lấy khoá `server`. Video đang bị máy khác khoá thì bỏ qua, ghi là "đang nén ở <máy>".
+- **Server** duyệt từ đầu như hiện nay. Trước mỗi video nó lấy khoá `server`. Video đang bị máy khác khoá thì để lại, chưa tính vào kết quả.
 - **Máy nén** gọi `claim` và nhận **chương cuối cùng** còn video chưa ai khoá: khoá học cuối hàng chờ, rồi lùi dần. Mỗi lần tối đa **15 video hoặc 2 GB**, để mỗi lần mất việc chỉ mất ít. Hai Mac tự nhận hai chương khác nhau.
-- Khi server duyệt hết danh sách, run chưa chuyển sang `done` ngay. Nó chờ các khoá của máy nén: xong thì cộng vào kết quả, hết hạn thì server tự nén nốt video đó.
+- Khi server duyệt hết danh sách, run chưa chuyển sang `done` ngay. Nó chờ các video đã để lại: máy nén gửi kết quả thì cộng vào, máy nén trả lại hoặc để khoá hết hạn thì server tự nén video đó. Server kiểm tra lại mỗi 30 giây, và ngay khi có kết quả hoặc video được trả lại.
+- Video máy nén làm hỏng (báo lỗi, hoặc kết quả không qua bước kiểm tra 3.4) chỉ còn server nén, không giao cho máy nào nữa.
 - Kết quả từ máy nén được cộng vào `Run` (`Finished`, `BytesBefore`/`BytesAfter`, `Skipped`/`Failed`), nên thanh tiến độ hiện có vẫn đúng.
 - Server khởi động lại thì mất hàng chờ, như hiện nay. Khoá vẫn còn trong SQLite, nên kết quả gửi về với khoá còn hạn vẫn được nhận và thay file, ghi vào savings/history, chỉ là không còn run nào để cộng vào.
 
 ### 3.3 API máy nén
 
-Khai báo trong `api/openapi.yaml`. Mọi route trừ script đều cần `Authorization: Bearer <token>`.
+Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims` cần `Authorization: Bearer <token>`: sai token trả 401; chưa tạo token, hoặc request đi qua Cloudflare, trả 404. Ở chế độ `--lan`, các route này không cần mã LAN vì đã có token.
 
 | Route | Việc |
 |---|---|
-| `GET /api/compression/worker.sh` | Script máy nén, địa chỉ server đã điền sẵn. Không cần token. |
+| `POST /api/compression/worker-token` | Tạo token mới, thay token cũ. Token chỉ trả về một lần; server lưu SHA-256. Trang Nén gọi route này (phase 4). |
+| `GET /api/compression/worker.sh` | Script máy nén, địa chỉ server đã điền sẵn. Không cần token. (Phase 3) |
 | `POST /api/compression/claims` | Body `{worker: {name, os, cores}, maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
 | `GET /api/compression/claims/{claimId}/videos/{videoId}/source` | Tải bản gốc qua `http.ServeContent`, hỗ trợ `Range` để tải tiếp khi đứt mạng. |
-| `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn khoá và cập nhật tiến độ. |
-| `PUT /api/compression/claims/{claimId}/videos/{videoId}/result` | Body là file mp4, header `X-Content-SHA256`. Server ghi ra file tạm, kiểm tra, rồi trả `{outcome: compressed/notWorthIt/failed, reason}`. |
+| `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn mọi khoá của claim; trả 409 khi claim không còn giữ video nào. Phase 4 dùng phần tiến độ để hiện trên trang Nén. |
+| `PUT /api/compression/claims/{claimId}/videos/{videoId}/result` | Body là file mp4, header `X-Content-SHA256`. Server ghi ra file tạm, kiểm tra, rồi trả `{outcome: compressed/notWorthIt/failed, reason}` và bỏ khoá. Sai hash trả 400 và giữ khoá để gửi lại. Khoá đã mất trả 409. |
 | `POST /api/compression/claims/{claimId}/videos/{videoId}/failure` | Máy nén báo nén lỗi. Video được trả về hàng chờ. |
 | `DELETE /api/compression/claims/{claimId}` | Trả lại các video chưa làm, khi bấm Ctrl+C. |
 
@@ -96,11 +98,23 @@ Khai báo trong `api/openapi.yaml`. Mọi route trừ script đều cần `Autho
 Theo thứ tự, sai ở bước nào thì dừng ở đó, xoá file tạm và giữ bản gốc:
 
 1. Khoá vẫn thuộc `claimId` này và chưa hết hạn.
-2. Kích thước và SHA-256 khớp với thông tin máy nén gửi kèm.
-3. `ffprobe`: codec `hevc`, độ dài lệch ≤ 0,5 s, **cùng độ phân giải** với bản gốc (thêm `Width`/`Height` vào `transcode.Media`), và nhỏ hơn bản gốc. Nếu không nhỏ hơn thì ghi vào `compression_skips` như hiện nay.
+2. SHA-256 khớp với header máy nén gửi kèm. Server ngừng nhận khi file đã to bằng bản gốc, vì khi đó chắc chắn không đáng giữ.
+3. `ffprobe`: codec `hevc`, độ dài lệch ≤ 0,5 s, **cùng độ phân giải** với bản gốc (thêm `Width`/`Height` vào `transcode.Media`). Sai ở đây là lỗi của bản nén: video quay về cho server tự nén. Không nhỏ hơn bản gốc thì ghi vào `compression_skips` như hiện nay.
 4. Bản gốc chưa bị đổi: size và mtime vẫn bằng lúc nhận khoá.
-5. **SSIM tại 10 thời điểm** chia đều trên video, cộng một độ lệch ngẫu nhiên. Mỗi điểm so một khung hình của bản nén với bản gốc. Đạt khi trung bình ≥ 0,95 và không điểm nào < 0,90. Ngưỡng sẽ hiệu chỉnh ở phase 2 bằng các bản nén thử; bản thử ngày 2026-12-21 đạt 0,989.
-6. Đạt hết thì `rename` đè bản gốc, ghi vào `compression_savings` và `compression_history`, rồi bỏ khoá.
+5. **SSIM tại 10 thời điểm** chia đều trên video, mỗi điểm lệch ngẫu nhiên trong đoạn của nó. Mỗi điểm so các khung hình trong 0,2 giây (khoảng 6 khung) của bản nén với bản gốc, rồi lấy trung bình. Đạt khi trung bình ≥ 0,90 và không điểm nào < 0,80.
+6. Ngay trước khi thay, gia hạn khoá lần nữa; khoá đã mất thì không thay. Đạt hết thì `rename` đè bản gốc, ghi vào `compression_savings` và `compression_history` (kèm `ssim_min`), rồi bỏ khoá.
+
+**Vì sao ngưỡng SSIM thấp.** Hiệu chỉnh ngày 2026-12-23 trên ba loại bài giảng cho thấy SSIM không phân biệt được bản nén tốt với bản nén chất lượng thấp, vì điểm phụ thuộc vào nội dung:
+
+| Bài giảng | Bản nén đúng (CRF 28) | Bản nén kém | Bản nén hỏng |
+|---|---|---|---|
+| Quay người (Go) | TB 0,969–0,978, thấp nhất 0,913 | CRF 40: TB 0,96 | Hỏng byte: TB 0,68–0,77, thấp nhất 0,49 |
+| Slide (AWS) | TB 0,999 | CRF 40: TB 0,996 | Che nửa khung: TB 0,70 |
+| Quay màn hình (Spring) | TB 0,995, thấp nhất 0,993 | CRF 45: TB 0,96 | |
+
+Chất lượng đã được đảm bảo vì máy nén dùng đúng `ffmpegArgs` của server. Bước SSIM chỉ cần bắt **bản nén hỏng**: khung hình vỡ, sai đoạn, lỗi khi giải mã. Ngưỡng 0,90/0,80 nằm giữa hai nhóm, cách xa cả hai.
+
+Bỏ cách so một khung hình (`-frames:v 1`) vì ffmpeg đôi khi thoát trước khi bộ lọc ssim ghi kết quả.
 
 **Chế độ "chờ duyệt"** (tuỳ chọn, mặc định tắt): bước 6 chuyển file vào `.compression-pending/` thay vì thay ngay. Trang Nén liệt kê các video đang chờ, có nút xem thử và nút Đồng ý hoặc Bỏ. Khi duyệt, server kiểm tra lại bước 4 rồi mới thay file.
 
@@ -159,7 +173,7 @@ Thêm mục **"Máy nén phụ"** trên trang Nén:
 | Phase | Nội dung | Xong khi |
 |---|---|---|
 | 1 | Khoá video, bảng history, width/height trong `Media`. Server dùng khoá cho chính nó. | Test Go đạt; nén trên server chạy như cũ |
-| 2 | API máy nén, token (route tạo token chưa có UI), kiểm tra 3.4 kèm SSIM, hiệu chỉnh ngưỡng | Test đạt; gọi API bằng `curl` tới server chạy local |
+| 2 | API máy nén, token (route tạo token chưa có UI), kiểm tra 3.4 kèm SSIM, hiệu chỉnh ngưỡng | Test đạt; gọi API bằng `curl` tới server chạy local (đã chạy 2026-12-23: server nén chương 1, `curl` nén chương 2, run xong 2/2) |
 | 3 | `worker.sh` | Mac mini nén một khoá thử với server chạy local, rồi với homeserver (sau khi phát hành) |
 | 4 | Giao diện "Máy nén phụ", nhãn máy, chế độ chờ duyệt | Dùng được hoàn toàn trên trang Nén |
 

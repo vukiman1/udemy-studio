@@ -692,6 +692,182 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/compression/worker-token:
+    post:
+      operationId: createCompressionWorkerToken
+      summary: Make the token machines that help with encoding present, replacing any earlier one
+      description: The token is shown only in this response; the server keeps its SHA-256. Until one is made, the routes for helping machines answer 404.
+      responses:
+        "201":
+          description: The new token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionWorkerToken"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/claims:
+    post:
+      operationId: claimCompressionVideos
+      summary: Lease a helping machine videos to encode, from the last chapter of the compression queue
+      description: >-
+        For machines on Tailscale or the LAN only: a request that came through Cloudflare answers 404, as do all
+        these routes until a worker token is made.
+      security:
+        - workerToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionClaimRequest"
+      responses:
+        "200":
+          description: The leased videos, all from one chapter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionClaim"
+        "204":
+          description: Nothing left to encode
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/compression/claims/{claimId}:
+    delete:
+      operationId: releaseCompressionClaim
+      summary: Give back the videos of a claim not yet sent, as when the machine stops
+      security:
+        - workerToken: []
+      parameters:
+        - $ref: "#/components/parameters/ClaimId"
+      responses:
+        "204":
+          description: Released
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/compression/claims/{claimId}/heartbeat:
+    post:
+      operationId: heartbeatCompressionClaim
+      summary: Keep a claim's videos leased; send one every heartbeatSeconds
+      security:
+        - workerToken: []
+      parameters:
+        - $ref: "#/components/parameters/ClaimId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionHeartbeat"
+      responses:
+        "204":
+          description: Leases renewed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/compression/claims/{claimId}/videos/{videoId}/source:
+    get:
+      tags: [raw]
+      operationId: getCompressionSource
+      summary: The original of a leased video, with Range support to resume a download
+      security:
+        - workerToken: []
+      parameters:
+        - $ref: "#/components/parameters/ClaimId"
+        - $ref: "#/components/parameters/VideoId"
+      responses:
+        "200":
+          description: Whole file
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Requested byte range
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/compression/claims/{claimId}/videos/{videoId}/result:
+    put:
+      operationId: submitCompressionResult
+      summary: Send the H.265 encode of a leased video; it replaces the original only once verified
+      security:
+        - workerToken: []
+      parameters:
+        - $ref: "#/components/parameters/ClaimId"
+        - $ref: "#/components/parameters/VideoId"
+        - name: X-Content-SHA256
+          in: header
+          required: true
+          description: Hex SHA-256 of the body, to catch an upload damaged on the way
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: What the server made of the encode; the lease is released either way
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/compression/claims/{claimId}/videos/{videoId}/failure:
+    post:
+      operationId: reportCompressionFailure
+      summary: Give back a leased video the machine could not encode; the server encodes it itself
+      security:
+        - workerToken: []
+      parameters:
+        - $ref: "#/components/parameters/ClaimId"
+        - $ref: "#/components/parameters/VideoId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionFailure"
+      responses:
+        "204":
+          description: Taken back
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
   /media/{lectureId}:
     get:
       tags: [raw]
@@ -1077,7 +1253,26 @@ paths:
                 type: string
 
 components:
+  securitySchemes:
+    workerToken:
+      type: http
+      scheme: bearer
+      description: The token made by createCompressionWorkerToken
+
   parameters:
+    ClaimId:
+      name: claimId
+      in: path
+      required: true
+      schema:
+        type: string
+    VideoId:
+      name: videoId
+      in: path
+      required: true
+      description: The lecture id of the video
+      schema:
+        type: string
     CourseId:
       name: courseId
       in: path
@@ -1136,6 +1331,12 @@ components:
             $ref: "#/components/schemas/Problem"
     NotFound:
       description: No such course, lecture or attachment
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: The worker token is missing or not the current one
       content:
         application/problem+json:
           schema:
@@ -1457,6 +1658,112 @@ components:
         unreadable:
           type: integer
           description: Videos ffprobe cannot read, such as an unfinished download
+
+    CompressionWorkerToken:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+
+    CompressionWorker:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Shown on the Compression page and kept in the history of each video it encodes
+          minLength: 1
+          maxLength: 64
+        os:
+          type: string
+        cores:
+          type: integer
+
+    CompressionClaimRequest:
+      type: object
+      required: [worker]
+      properties:
+        worker:
+          $ref: "#/components/schemas/CompressionWorker"
+        maxVideos:
+          type: integer
+          description: At most this many videos; the server also caps a claim at 15 videos and 2 GB
+
+    CompressionClaim:
+      type: object
+      required: [claimId, heartbeatSeconds, ffmpegArgs, videos]
+      properties:
+        claimId:
+          type: string
+        heartbeatSeconds:
+          type: integer
+        ffmpegArgs:
+          type: array
+          description: ffmpeg output options to encode with, the same as the server's
+          items:
+            type: string
+        videos:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompressionClaimedVideo"
+
+    CompressionClaimedVideo:
+      type: object
+      required: [id, chapter, lectureTitle, sizeBytes, durationSeconds]
+      properties:
+        id:
+          type: string
+        chapter:
+          type: string
+        lectureTitle:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        durationSeconds:
+          type: number
+          format: double
+
+    CompressionHeartbeat:
+      type: object
+      required: [videos]
+      properties:
+        videos:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompressionVideoProgress"
+
+    CompressionVideoProgress:
+      type: object
+      required: [id, state]
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          enum: [downloading, encoding, uploading]
+        encodedSeconds:
+          type: number
+          format: double
+
+    CompressionResult:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [compressed, notWorthIt, failed]
+          description: failed leaves the video to the server, which encodes it itself
+        reason:
+          type: string
+
+    CompressionFailure:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
 
     CompressionRun:
       type: object

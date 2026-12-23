@@ -14,6 +14,8 @@ const (
 	// A lease nobody renews for this long is free again, so a machine that vanished gives its videos back.
 	leaseDuration = 3 * time.Minute
 	leaseRenewal  = leaseDuration / 3
+	// A run waiting on other machines looks this often for a lease one of them let expire.
+	leaseRetry = leaseDuration / 6
 )
 
 var errLeaseLost = errors.New("lost the lease on the video to another encoder")
@@ -34,6 +36,10 @@ type LeaseStore interface {
 	Acquire(ctx context.Context, lease Lease, now time.Time) (holder Lease, acquired bool, err error)
 	// Renew extends a lease the claim still holds, and reports false once it has expired or been taken.
 	Renew(ctx context.Context, path, claimID string, expiresAt, now time.Time) (bool, error)
+	// RenewClaim extends every unexpired lease of a claim, returning how many it still holds.
+	RenewClaim(ctx context.Context, claimID string, expiresAt, now time.Time) (int, error)
+	// Find returns the lease on a video, expired or not.
+	Find(ctx context.Context, path string) (Lease, bool, error)
 	Release(ctx context.Context, path, claimID string) error
 	ReleaseClaim(ctx context.Context, claimID string) error
 }
@@ -45,6 +51,8 @@ type HistoryEntry struct {
 	FinishedAt  time.Time
 	BytesBefore int64
 	BytesAfter  int64
+	// SSIMMin is the lowest score of the frames compared with the original; zero when none were compared.
+	SSIMMin float64
 }
 
 type HistoryStore interface {

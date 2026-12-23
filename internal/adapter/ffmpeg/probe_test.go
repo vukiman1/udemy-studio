@@ -23,3 +23,13 @@ func TestProbeRefusesAFileWithoutAVideoStream(t *testing.T) {
 		t.Error("parseProbe accepted a file with no video stream")
 	}
 }
+
+func TestSSIMIsAveragedOverTheFiltersStats(t *testing.T) {
+	stats := "n:1 Y:0.991234 U:0.995000 V:0.994000 All:0.990000 (21.198705)\nn:2 Y:0.98 U:0.99 V:0.99 All:0.980000 (19.1)\n"
+	if score, err := parseSSIM([]byte(stats)); err != nil || score < 0.98499 || score > 0.98501 {
+		t.Errorf("parseSSIM = %v, %v; want 0.985", score, err)
+	}
+	if _, err := parseSSIM(nil); err == nil {
+		t.Error("parseSSIM accepted empty stats, as when the moment is past the end")
+	}
+}

@@ -35,6 +35,27 @@ func (e AIProviderId) Valid() bool {
 	}
 }
 
+// Defines values for CompressionResultOutcome.
+const (
+	CompressionResultOutcomeCompressed CompressionResultOutcome = "compressed"
+	CompressionResultOutcomeFailed     CompressionResultOutcome = "failed"
+	CompressionResultOutcomeNotWorthIt CompressionResultOutcome = "notWorthIt"
+)
+
+// Valid indicates whether the value is a known member of the CompressionResultOutcome enum.
+func (e CompressionResultOutcome) Valid() bool {
+	switch e {
+	case CompressionResultOutcomeCompressed:
+		return true
+	case CompressionResultOutcomeFailed:
+		return true
+	case CompressionResultOutcomeNotWorthIt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompressionRunState.
 const (
 	CompressionRunStateCancelled CompressionRunState = "cancelled"
@@ -53,6 +74,27 @@ func (e CompressionRunState) Valid() bool {
 	case CompressionRunStateQueued:
 		return true
 	case CompressionRunStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CompressionVideoProgressState.
+const (
+	Downloading CompressionVideoProgressState = "downloading"
+	Encoding    CompressionVideoProgressState = "encoding"
+	Uploading   CompressionVideoProgressState = "uploading"
+)
+
+// Valid indicates whether the value is a known member of the CompressionVideoProgressState enum.
+func (e CompressionVideoProgressState) Valid() bool {
+	switch e {
+	case Downloading:
+		return true
+	case Encoding:
+		return true
+	case Uploading:
 		return true
 	default:
 		return false
@@ -342,12 +384,48 @@ type CompressionChapter struct {
 	Videos int `json:"videos"`
 }
 
+// CompressionClaim defines model for CompressionClaim.
+type CompressionClaim struct {
+	ClaimId string `json:"claimId"`
+
+	// FfmpegArgs ffmpeg output options to encode with, the same as the server's
+	FfmpegArgs       []string                  `json:"ffmpegArgs"`
+	HeartbeatSeconds int                       `json:"heartbeatSeconds"`
+	Videos           []CompressionClaimedVideo `json:"videos"`
+}
+
+// CompressionClaimRequest defines model for CompressionClaimRequest.
+type CompressionClaimRequest struct {
+	// MaxVideos At most this many videos; the server also caps a claim at 15 videos and 2 GB
+	MaxVideos *int              `json:"maxVideos,omitempty"`
+	Worker    CompressionWorker `json:"worker"`
+}
+
+// CompressionClaimedVideo defines model for CompressionClaimedVideo.
+type CompressionClaimedVideo struct {
+	Chapter         string  `json:"chapter"`
+	DurationSeconds float64 `json:"durationSeconds"`
+	Id              string  `json:"id"`
+	LectureTitle    string  `json:"lectureTitle"`
+	SizeBytes       int64   `json:"sizeBytes"`
+}
+
 // CompressionCurrent defines model for CompressionCurrent.
 type CompressionCurrent struct {
 	Chapter        string  `json:"chapter"`
 	EncodedSeconds float64 `json:"encodedSeconds"`
 	LectureTitle   string  `json:"lectureTitle"`
 	LengthSeconds  float64 `json:"lengthSeconds"`
+}
+
+// CompressionFailure defines model for CompressionFailure.
+type CompressionFailure struct {
+	Reason string `json:"reason"`
+}
+
+// CompressionHeartbeat defines model for CompressionHeartbeat.
+type CompressionHeartbeat struct {
+	Videos []CompressionVideoProgress `json:"videos"`
 }
 
 // CompressionOutcome defines model for CompressionOutcome.
@@ -385,6 +463,16 @@ type CompressionRequest struct {
 	Chapters []string `json:"chapters"`
 }
 
+// CompressionResult defines model for CompressionResult.
+type CompressionResult struct {
+	// Outcome failed leaves the video to the server, which encodes it itself
+	Outcome CompressionResultOutcome `json:"outcome"`
+	Reason  *string                  `json:"reason,omitempty"`
+}
+
+// CompressionResultOutcome failed leaves the video to the server, which encodes it itself
+type CompressionResultOutcome string
+
 // CompressionRun defines model for CompressionRun.
 type CompressionRun struct {
 	BytesAfter int64 `json:"bytesAfter"`
@@ -411,6 +499,30 @@ type CompressionTools struct {
 	// Unchecked Videos not read yet, so pending may grow
 	Unchecked int `json:"unchecked"`
 	Videos    int `json:"videos"`
+}
+
+// CompressionVideoProgress defines model for CompressionVideoProgress.
+type CompressionVideoProgress struct {
+	EncodedSeconds *float64                      `json:"encodedSeconds,omitempty"`
+	Id             string                        `json:"id"`
+	State          CompressionVideoProgressState `json:"state"`
+}
+
+// CompressionVideoProgressState defines model for CompressionVideoProgress.State.
+type CompressionVideoProgressState string
+
+// CompressionWorker defines model for CompressionWorker.
+type CompressionWorker struct {
+	Cores *int `json:"cores,omitempty"`
+
+	// Name Shown on the Compression page and kept in the history of each video it encodes
+	Name string  `json:"name"`
+	Os   *string `json:"os,omitempty"`
+}
+
+// CompressionWorkerToken defines model for CompressionWorkerToken.
+type CompressionWorkerToken struct {
+	Token string `json:"token"`
 }
 
 // ContinueTarget defines model for ContinueTarget.
@@ -888,6 +1000,9 @@ type TranslationTools struct {
 	Run     *TranslationRun `json:"run,omitempty"`
 }
 
+// ClaimId defines model for ClaimId.
+type ClaimId = string
+
 // CourseId defines model for CourseId.
 type CourseId = string
 
@@ -899,6 +1014,9 @@ type LectureId = string
 
 // NoteId defines model for NoteId.
 type NoteId = int64
+
+// VideoId defines model for VideoId.
+type VideoId = string
 
 // BadRequest RFC 9457 problem details
 type BadRequest = Problem
@@ -917,6 +1035,15 @@ type NotFound = Problem
 
 // ProviderUnreachable RFC 9457 problem details
 type ProviderUnreachable = Problem
+
+// Unauthorized RFC 9457 problem details
+type Unauthorized = Problem
+
+// SubmitCompressionResultParams defines parameters for SubmitCompressionResult.
+type SubmitCompressionResultParams struct {
+	// XContentSHA256 Hex SHA-256 of the body, to catch an upload damaged on the way
+	XContentSHA256 string `json:"X-Content-SHA256"`
+}
 
 // GetLectureCuesParams defines parameters for GetLectureCues.
 type GetLectureCuesParams struct {
@@ -943,6 +1070,15 @@ type SaveAISettingsJSONRequestBody = AISettingsDraft
 
 // SetAIEnabledJSONRequestBody defines body for SetAIEnabled for application/json ContentType.
 type SetAIEnabledJSONRequestBody = AIEnabled
+
+// ClaimCompressionVideosJSONRequestBody defines body for ClaimCompressionVideos for application/json ContentType.
+type ClaimCompressionVideosJSONRequestBody = CompressionClaimRequest
+
+// HeartbeatCompressionClaimJSONRequestBody defines body for HeartbeatCompressionClaim for application/json ContentType.
+type HeartbeatCompressionClaimJSONRequestBody = CompressionHeartbeat
+
+// ReportCompressionFailureJSONRequestBody defines body for ReportCompressionFailure for application/json ContentType.
+type ReportCompressionFailureJSONRequestBody = CompressionFailure
 
 // StartCourseCompressionJSONRequestBody defines body for StartCourseCompression for application/json ContentType.
 type StartCourseCompressionJSONRequestBody = CompressionRequest
@@ -1000,6 +1136,24 @@ type ServerInterface interface {
 	// ForgetAIProvider Forget one provider's key and models; forgetting the provider in use leaves none in use
 	// (DELETE /api/ai/settings/providers/{provider})
 	ForgetAIProvider(w http.ResponseWriter, r *http.Request, provider AIProviderId)
+	// ClaimCompressionVideos Lease a helping machine videos to encode, from the last chapter of the compression queue
+	// (POST /api/compression/claims)
+	ClaimCompressionVideos(w http.ResponseWriter, r *http.Request)
+	// ReleaseCompressionClaim Give back the videos of a claim not yet sent, as when the machine stops
+	// (DELETE /api/compression/claims/{claimId})
+	ReleaseCompressionClaim(w http.ResponseWriter, r *http.Request, claimId ClaimId)
+	// HeartbeatCompressionClaim Keep a claim's videos leased; send one every heartbeatSeconds
+	// (POST /api/compression/claims/{claimId}/heartbeat)
+	HeartbeatCompressionClaim(w http.ResponseWriter, r *http.Request, claimId ClaimId)
+	// ReportCompressionFailure Give back a leased video the machine could not encode; the server encodes it itself
+	// (POST /api/compression/claims/{claimId}/videos/{videoId}/failure)
+	ReportCompressionFailure(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId)
+	// SubmitCompressionResult Send the H.265 encode of a leased video; it replaces the original only once verified
+	// (PUT /api/compression/claims/{claimId}/videos/{videoId}/result)
+	SubmitCompressionResult(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId, params SubmitCompressionResultParams)
+	// CreateCompressionWorkerToken Make the token machines that help with encoding present, replacing any earlier one
+	// (POST /api/compression/worker-token)
+	CreateCompressionWorkerToken(w http.ResponseWriter, r *http.Request)
 	// GetContinue The lecture to open for "continue learning"
 	// (GET /api/continue)
 	GetContinue(w http.ResponseWriter, r *http.Request)
@@ -1251,6 +1405,184 @@ func (siw *ServerInterfaceWrapper) ForgetAIProvider(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ForgetAIProvider(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClaimCompressionVideos operation middleware
+func (siw *ServerInterfaceWrapper) ClaimCompressionVideos(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClaimCompressionVideos(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseCompressionClaim operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseCompressionClaim(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "claimId" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimId", r.PathValue("claimId"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseCompressionClaim(w, r, claimId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// HeartbeatCompressionClaim operation middleware
+func (siw *ServerInterfaceWrapper) HeartbeatCompressionClaim(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "claimId" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimId", r.PathValue("claimId"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.HeartbeatCompressionClaim(w, r, claimId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReportCompressionFailure operation middleware
+func (siw *ServerInterfaceWrapper) ReportCompressionFailure(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "claimId" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimId", r.PathValue("claimId"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "videoId" -------------
+	var videoId VideoId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "videoId", r.PathValue("videoId"), &videoId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "videoId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReportCompressionFailure(w, r, claimId, videoId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitCompressionResult operation middleware
+func (siw *ServerInterfaceWrapper) SubmitCompressionResult(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "claimId" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimId", r.PathValue("claimId"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "videoId" -------------
+	var videoId VideoId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "videoId", r.PathValue("videoId"), &videoId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "videoId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitCompressionResultParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Content-SHA256" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Content-SHA256")]; found {
+		var XContentSHA256 string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Content-SHA256", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Content-SHA256", valueList[0], &XContentSHA256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Content-SHA256", Err: err})
+			return
+		}
+
+		params.XContentSHA256 = XContentSHA256
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Content-SHA256 is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Content-SHA256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitCompressionResult(w, r, claimId, videoId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateCompressionWorkerToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateCompressionWorkerToken(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateCompressionWorkerToken(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2498,6 +2830,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/courses/{courseId}/translation", wrapper.CancelCourseTranslation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/courses/{courseId}/translation", wrapper.GetCourseTranslation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/translation", wrapper.StartCourseTranslation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/worker-token", wrapper.CreateCompressionWorkerToken)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/claims", wrapper.ClaimCompressionVideos)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/claims/{claimId}", wrapper.ReleaseCompressionClaim)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/claims/{claimId}/heartbeat", wrapper.HeartbeatCompressionClaim)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/compression/claims/{claimId}/videos/{videoId}/result", wrapper.SubmitCompressionResult)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/claims/{claimId}/videos/{videoId}/failure", wrapper.ReportCompressionFailure)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/downloads/profiles", wrapper.ListChromeProfiles)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/downloads/profile", wrapper.SelectChromeProfile)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/downloads/status", wrapper.GetLoginStatus)
@@ -2529,6 +2867,8 @@ type DownloadsUnavailableApplicationProblemPlusJSONResponse Problem
 type NotFoundApplicationProblemPlusJSONResponse Problem
 
 type ProviderUnreachableApplicationProblemPlusJSONResponse Problem
+
+type UnauthorizedApplicationProblemPlusJSONResponse Problem
 
 type CheckAIRequestObject struct {
 	Body *CheckAIJSONRequestBody
@@ -2732,6 +3072,389 @@ type ForgetAIProvider204Response struct {
 func (response ForgetAIProvider204Response) VisitForgetAIProviderResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type ClaimCompressionVideosRequestObject struct {
+	Body *ClaimCompressionVideosJSONRequestBody
+}
+
+type ClaimCompressionVideosResponseObject interface {
+	VisitClaimCompressionVideosResponse(w http.ResponseWriter) error
+}
+
+type ClaimCompressionVideos200JSONResponse CompressionClaim
+
+func (response ClaimCompressionVideos200JSONResponse) VisitClaimCompressionVideosResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimCompressionVideos204Response struct {
+}
+
+func (response ClaimCompressionVideos204Response) VisitClaimCompressionVideosResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ClaimCompressionVideos400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ClaimCompressionVideos400ApplicationProblemPlusJSONResponse) VisitClaimCompressionVideosResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimCompressionVideos401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ClaimCompressionVideos401ApplicationProblemPlusJSONResponse) VisitClaimCompressionVideosResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimCompressionVideos404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ClaimCompressionVideos404ApplicationProblemPlusJSONResponse) VisitClaimCompressionVideosResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseCompressionClaimRequestObject struct {
+	ClaimId ClaimId `json:"claimId"`
+}
+
+type ReleaseCompressionClaimResponseObject interface {
+	VisitReleaseCompressionClaimResponse(w http.ResponseWriter) error
+}
+
+type ReleaseCompressionClaim204Response struct {
+}
+
+func (response ReleaseCompressionClaim204Response) VisitReleaseCompressionClaimResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ReleaseCompressionClaim401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseCompressionClaim401ApplicationProblemPlusJSONResponse) VisitReleaseCompressionClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseCompressionClaim404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseCompressionClaim404ApplicationProblemPlusJSONResponse) VisitReleaseCompressionClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HeartbeatCompressionClaimRequestObject struct {
+	ClaimId ClaimId `json:"claimId"`
+	Body    *HeartbeatCompressionClaimJSONRequestBody
+}
+
+type HeartbeatCompressionClaimResponseObject interface {
+	VisitHeartbeatCompressionClaimResponse(w http.ResponseWriter) error
+}
+
+type HeartbeatCompressionClaim204Response struct {
+}
+
+func (response HeartbeatCompressionClaim204Response) VisitHeartbeatCompressionClaimResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type HeartbeatCompressionClaim401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response HeartbeatCompressionClaim401ApplicationProblemPlusJSONResponse) VisitHeartbeatCompressionClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HeartbeatCompressionClaim404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response HeartbeatCompressionClaim404ApplicationProblemPlusJSONResponse) VisitHeartbeatCompressionClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HeartbeatCompressionClaim409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response HeartbeatCompressionClaim409ApplicationProblemPlusJSONResponse) VisitHeartbeatCompressionClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportCompressionFailureRequestObject struct {
+	ClaimId ClaimId `json:"claimId"`
+	VideoId VideoId `json:"videoId"`
+	Body    *ReportCompressionFailureJSONRequestBody
+}
+
+type ReportCompressionFailureResponseObject interface {
+	VisitReportCompressionFailureResponse(w http.ResponseWriter) error
+}
+
+type ReportCompressionFailure204Response struct {
+}
+
+func (response ReportCompressionFailure204Response) VisitReportCompressionFailureResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ReportCompressionFailure401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ReportCompressionFailure401ApplicationProblemPlusJSONResponse) VisitReportCompressionFailureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportCompressionFailure404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ReportCompressionFailure404ApplicationProblemPlusJSONResponse) VisitReportCompressionFailureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportCompressionFailure409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ReportCompressionFailure409ApplicationProblemPlusJSONResponse) VisitReportCompressionFailureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCompressionResultRequestObject struct {
+	ClaimId ClaimId `json:"claimId"`
+	VideoId VideoId `json:"videoId"`
+	Params  SubmitCompressionResultParams
+	Body    io.Reader
+}
+
+type SubmitCompressionResultResponseObject interface {
+	VisitSubmitCompressionResultResponse(w http.ResponseWriter) error
+}
+
+type SubmitCompressionResult200JSONResponse CompressionResult
+
+func (response SubmitCompressionResult200JSONResponse) VisitSubmitCompressionResultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCompressionResult400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response SubmitCompressionResult400ApplicationProblemPlusJSONResponse) VisitSubmitCompressionResultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCompressionResult401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SubmitCompressionResult401ApplicationProblemPlusJSONResponse) VisitSubmitCompressionResultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCompressionResult404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response SubmitCompressionResult404ApplicationProblemPlusJSONResponse) VisitSubmitCompressionResultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCompressionResult409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SubmitCompressionResult409ApplicationProblemPlusJSONResponse) VisitSubmitCompressionResultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateCompressionWorkerTokenRequestObject struct {
+}
+
+type CreateCompressionWorkerTokenResponseObject interface {
+	VisitCreateCompressionWorkerTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateCompressionWorkerToken201JSONResponse CompressionWorkerToken
+
+func (response CreateCompressionWorkerToken201JSONResponse) VisitCreateCompressionWorkerTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateCompressionWorkerToken503ApplicationProblemPlusJSONResponse struct {
+	CompressionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateCompressionWorkerToken503ApplicationProblemPlusJSONResponse) VisitCreateCompressionWorkerTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetContinueRequestObject struct {
@@ -5168,6 +5891,24 @@ type StrictServerInterface interface {
 	// ForgetAIProvider Forget one provider's key and models; forgetting the provider in use leaves none in use
 	// (DELETE /api/ai/settings/providers/{provider})
 	ForgetAIProvider(ctx context.Context, request ForgetAIProviderRequestObject) (ForgetAIProviderResponseObject, error)
+	// ClaimCompressionVideos Lease a helping machine videos to encode, from the last chapter of the compression queue
+	// (POST /api/compression/claims)
+	ClaimCompressionVideos(ctx context.Context, request ClaimCompressionVideosRequestObject) (ClaimCompressionVideosResponseObject, error)
+	// ReleaseCompressionClaim Give back the videos of a claim not yet sent, as when the machine stops
+	// (DELETE /api/compression/claims/{claimId})
+	ReleaseCompressionClaim(ctx context.Context, request ReleaseCompressionClaimRequestObject) (ReleaseCompressionClaimResponseObject, error)
+	// HeartbeatCompressionClaim Keep a claim's videos leased; send one every heartbeatSeconds
+	// (POST /api/compression/claims/{claimId}/heartbeat)
+	HeartbeatCompressionClaim(ctx context.Context, request HeartbeatCompressionClaimRequestObject) (HeartbeatCompressionClaimResponseObject, error)
+	// ReportCompressionFailure Give back a leased video the machine could not encode; the server encodes it itself
+	// (POST /api/compression/claims/{claimId}/videos/{videoId}/failure)
+	ReportCompressionFailure(ctx context.Context, request ReportCompressionFailureRequestObject) (ReportCompressionFailureResponseObject, error)
+	// SubmitCompressionResult Send the H.265 encode of a leased video; it replaces the original only once verified
+	// (PUT /api/compression/claims/{claimId}/videos/{videoId}/result)
+	SubmitCompressionResult(ctx context.Context, request SubmitCompressionResultRequestObject) (SubmitCompressionResultResponseObject, error)
+	// CreateCompressionWorkerToken Make the token machines that help with encoding present, replacing any earlier one
+	// (POST /api/compression/worker-token)
+	CreateCompressionWorkerToken(ctx context.Context, request CreateCompressionWorkerTokenRequestObject) (CreateCompressionWorkerTokenResponseObject, error)
 	// GetContinue The lecture to open for "continue learning"
 	// (GET /api/continue)
 	GetContinue(ctx context.Context, request GetContinueRequestObject) (GetContinueResponseObject, error)
@@ -5525,6 +6266,184 @@ func (sh *strictHandler) ForgetAIProvider(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ForgetAIProviderResponseObject); ok {
 		if err := validResponse.VisitForgetAIProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClaimCompressionVideos operation middleware
+func (sh *strictHandler) ClaimCompressionVideos(w http.ResponseWriter, r *http.Request) {
+	var request ClaimCompressionVideosRequestObject
+
+	var body ClaimCompressionVideosJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ClaimCompressionVideos(ctx, request.(ClaimCompressionVideosRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClaimCompressionVideos")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ClaimCompressionVideosResponseObject); ok {
+		if err := validResponse.VisitClaimCompressionVideosResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReleaseCompressionClaim operation middleware
+func (sh *strictHandler) ReleaseCompressionClaim(w http.ResponseWriter, r *http.Request, claimId ClaimId) {
+	var request ReleaseCompressionClaimRequestObject
+
+	request.ClaimId = claimId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReleaseCompressionClaim(ctx, request.(ReleaseCompressionClaimRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReleaseCompressionClaim")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReleaseCompressionClaimResponseObject); ok {
+		if err := validResponse.VisitReleaseCompressionClaimResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// HeartbeatCompressionClaim operation middleware
+func (sh *strictHandler) HeartbeatCompressionClaim(w http.ResponseWriter, r *http.Request, claimId ClaimId) {
+	var request HeartbeatCompressionClaimRequestObject
+
+	request.ClaimId = claimId
+
+	var body HeartbeatCompressionClaimJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.HeartbeatCompressionClaim(ctx, request.(HeartbeatCompressionClaimRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "HeartbeatCompressionClaim")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(HeartbeatCompressionClaimResponseObject); ok {
+		if err := validResponse.VisitHeartbeatCompressionClaimResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReportCompressionFailure operation middleware
+func (sh *strictHandler) ReportCompressionFailure(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId) {
+	var request ReportCompressionFailureRequestObject
+
+	request.ClaimId = claimId
+	request.VideoId = videoId
+
+	var body ReportCompressionFailureJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReportCompressionFailure(ctx, request.(ReportCompressionFailureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReportCompressionFailure")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReportCompressionFailureResponseObject); ok {
+		if err := validResponse.VisitReportCompressionFailureResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitCompressionResult operation middleware
+func (sh *strictHandler) SubmitCompressionResult(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId, params SubmitCompressionResultParams) {
+	var request SubmitCompressionResultRequestObject
+
+	request.ClaimId = claimId
+	request.VideoId = videoId
+	request.Params = params
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SubmitCompressionResult(ctx, request.(SubmitCompressionResultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitCompressionResult")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitCompressionResultResponseObject); ok {
+		if err := validResponse.VisitSubmitCompressionResultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateCompressionWorkerToken operation middleware
+func (sh *strictHandler) CreateCompressionWorkerToken(w http.ResponseWriter, r *http.Request) {
+	var request CreateCompressionWorkerTokenRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateCompressionWorkerToken(ctx, request.(CreateCompressionWorkerTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateCompressionWorkerToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateCompressionWorkerTokenResponseObject); ok {
+		if err := validResponse.VisitCreateCompressionWorkerTokenResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

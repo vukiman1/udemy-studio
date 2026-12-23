@@ -14,6 +14,7 @@ type CompressionHistory struct {
 	FinishedAt  string
 	BytesBefore int64
 	BytesAfter  int64
+	SsimMin     sql.NullFloat64
 }
 
 type CompressionLease struct {

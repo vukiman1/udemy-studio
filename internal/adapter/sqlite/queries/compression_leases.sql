@@ -20,6 +20,10 @@ FROM compression_leases WHERE video_path = ?;
 UPDATE compression_leases SET expires_at = sqlc.arg(expires_at)
 WHERE video_path = sqlc.arg(video_path) AND claim_id = sqlc.arg(claim_id) AND expires_at > sqlc.arg(now);
 
+-- name: RenewCompressionClaim :execrows
+UPDATE compression_leases SET expires_at = sqlc.arg(expires_at)
+WHERE claim_id = sqlc.arg(claim_id) AND expires_at > sqlc.arg(now);
+
 -- name: ReleaseCompressionLease :exec
 DELETE FROM compression_leases WHERE video_path = ? AND claim_id = ?;
 

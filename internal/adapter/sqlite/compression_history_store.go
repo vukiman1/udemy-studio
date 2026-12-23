@@ -25,6 +25,7 @@ func (store *CompressionHistoryStore) Record(ctx context.Context, entry transcod
 		FinishedAt:  formatTime(entry.FinishedAt),
 		BytesBefore: entry.BytesBefore,
 		BytesAfter:  entry.BytesAfter,
+		SsimMin:     sql.NullFloat64{Float64: entry.SSIMMin, Valid: entry.SSIMMin > 0},
 	})
 	if err != nil {
 		return fmt.Errorf("record the compression of %q: %w", entry.Path, err)
@@ -46,6 +47,6 @@ func (store *CompressionHistoryStore) Find(ctx context.Context, path string) (tr
 	}
 	return transcode.HistoryEntry{
 		Path: row.VideoPath, Worker: row.WorkerName, FinishedAt: finishedAt,
-		BytesBefore: row.BytesBefore, BytesAfter: row.BytesAfter,
+		BytesBefore: row.BytesBefore, BytesAfter: row.BytesAfter, SSIMMin: row.SsimMin.Float64,
 	}, true, nil
 }

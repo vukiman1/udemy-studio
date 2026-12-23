@@ -5,7 +5,9 @@ CREATE TABLE compression_history (
     worker_name  TEXT NOT NULL,
     finished_at  TEXT NOT NULL,
     bytes_before INTEGER NOT NULL,
-    bytes_after  INTEGER NOT NULL
+    bytes_after  INTEGER NOT NULL,
+    -- The lowest SSIM of the sampled frames against the original; NULL for the server's own encodes, which are not sampled.
+    ssim_min     REAL
 ) STRICT;
 
 -- +goose Down

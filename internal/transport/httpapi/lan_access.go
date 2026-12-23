@@ -27,7 +27,8 @@ var lanLoginPage []byte
 func RequireLANAccess(accessCode string, next http.Handler) http.Handler {
 	expectedCookie := lanCookieValue(accessCode)
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if isLoopback(request.RemoteAddr) || hasValidCookie(request, expectedCookie) {
+		// A machine helping with compression presents the worker token instead, checked further in.
+		if isLoopback(request.RemoteAddr) || hasValidCookie(request, expectedCookie) || strings.HasPrefix(request.URL.Path, workerRoutesPrefix) {
 			next.ServeHTTP(writer, request)
 			return
 		}
