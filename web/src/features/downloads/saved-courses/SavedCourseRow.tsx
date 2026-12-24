@@ -1,31 +1,30 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactElement } from 'react'
-import { Check, Download, Pencil, Trash2, X } from 'lucide-react'
+import { Check, Download, ListTree, Pencil, Play, Square, Trash2, X } from 'lucide-react'
 import { changeSavedCourseUrl, deleteSavedCourse } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
-import type { Job, SavedCourse } from '../../../api/types'
+import type { SavedCourse } from '../../../api/types'
 import { Button, ButtonSize, ButtonVariant } from '../../../ui/Button'
-import { StatusBadge, StatusTone } from '../../../ui/StatusBadge'
 import { TEXT_FIELD } from '../../../ui/text-field'
-import { JOB_STATUS_LABELS } from '../job-list'
-
-const ACTIVE_JOB_TONES: Readonly<Partial<Record<Job['status'], StatusTone>>> = {
-  queued: StatusTone.Neutral,
-  running: StatusTone.Accent,
-}
+import type { CourseJob } from './course-job'
+import { CourseJobBadge } from './CourseJobBadge'
+import { CourseProgress } from './CourseProgress'
+import { useCourseJobActions } from './use-course-job-actions'
 
 interface SavedCourseRowProps {
   readonly course: SavedCourse
-  readonly activeJob: Job | undefined
+  readonly courseJob: CourseJob | undefined
   readonly loginNote: string
   readonly onDownload: () => void
+  readonly onShowDetails: (jobId: string) => void
 }
 
 export function SavedCourseRow({
   course,
-  activeJob,
+  courseJob,
   loginNote,
   onDownload,
+  onShowDetails,
 }: SavedCourseRowProps): ReactElement {
   const queryClient = useQueryClient()
   const [draftUrl, setDraftUrl] = useState<string | undefined>(undefined)
@@ -40,7 +39,12 @@ export function SavedCourseRow({
     },
   })
   const remove = useMutation({ mutationFn: () => deleteSavedCourse(course.id), onSuccess: refresh })
-  const error = change.error ?? remove.error
+  const job = courseJob?.current
+  const { activeJob, stoppedJob, isStopping, isResuming, ...jobActions } = useCourseJobActions(
+    course.courseUrl,
+    job,
+  )
+  const error = change.error ?? remove.error ?? jobActions.error
 
   return (
     <li className="grid gap-2 rounded-xl border border-line bg-page px-4 py-3">
@@ -51,11 +55,7 @@ export function SavedCourseRow({
               <span className="text-sm font-semibold wrap-anywhere">
                 {course.title ?? course.courseUrl}
               </span>
-              {activeJob !== undefined && (
-                <StatusBadge tone={ACTIVE_JOB_TONES[activeJob.status] ?? StatusTone.Neutral}>
-                  {JOB_STATUS_LABELS[activeJob.status]}
-                </StatusBadge>
-              )}
+              {job !== undefined && <CourseJobBadge job={job} isStopping={isStopping} />}
             </div>
             {course.title !== undefined && (
               <span className="text-xs wrap-anywhere text-muted">{course.courseUrl}</span>
@@ -63,7 +63,7 @@ export function SavedCourseRow({
             <span className="text-xs text-muted">{loginNote}</span>
           </div>
           {isConfirmingDelete ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
               <span className="text-xs text-muted">Remove from the list? Files stay.</span>
               <Button
                 variant={ButtonVariant.Danger}
@@ -88,16 +88,59 @@ export function SavedCourseRow({
               </Button>
             </div>
           ) : (
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <Button
-                variant={ButtonVariant.Primary}
-                size={ButtonSize.Small}
-                icon={Download}
-                disabled={activeJob !== undefined}
-                onClick={onDownload}
-              >
-                Download
-              </Button>
+            <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+              {stoppedJob !== undefined && (
+                <Button
+                  variant={ButtonVariant.Primary}
+                  size={ButtonSize.Small}
+                  icon={Play}
+                  isLoading={isResuming}
+                  disabled={isResuming}
+                  onClick={() => {
+                    jobActions.resume(stoppedJob)
+                  }}
+                >
+                  Resume
+                </Button>
+              )}
+              {activeJob === undefined ? (
+                <Button
+                  variant={
+                    stoppedJob === undefined ? ButtonVariant.Primary : ButtonVariant.Secondary
+                  }
+                  size={ButtonSize.Small}
+                  icon={Download}
+                  disabled={isResuming}
+                  onClick={onDownload}
+                >
+                  Download
+                </Button>
+              ) : (
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  size={ButtonSize.Small}
+                  icon={Square}
+                  isLoading={isStopping}
+                  disabled={isStopping}
+                  onClick={() => {
+                    jobActions.cancel(activeJob.id)
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
+              {job !== undefined && job.progress.totalLectures > 0 && (
+                <Button
+                  variant={ButtonVariant.Ghost}
+                  size={ButtonSize.Small}
+                  icon={ListTree}
+                  onClick={() => {
+                    onShowDetails(job.id)
+                  }}
+                >
+                  Details
+                </Button>
+              )}
               <Button
                 variant={ButtonVariant.Ghost}
                 size={ButtonSize.Small}
@@ -160,6 +203,9 @@ export function SavedCourseRow({
             Cancel
           </Button>
         </form>
+      )}
+      {courseJob !== undefined && draftUrl === undefined && (
+        <CourseProgress courseJob={courseJob} />
       )}
       {error !== null && (
         <p className="text-[13px] text-danger" role="alert">
