@@ -6,10 +6,10 @@ import { QUERY_KEYS } from '../../api/queries'
 import type { PublishRun } from '../../api/types'
 import { Dialog, DialogBody, DialogFooter } from '../../app/Dialog'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
+import { TransferProgress } from '../../app/TransferProgress'
+import { TransferResult } from '../../app/TransferResult'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { PublishPlanSummary } from './PublishPlanSummary'
-import { PublishProgress } from './PublishProgress'
-import { PublishResult } from './PublishResult'
 import { RemoveFromR2Button } from './RemoveFromR2Button'
 import { useHasWatchedRun } from './use-has-watched-run'
 import { useRemoveFromR2 } from './use-remove-from-r2'
@@ -44,7 +44,7 @@ export function PublishDialog({ courseId, title, run, onClose }: PublishDialogPr
       {run !== undefined && isPublishing(run) ? (
         <>
           <DialogBody>
-            <PublishProgress run={run} />
+            <TransferProgress run={run} />
             {errorNote}
           </DialogBody>
           <DialogFooter>
@@ -73,7 +73,7 @@ export function PublishDialog({ courseId, title, run, onClose }: PublishDialogPr
           removeButton={<RemoveFromR2Button removal={removal} label="Remove from R2" />}
         >
           {hasWatchedRun && run !== undefined && run.state !== 'running' && (
-            <PublishResult run={run} state={run.state} />
+            <TransferResult run={run} state={run.state} />
           )}
           {errorNote}
         </PublishPlanSummary>

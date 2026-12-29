@@ -402,6 +402,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is signed in to Google, or the code to type while signing in */
+        get: operations["getGoogleAccount"];
+        put?: never;
+        post?: never;
+        /** Forget the Google sign-in on this server */
+        delete: operations["signOutOfGoogle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Google for a code to type on its page; a sign-in already waiting keeps its code */
+        post: operations["startGoogleSignIn"];
+        /** Stop waiting for approval */
+        delete: operations["cancelGoogleSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bytes the signed-in Google account uses, against its limit */
+        get: operations["getGoogleUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/backup-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When progress and notes last reached Google Drive, and why the last attempt failed */
+        get: operations["getLearningBackupStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backups of progress and notes on Google Drive, newest first */
+        get: operations["listLearningBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/backups/{backupId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge a backup into this server; newer progress and notes here are kept */
+        post: operations["restoreLearningBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/storage/check": {
         parameters: {
             query?: never;
@@ -413,6 +517,126 @@ export interface paths {
         put?: never;
         /** Read and write a tiny object to learn what the keys may do; empty keys use the saved ones */
         post: operations["checkStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Courses that are on Google Drive, here or not, as last seen; Google is not asked */
+        get: operations["listArchivedCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archive/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read again which courses are on Google Drive */
+        post: operations["refreshArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archive/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest transfer of each course to or from Google Drive since the server started */
+        get: operations["listArchiveRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which chapters are on Google Drive, what sending the others would take, and which can come back */
+        get: operations["planCourseArchive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue chosen chapters to be sent to Google Drive; chapters already there stay */
+        post: operations["startCourseArchive"];
+        /** Stop sending or downloading a course; finished chapters stay where they are */
+        delete: operations["cancelCourseArchive"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue chosen chapters to come back from Google Drive; files already here are never replaced */
+        post: operations["downloadCourseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete chosen chapters from this machine, only when they are intact on Google Drive */
+        post: operations["removeArchivedChapters"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1258,6 +1482,42 @@ export interface components {
             /** Format: int64 */
             quotaBytes: number;
         };
+        GoogleAccount: {
+            /** @enum {string} */
+            state: "unavailable" | "signed_out" | "waiting" | "signed_in" | "expired";
+            email?: string;
+            userCode?: string;
+            verificationUrl?: string;
+            failure?: string;
+        };
+        GoogleUsage: {
+            /** Format: int64 */
+            usedBytes: number;
+            /**
+             * Format: int64
+             * @description Left out when the account has no limit
+             */
+            quotaBytes?: number;
+        };
+        LearningBackupStatus: {
+            /** Format: date-time */
+            lastBackupAt?: string;
+            failure?: string;
+        };
+        LearningBackup: {
+            id: string;
+            /** Format: date-time */
+            modifiedAt: string;
+            lectures: number;
+            notes: number;
+            isThisInstallation: boolean;
+            /** @description Holds progress this server does not have */
+            isSuggested: boolean;
+        };
+        RestoredLearning: {
+            lectures: number;
+            notes: number;
+        };
         StorageDraft: {
             /** @description The S3 API URL, such as https://<account-id>.r2.cloudflarestorage.com/<bucket> */
             url: string;
@@ -1285,6 +1545,91 @@ export interface components {
             sizeBytes: number;
             /** Format: date-time */
             publishedAt: string;
+        };
+        ArchivedCourse: {
+            courseId: string;
+            archivedChapters: number;
+            totalChapters: number;
+            /** @description Whether an archived chapter differs from the files here */
+            changed: boolean;
+            title: string;
+            /**
+             * Format: int64
+             * @description Size of the archived chapters on Google Drive
+             */
+            sizeBytes: number;
+            /** @description Archived chapters that this machine does not have */
+            awayChapters: number;
+            /** @description Whether this machine has any chapter of the course */
+            isHere: boolean;
+        };
+        ArchiveRemoval: {
+            chapters: number;
+            /** Format: int64 */
+            freedBytes: number;
+        };
+        ArchiveChapter: {
+            dir: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: int64 */
+            pendingBytes: number;
+            archived: boolean;
+            changed: boolean;
+        };
+        ArchiveDownload: {
+            dir: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /**
+             * Format: int64
+             * @description Bytes left to download; an earlier run may have fetched some files
+             */
+            pendingBytes: number;
+            /** @description Files no longer intact on Google Drive; the chapter can only be downloaded when it is zero */
+            missingFiles: number;
+        };
+        ArchivePlan: {
+            /** @description Chapters on Google Drive that this machine does not have */
+            downloads: components["schemas"]["ArchiveDownload"][];
+            /**
+             * Format: int64
+             * @description What a download may use here, after a reserve for the system
+             */
+            localFreeBytes: number;
+            chapters: components["schemas"]["ArchiveChapter"][];
+            /**
+             * Format: int64
+             * @description Bytes of files outside chapters that are sent along with any chapter
+             */
+            sharedPendingBytes: number;
+            /**
+             * Format: int64
+             * @description Left out when the account has no limit
+             */
+            freeBytes?: number;
+        };
+        ArchiveRequest: {
+            chapters: string[];
+        };
+        ArchiveRun: {
+            courseId: string;
+            /** @enum {string} */
+            direction: "upload" | "download";
+            /** @description Downloaded chapters that are already in the library */
+            finishedChapters: number;
+            /** @enum {string} */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+            totalFiles: number;
+            sentFiles: number;
+            /** @description Files that were already in place, unchanged */
+            skippedFiles: number;
+            /** Format: int64 */
+            totalBytes: number;
+            /** Format: int64 */
+            sentBytes: number;
+            currentFile?: string;
+            failure?: string;
         };
         PublishRequest: {
             /** @description Chapter folders to publish; anything else of the course in the bucket is removed */
@@ -1543,6 +1888,24 @@ export interface components {
         };
         /** @description An outside service, such as the AI provider or Udemy, could not be reached */
         ProviderUnreachable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The course list on Google Drive is damaged or was made by a newer version of the app */
+        UnreadableCatalog: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The backup is damaged or was made by a newer version of the app */
+        UnreadableBackup: {
             headers: {
                 [name: string]: unknown;
             };
@@ -2314,6 +2677,181 @@ export interface operations {
             502: components["responses"]["ProviderUnreachable"];
         };
     };
+    getGoogleAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleAccount"];
+                };
+            };
+        };
+    };
+    signOutOfGoogle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Waiting for approval */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleAccount"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    cancelGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nothing is waiting */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getGoogleUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleUsage"];
+                };
+            };
+            /** @description Nobody is signed in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    getLearningBackupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningBackupStatus"];
+                };
+            };
+        };
+    };
+    listLearningBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningBackup"][];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    restoreLearningBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What changed here */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredLearning"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableBackup"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
     checkStorage: {
         parameters: {
             query?: never;
@@ -2337,6 +2875,206 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    listArchivedCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Courses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedCourse"][];
+                };
+            };
+        };
+    };
+    refreshArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refreshed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    listArchiveRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRun"][];
+                };
+            };
+        };
+    };
+    planCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivePlan"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    startCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    cancelCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopping */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
+        };
+    };
+    downloadCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    removeArchivedChapters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRemoval"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
             502: components["responses"]["ProviderUnreachable"];
         };
     };

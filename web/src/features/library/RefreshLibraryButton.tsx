@@ -1,15 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { RotateCw } from 'lucide-react'
-import { refreshLibrary } from '../../api/server-queries'
 import { Button } from '../../ui/Button'
 
 const SPINNING_ICON_CLASS = '[&_svg]:animate-spin'
 
-export function RefreshLibraryButton(): ReactElement {
+interface RefreshLibraryButtonProps {
+  readonly onRefresh: () => Promise<void>
+}
+
+export function RefreshLibraryButton({ onRefresh }: RefreshLibraryButtonProps): ReactElement {
   const queryClient = useQueryClient()
   const refresh = useMutation({
-    mutationFn: refreshLibrary,
+    mutationFn: onRefresh,
     onSuccess: () => queryClient.invalidateQueries(),
   })
   return (

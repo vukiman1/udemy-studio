@@ -507,6 +507,120 @@ paths:
         "502":
           $ref: "#/components/responses/ProviderUnreachable"
 
+  /api/google:
+    get:
+      operationId: getGoogleAccount
+      summary: Who is signed in to Google, or the code to type while signing in
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleAccount"
+    delete:
+      operationId: signOutOfGoogle
+      summary: Forget the Google sign-in on this server
+      responses:
+        "204":
+          description: Signed out
+
+  /api/google/sign-in:
+    post:
+      operationId: startGoogleSignIn
+      summary: Ask Google for a code to type on its page; a sign-in already waiting keeps its code
+      responses:
+        "202":
+          description: Waiting for approval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleAccount"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+    delete:
+      operationId: cancelGoogleSignIn
+      summary: Stop waiting for approval
+      responses:
+        "204":
+          description: Nothing is waiting
+
+  /api/google/usage:
+    get:
+      operationId: getGoogleUsage
+      summary: Bytes the signed-in Google account uses, against its limit
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleUsage"
+        "204":
+          description: Nobody is signed in
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/google/backup-status:
+    get:
+      operationId: getLearningBackupStatus
+      summary: When progress and notes last reached Google Drive, and why the last attempt failed
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearningBackupStatus"
+
+  /api/google/backups:
+    get:
+      operationId: listLearningBackups
+      summary: Backups of progress and notes on Google Drive, newest first
+      responses:
+        "200":
+          description: Backups
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LearningBackup"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/google/backups/{backupId}/restore:
+    post:
+      operationId: restoreLearningBackup
+      summary: Merge a backup into this server; newer progress and notes here are kept
+      parameters:
+        - name: backupId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What changed here
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoredLearning"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableBackup"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
   /api/storage/check:
     post:
       operationId: checkStorage
@@ -529,6 +643,168 @@ paths:
         "502":
           $ref: "#/components/responses/ProviderUnreachable"
 
+
+  /api/archive:
+    get:
+      operationId: listArchivedCourses
+      summary: Courses that are on Google Drive, here or not, as last seen; Google is not asked
+      responses:
+        "200":
+          description: Courses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ArchivedCourse"
+
+  /api/archive/refresh:
+    post:
+      operationId: refreshArchive
+      summary: Read again which courses are on Google Drive
+      responses:
+        "204":
+          description: Refreshed
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/archive/runs:
+    get:
+      operationId: listArchiveRuns
+      summary: The latest transfer of each course to or from Google Drive since the server started
+      responses:
+        "200":
+          description: Transfers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ArchiveRun"
+
+  /api/courses/{courseId}/archive/plan:
+    get:
+      operationId: planCourseArchive
+      summary: Which chapters are on Google Drive, what sending the others would take, and which can come back
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200":
+          description: Plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchivePlan"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/courses/{courseId}/archive:
+    post:
+      operationId: startCourseArchive
+      summary: Queue chosen chapters to be sent to Google Drive; chapters already there stay
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveRequest"
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveRun"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+    delete:
+      operationId: cancelCourseArchive
+      summary: Stop sending or downloading a course; finished chapters stay where they are
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "204":
+          description: Stopping
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/courses/{courseId}/archive/download:
+    post:
+      operationId: downloadCourseArchive
+      summary: Queue chosen chapters to come back from Google Drive; files already here are never replaced
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveRequest"
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveRun"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/courses/{courseId}/archive/remove:
+    post:
+      operationId: removeArchivedChapters
+      summary: Delete chosen chapters from this machine, only when they are intact on Google Drive
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveRequest"
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveRemoval"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
 
   /api/courses/{courseId}/publish/plan:
     get:
@@ -1341,6 +1617,18 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    UnreadableCatalog:
+      description: The course list on Google Drive is damaged or was made by a newer version of the app
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnreadableBackup:
+      description: The backup is damaged or was made by a newer version of the app
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     Conflict:
       description: The request conflicts with the current state
       content:
@@ -1956,6 +2244,72 @@ components:
           type: integer
           format: int64
 
+    GoogleAccount:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [unavailable, signed_out, waiting, signed_in, expired]
+          x-enum-varnames: [GoogleUnavailable, GoogleSignedOut, GoogleWaiting, GoogleSignedIn, GoogleExpired]
+        email:
+          type: string
+        userCode:
+          type: string
+        verificationUrl:
+          type: string
+        failure:
+          type: string
+
+    GoogleUsage:
+      type: object
+      required: [usedBytes]
+      properties:
+        usedBytes:
+          type: integer
+          format: int64
+        quotaBytes:
+          type: integer
+          format: int64
+          description: Left out when the account has no limit
+
+    LearningBackupStatus:
+      type: object
+      properties:
+        lastBackupAt:
+          type: string
+          format: date-time
+        failure:
+          type: string
+
+    LearningBackup:
+      type: object
+      required: [id, modifiedAt, lectures, notes, isThisInstallation, isSuggested]
+      properties:
+        id:
+          type: string
+        modifiedAt:
+          type: string
+          format: date-time
+        lectures:
+          type: integer
+        notes:
+          type: integer
+        isThisInstallation:
+          type: boolean
+        isSuggested:
+          type: boolean
+          description: Holds progress this server does not have
+
+    RestoredLearning:
+      type: object
+      required: [lectures, notes]
+      properties:
+        lectures:
+          type: integer
+        notes:
+          type: integer
+
     StorageDraft:
       type: object
       required: [url]
@@ -2007,6 +2361,144 @@ components:
         publishedAt:
           type: string
           format: date-time
+
+    ArchivedCourse:
+      type: object
+      required: [courseId, title, sizeBytes, archivedChapters, totalChapters, awayChapters, changed, isHere]
+      properties:
+        courseId:
+          type: string
+        archivedChapters:
+          type: integer
+        totalChapters:
+          type: integer
+        changed:
+          type: boolean
+          description: Whether an archived chapter differs from the files here
+        title:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+          description: Size of the archived chapters on Google Drive
+        awayChapters:
+          type: integer
+          description: Archived chapters that this machine does not have
+        isHere:
+          type: boolean
+          description: Whether this machine has any chapter of the course
+
+    ArchiveRemoval:
+      type: object
+      required: [chapters, freedBytes]
+      properties:
+        chapters:
+          type: integer
+        freedBytes:
+          type: integer
+          format: int64
+
+    ArchiveChapter:
+      type: object
+      required: [dir, sizeBytes, pendingBytes, archived, changed]
+      properties:
+        dir:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        pendingBytes:
+          type: integer
+          format: int64
+        archived:
+          type: boolean
+        changed:
+          type: boolean
+
+    ArchiveDownload:
+      type: object
+      required: [dir, sizeBytes, pendingBytes, missingFiles]
+      properties:
+        dir:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        pendingBytes:
+          type: integer
+          format: int64
+          description: Bytes left to download; an earlier run may have fetched some files
+        missingFiles:
+          type: integer
+          description: Files no longer intact on Google Drive; the chapter can only be downloaded when it is zero
+
+    ArchivePlan:
+      type: object
+      required: [chapters, sharedPendingBytes, downloads, localFreeBytes]
+      properties:
+        downloads:
+          type: array
+          description: Chapters on Google Drive that this machine does not have
+          items:
+            $ref: "#/components/schemas/ArchiveDownload"
+        localFreeBytes:
+          type: integer
+          format: int64
+          description: What a download may use here, after a reserve for the system
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArchiveChapter"
+        sharedPendingBytes:
+          type: integer
+          format: int64
+          description: Bytes of files outside chapters that are sent along with any chapter
+        freeBytes:
+          type: integer
+          format: int64
+          description: Left out when the account has no limit
+
+    ArchiveRequest:
+      type: object
+      required: [chapters]
+      properties:
+        chapters:
+          type: array
+          items:
+            type: string
+
+    ArchiveRun:
+      type: object
+      required: [courseId, direction, state, totalFiles, sentFiles, skippedFiles, totalBytes, sentBytes, finishedChapters]
+      properties:
+        courseId:
+          type: string
+        direction:
+          type: string
+          enum: [upload, download]
+        finishedChapters:
+          type: integer
+          description: Downloaded chapters that are already in the library
+        state:
+          type: string
+          enum: [queued, running, done, failed, cancelled]
+        totalFiles:
+          type: integer
+        sentFiles:
+          type: integer
+        skippedFiles:
+          type: integer
+          description: Files that were already in place, unchanged
+        totalBytes:
+          type: integer
+          format: int64
+        sentBytes:
+          type: integer
+          format: int64
+        currentFile:
+          type: string
+        failure:
+          type: string
 
     PublishRequest:
       type: object

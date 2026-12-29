@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"sync"
 
 	"github.com/vukiman1/udemy-studio/internal/adapter/ffmpeg"
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
@@ -19,7 +20,7 @@ type CompressionOptions struct {
 }
 
 // newCompression returns nil when a tool is missing, so the page offers no button that could only fail.
-func newCompression(options CompressionOptions, libraryDir string, media *os.Root, database *sql.DB, catalog *library.Catalog, logger *slog.Logger) *transcode.Service {
+func newCompression(options CompressionOptions, libraryDir string, media *os.Root, database *sql.DB, catalog *library.Catalog, startGate sync.Locker, logger *slog.Logger) *transcode.Service {
 	required := []struct{ binary, hint string }{
 		{options.FFmpeg, "install it or pass its path with --ffmpeg"},
 		{options.FFprobe, "install it or pass its path with --ffprobe"},
@@ -46,6 +47,8 @@ func newCompression(options CompressionOptions, libraryDir string, media *os.Roo
 		Tokens:          sqlite.NewCompressionTokenStore(database),
 		EncodeArguments: ffmpeg.EncodeArguments(),
 		Logger:          logger,
+
+		StartGate: startGate,
 	})
 }
 

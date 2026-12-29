@@ -24,6 +24,7 @@ export class ApiRequestError extends Error {
 
 export const QUERY_KEYS = {
   courses: ['courses'],
+  courseDetails: ['course'],
   course: (courseId: string) => ['course', courseId],
   cues: (lectureId: string, languages: readonly string[]) => [
     'cues',
@@ -45,7 +46,15 @@ export const QUERY_KEYS = {
   aiSettings: ['ai-settings'],
   storageSettings: ['storage-settings'],
   storageUsage: ['storage-settings', 'usage'],
+  googleAccount: ['google-account'],
+  googleUsage: ['google-account', 'usage'],
+  learningBackupStatus: ['google-account', 'backup-status'],
+  learningBackups: ['google-account', 'backups'],
   server: ['server'],
+  archivePlans: ['archive-plan'],
+  archivePlan: (courseId: string) => ['archive-plan', courseId],
+  archivedCourses: ['google-account', 'archived-courses'],
+  archiveRuns: ['archive-runs'],
   publishPlan: (courseId: string) => ['publish-plan', courseId],
   publishRun: ['publish-run'],
   publishedCourse: ['published-course'],

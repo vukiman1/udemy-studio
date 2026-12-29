@@ -23,7 +23,11 @@ linters:
         domain-stays-pure:
           files:
             - "**/internal/library/**"
+            - "**/internal/archive/**"
+            - "**/internal/coursefiles/**"
+            - "**/internal/googleaccount/**"
             - "**/internal/learning/**"
+            - "**/internal/learningbackup/**"
             - "**/internal/login/**"
             - "**/internal/jobs/**"
             - "**/internal/progress/**"

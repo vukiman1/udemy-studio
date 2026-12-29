@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
@@ -48,7 +49,7 @@ type downloads struct {
 	savedCourses *savedcourse.Service
 }
 
-func newDownloads(ctx context.Context, config DownloadOptions, dataDir string, database *sql.DB, box *sealedbox.Box, onDownloaded, onChapterDownloaded func(context.Context) error, logger *slog.Logger) (downloads, error) {
+func newDownloads(ctx context.Context, config DownloadOptions, dataDir string, database *sql.DB, box *sealedbox.Box, onDownloaded, onChapterDownloaded func(context.Context) error, startGate sync.Locker, logger *slog.Logger) (downloads, error) {
 	if !config.canFindTools(logger) {
 		return downloads{}, nil
 	}
@@ -66,6 +67,7 @@ func newDownloads(ctx context.Context, config DownloadOptions, dataDir string, d
 		Logger:        logger,
 		Now:           time.Now,
 		ClassifyError: classifyDownloadError,
+		StartGate:     startGate,
 		OnChapterDone: func(ctx context.Context, job jobs.Job) {
 			if err := onChapterDownloaded(ctx); err != nil {
 				logger.Error("refresh the library after a chapter", "job", job.ID, "err", err)

@@ -8,6 +8,12 @@ import (
 	"database/sql"
 )
 
+type ArchivedCourse struct {
+	AccountEmail string
+	CourseID     string
+	Catalog      string
+}
+
 type CompressionHistory struct {
 	VideoPath   string
 	WorkerName  string
@@ -45,6 +51,14 @@ type CueIndex struct {
 	StartMs    string
 	Text       string
 	SearchText string
+}
+
+type FileChecksum struct {
+	CourseID   string
+	Path       string
+	SizeBytes  int64
+	ModifiedNs int64
+	Md5        string
 }
 
 type Job struct {

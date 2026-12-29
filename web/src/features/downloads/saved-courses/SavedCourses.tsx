@@ -12,9 +12,9 @@ import { QUERY_KEYS } from '../../../api/queries'
 import type { SavedCourse } from '../../../api/types'
 import { Button, ButtonSize, ButtonVariant } from '../../../ui/Button'
 import { TEXT_FIELD } from '../../../ui/text-field'
-import { isActive } from '../job-list'
+import { JobDetailDialog } from '../job-detail/JobDetailDialog'
 import { courseHost, describeLoginSource, resolveLoginSource } from '../login-source'
-import { isSameCourse } from './course-url'
+import { resolveCourseJob } from './course-job'
 import { CoursePreviewDialog } from './CoursePreviewDialog'
 import { SavedCourseRow } from './SavedCourseRow'
 
@@ -26,6 +26,8 @@ export function SavedCourses(): ReactElement {
   const loginStatus = useLoginStatus()
   const [courseUrl, setCourseUrl] = useState('')
   const [previewed, setPreviewed] = useState<SavedCourse | undefined>(undefined)
+  const [detailJobId, setDetailJobId] = useState<string | undefined>(undefined)
+  const detailJob = jobs.data?.find((job) => job.id === detailJobId)
   const add = useMutation({
     mutationFn: () => addSavedCourse(courseUrl.trim()),
     onSuccess: async () => {
@@ -94,16 +96,23 @@ export function SavedCourses(): ReactElement {
             <SavedCourseRow
               key={course.id}
               course={course}
-              activeJob={jobs.data?.find(
-                (job) => isActive(job) && isSameCourse(job.courseUrl, course.courseUrl),
-              )}
+              courseJob={resolveCourseJob(jobs.data ?? [], course.courseUrl)}
               loginNote={loginNoteOf(course)}
               onDownload={() => {
                 setPreviewed(course)
               }}
+              onShowDetails={setDetailJobId}
             />
           ))}
         </ul>
+      )}
+      {detailJob !== undefined && (
+        <JobDetailDialog
+          job={detailJob}
+          onClose={() => {
+            setDetailJobId(undefined)
+          }}
+        />
       )}
       {previewed !== undefined && (
         <CoursePreviewDialog

@@ -35,6 +35,51 @@ func (e AIProviderId) Valid() bool {
 	}
 }
 
+// Defines values for ArchiveRunDirection.
+const (
+	Download ArchiveRunDirection = "download"
+	Upload   ArchiveRunDirection = "upload"
+)
+
+// Valid indicates whether the value is a known member of the ArchiveRunDirection enum.
+func (e ArchiveRunDirection) Valid() bool {
+	switch e {
+	case Download:
+		return true
+	case Upload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ArchiveRunState.
+const (
+	ArchiveRunStateCancelled ArchiveRunState = "cancelled"
+	ArchiveRunStateDone      ArchiveRunState = "done"
+	ArchiveRunStateFailed    ArchiveRunState = "failed"
+	ArchiveRunStateQueued    ArchiveRunState = "queued"
+	ArchiveRunStateRunning   ArchiveRunState = "running"
+)
+
+// Valid indicates whether the value is a known member of the ArchiveRunState enum.
+func (e ArchiveRunState) Valid() bool {
+	switch e {
+	case ArchiveRunStateCancelled:
+		return true
+	case ArchiveRunStateDone:
+		return true
+	case ArchiveRunStateFailed:
+		return true
+	case ArchiveRunStateQueued:
+		return true
+	case ArchiveRunStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompressionResultOutcome.
 const (
 	CompressionResultOutcomeCompressed CompressionResultOutcome = "compressed"
@@ -95,6 +140,33 @@ func (e CompressionVideoProgressState) Valid() bool {
 	case Encoding:
 		return true
 	case Uploading:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GoogleAccountState.
+const (
+	GoogleExpired     GoogleAccountState = "expired"
+	GoogleSignedIn    GoogleAccountState = "signed_in"
+	GoogleSignedOut   GoogleAccountState = "signed_out"
+	GoogleUnavailable GoogleAccountState = "unavailable"
+	GoogleWaiting     GoogleAccountState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the GoogleAccountState enum.
+func (e GoogleAccountState) Valid() bool {
+	switch e {
+	case GoogleExpired:
+		return true
+	case GoogleSignedIn:
+		return true
+	case GoogleSignedOut:
+		return true
+	case GoogleUnavailable:
+		return true
+	case GoogleWaiting:
 		return true
 	default:
 		return false
@@ -344,6 +416,100 @@ type AISettingsDraft struct {
 	Provider AIProviderId `json:"provider"`
 }
 
+// ArchiveChapter defines model for ArchiveChapter.
+type ArchiveChapter struct {
+	Archived     bool   `json:"archived"`
+	Changed      bool   `json:"changed"`
+	Dir          string `json:"dir"`
+	PendingBytes int64  `json:"pendingBytes"`
+	SizeBytes    int64  `json:"sizeBytes"`
+}
+
+// ArchiveDownload defines model for ArchiveDownload.
+type ArchiveDownload struct {
+	Dir string `json:"dir"`
+
+	// MissingFiles Files no longer intact on Google Drive; the chapter can only be downloaded when it is zero
+	MissingFiles int `json:"missingFiles"`
+
+	// PendingBytes Bytes left to download; an earlier run may have fetched some files
+	PendingBytes int64 `json:"pendingBytes"`
+	SizeBytes    int64 `json:"sizeBytes"`
+}
+
+// ArchivePlan defines model for ArchivePlan.
+type ArchivePlan struct {
+	Chapters []ArchiveChapter `json:"chapters"`
+
+	// Downloads Chapters on Google Drive that this machine does not have
+	Downloads []ArchiveDownload `json:"downloads"`
+
+	// FreeBytes Left out when the account has no limit
+	FreeBytes *int64 `json:"freeBytes,omitempty"`
+
+	// LocalFreeBytes What a download may use here, after a reserve for the system
+	LocalFreeBytes int64 `json:"localFreeBytes"`
+
+	// SharedPendingBytes Bytes of files outside chapters that are sent along with any chapter
+	SharedPendingBytes int64 `json:"sharedPendingBytes"`
+}
+
+// ArchiveRemoval defines model for ArchiveRemoval.
+type ArchiveRemoval struct {
+	Chapters   int   `json:"chapters"`
+	FreedBytes int64 `json:"freedBytes"`
+}
+
+// ArchiveRequest defines model for ArchiveRequest.
+type ArchiveRequest struct {
+	Chapters []string `json:"chapters"`
+}
+
+// ArchiveRun defines model for ArchiveRun.
+type ArchiveRun struct {
+	CourseId    string              `json:"courseId"`
+	CurrentFile *string             `json:"currentFile,omitempty"`
+	Direction   ArchiveRunDirection `json:"direction"`
+	Failure     *string             `json:"failure,omitempty"`
+
+	// FinishedChapters Downloaded chapters that are already in the library
+	FinishedChapters int   `json:"finishedChapters"`
+	SentBytes        int64 `json:"sentBytes"`
+	SentFiles        int   `json:"sentFiles"`
+
+	// SkippedFiles Files that were already in place, unchanged
+	SkippedFiles int             `json:"skippedFiles"`
+	State        ArchiveRunState `json:"state"`
+	TotalBytes   int64           `json:"totalBytes"`
+	TotalFiles   int             `json:"totalFiles"`
+}
+
+// ArchiveRunDirection defines model for ArchiveRun.Direction.
+type ArchiveRunDirection string
+
+// ArchiveRunState defines model for ArchiveRun.State.
+type ArchiveRunState string
+
+// ArchivedCourse defines model for ArchivedCourse.
+type ArchivedCourse struct {
+	ArchivedChapters int `json:"archivedChapters"`
+
+	// AwayChapters Archived chapters that this machine does not have
+	AwayChapters int `json:"awayChapters"`
+
+	// Changed Whether an archived chapter differs from the files here
+	Changed  bool   `json:"changed"`
+	CourseId string `json:"courseId"`
+
+	// IsHere Whether this machine has any chapter of the course
+	IsHere bool `json:"isHere"`
+
+	// SizeBytes Size of the archived chapters on Google Drive
+	SizeBytes     int64  `json:"sizeBytes"`
+	Title         string `json:"title"`
+	TotalChapters int    `json:"totalChapters"`
+}
+
 // Attachment defines model for Attachment.
 type Attachment struct {
 	Id   string `json:"id"`
@@ -590,6 +756,25 @@ type CueLine struct {
 	Text     string `json:"text"`
 }
 
+// GoogleAccount defines model for GoogleAccount.
+type GoogleAccount struct {
+	Email           *string            `json:"email,omitempty"`
+	Failure         *string            `json:"failure,omitempty"`
+	State           GoogleAccountState `json:"state"`
+	UserCode        *string            `json:"userCode,omitempty"`
+	VerificationUrl *string            `json:"verificationUrl,omitempty"`
+}
+
+// GoogleAccountState defines model for GoogleAccount.State.
+type GoogleAccountState string
+
+// GoogleUsage defines model for GoogleUsage.
+type GoogleUsage struct {
+	// QuotaBytes Left out when the account has no limit
+	QuotaBytes *int64 `json:"quotaBytes,omitempty"`
+	UsedBytes  int64  `json:"usedBytes"`
+}
+
 // Health defines model for Health.
 type Health struct {
 	// Role library holds the downloaded courses; cloud only reads the course published to cloud storage
@@ -693,6 +878,24 @@ type JobRequest struct {
 
 // JobStatus defines model for JobStatus.
 type JobStatus string
+
+// LearningBackup defines model for LearningBackup.
+type LearningBackup struct {
+	Id string `json:"id"`
+
+	// IsSuggested Holds progress this server does not have
+	IsSuggested        bool      `json:"isSuggested"`
+	IsThisInstallation bool      `json:"isThisInstallation"`
+	Lectures           int       `json:"lectures"`
+	ModifiedAt         time.Time `json:"modifiedAt"`
+	Notes              int       `json:"notes"`
+}
+
+// LearningBackupStatus defines model for LearningBackupStatus.
+type LearningBackupStatus struct {
+	Failure      *string    `json:"failure,omitempty"`
+	LastBackupAt *time.Time `json:"lastBackupAt,omitempty"`
+}
 
 // LectureKind defines model for LectureKind.
 type LectureKind string
@@ -889,6 +1092,12 @@ type PublishedCourse struct {
 	TotalChapters int `json:"totalChapters"`
 }
 
+// RestoredLearning defines model for RestoredLearning.
+type RestoredLearning struct {
+	Lectures int `json:"lectures"`
+	Notes    int `json:"notes"`
+}
+
 // SavedCourse defines model for SavedCourse.
 type SavedCourse struct {
 	CourseUrl string    `json:"courseUrl"`
@@ -1039,6 +1248,12 @@ type ProviderUnreachable = Problem
 // Unauthorized RFC 9457 problem details
 type Unauthorized = Problem
 
+// UnreadableBackup RFC 9457 problem details
+type UnreadableBackup = Problem
+
+// UnreadableCatalog RFC 9457 problem details
+type UnreadableCatalog = Problem
+
 // SubmitCompressionResultParams defines parameters for SubmitCompressionResult.
 type SubmitCompressionResultParams struct {
 	// XContentSHA256 Hex SHA-256 of the body, to catch an upload damaged on the way
@@ -1079,6 +1294,15 @@ type HeartbeatCompressionClaimJSONRequestBody = CompressionHeartbeat
 
 // ReportCompressionFailureJSONRequestBody defines body for ReportCompressionFailure for application/json ContentType.
 type ReportCompressionFailureJSONRequestBody = CompressionFailure
+
+// StartCourseArchiveJSONRequestBody defines body for StartCourseArchive for application/json ContentType.
+type StartCourseArchiveJSONRequestBody = ArchiveRequest
+
+// DownloadCourseArchiveJSONRequestBody defines body for DownloadCourseArchive for application/json ContentType.
+type DownloadCourseArchiveJSONRequestBody = ArchiveRequest
+
+// RemoveArchivedChaptersJSONRequestBody defines body for RemoveArchivedChapters for application/json ContentType.
+type RemoveArchivedChaptersJSONRequestBody = ArchiveRequest
 
 // StartCourseCompressionJSONRequestBody defines body for StartCourseCompression for application/json ContentType.
 type StartCourseCompressionJSONRequestBody = CompressionRequest
@@ -1136,6 +1360,15 @@ type ServerInterface interface {
 	// ForgetAIProvider Forget one provider's key and models; forgetting the provider in use leaves none in use
 	// (DELETE /api/ai/settings/providers/{provider})
 	ForgetAIProvider(w http.ResponseWriter, r *http.Request, provider AIProviderId)
+	// ListArchivedCourses Courses that are on Google Drive, here or not, as last seen; Google is not asked
+	// (GET /api/archive)
+	ListArchivedCourses(w http.ResponseWriter, r *http.Request)
+	// RefreshArchive Read again which courses are on Google Drive
+	// (POST /api/archive/refresh)
+	RefreshArchive(w http.ResponseWriter, r *http.Request)
+	// ListArchiveRuns The latest transfer of each course to or from Google Drive since the server started
+	// (GET /api/archive/runs)
+	ListArchiveRuns(w http.ResponseWriter, r *http.Request)
 	// ClaimCompressionVideos Lease a helping machine videos to encode, from the last chapter of the compression queue
 	// (POST /api/compression/claims)
 	ClaimCompressionVideos(w http.ResponseWriter, r *http.Request)
@@ -1163,6 +1396,21 @@ type ServerInterface interface {
 	// GetCourse Chapter and lecture tree with per-lecture progress
 	// (GET /api/courses/{courseId})
 	GetCourse(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// CancelCourseArchive Stop sending or downloading a course; finished chapters stay where they are
+	// (DELETE /api/courses/{courseId}/archive)
+	CancelCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// StartCourseArchive Queue chosen chapters to be sent to Google Drive; chapters already there stay
+	// (POST /api/courses/{courseId}/archive)
+	StartCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// DownloadCourseArchive Queue chosen chapters to come back from Google Drive; files already here are never replaced
+	// (POST /api/courses/{courseId}/archive/download)
+	DownloadCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// PlanCourseArchive Which chapters are on Google Drive, what sending the others would take, and which can come back
+	// (GET /api/courses/{courseId}/archive/plan)
+	PlanCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// RemoveArchivedChapters Delete chosen chapters from this machine, only when they are intact on Google Drive
+	// (POST /api/courses/{courseId}/archive/remove)
+	RemoveArchivedChapters(w http.ResponseWriter, r *http.Request, courseId CourseId)
 	// CancelCourseCompression Stop compressing a course; videos already compressed stay compressed
 	// (DELETE /api/courses/{courseId}/compression)
 	CancelCourseCompression(w http.ResponseWriter, r *http.Request, courseId CourseId)
@@ -1217,6 +1465,30 @@ type ServerInterface interface {
 	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
 	// (POST /api/downloads/tokens/{host}/check)
 	CheckPastedLogin(w http.ResponseWriter, r *http.Request, host string)
+	// SignOutOfGoogle Forget the Google sign-in on this server
+	// (DELETE /api/google)
+	SignOutOfGoogle(w http.ResponseWriter, r *http.Request)
+	// GetGoogleAccount Who is signed in to Google, or the code to type while signing in
+	// (GET /api/google)
+	GetGoogleAccount(w http.ResponseWriter, r *http.Request)
+	// GetLearningBackupStatus When progress and notes last reached Google Drive, and why the last attempt failed
+	// (GET /api/google/backup-status)
+	GetLearningBackupStatus(w http.ResponseWriter, r *http.Request)
+	// ListLearningBackups Backups of progress and notes on Google Drive, newest first
+	// (GET /api/google/backups)
+	ListLearningBackups(w http.ResponseWriter, r *http.Request)
+	// RestoreLearningBackup Merge a backup into this server; newer progress and notes here are kept
+	// (POST /api/google/backups/{backupId}/restore)
+	RestoreLearningBackup(w http.ResponseWriter, r *http.Request, backupId string)
+	// CancelGoogleSignIn Stop waiting for approval
+	// (DELETE /api/google/sign-in)
+	CancelGoogleSignIn(w http.ResponseWriter, r *http.Request)
+	// StartGoogleSignIn Ask Google for a code to type on its page; a sign-in already waiting keeps its code
+	// (POST /api/google/sign-in)
+	StartGoogleSignIn(w http.ResponseWriter, r *http.Request)
+	// GetGoogleUsage Bytes the signed-in Google account uses, against its limit
+	// (GET /api/google/usage)
+	GetGoogleUsage(w http.ResponseWriter, r *http.Request)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(w http.ResponseWriter, r *http.Request)
@@ -1405,6 +1677,48 @@ func (siw *ServerInterfaceWrapper) ForgetAIProvider(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ForgetAIProvider(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListArchivedCourses operation middleware
+func (siw *ServerInterfaceWrapper) ListArchivedCourses(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListArchivedCourses(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshArchive operation middleware
+func (siw *ServerInterfaceWrapper) RefreshArchive(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshArchive(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListArchiveRuns operation middleware
+func (siw *ServerInterfaceWrapper) ListArchiveRuns(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListArchiveRuns(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1637,6 +1951,136 @@ func (siw *ServerInterfaceWrapper) GetCourse(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCourse(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelCourseArchive operation middleware
+func (siw *ServerInterfaceWrapper) CancelCourseArchive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelCourseArchive(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartCourseArchive operation middleware
+func (siw *ServerInterfaceWrapper) StartCourseArchive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartCourseArchive(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadCourseArchive operation middleware
+func (siw *ServerInterfaceWrapper) DownloadCourseArchive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadCourseArchive(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PlanCourseArchive operation middleware
+func (siw *ServerInterfaceWrapper) PlanCourseArchive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PlanCourseArchive(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveArchivedChapters operation middleware
+func (siw *ServerInterfaceWrapper) RemoveArchivedChapters(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveArchivedChapters(w, r, courseId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2045,6 +2489,130 @@ func (siw *ServerInterfaceWrapper) CheckPastedLogin(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CheckPastedLogin(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignOutOfGoogle operation middleware
+func (siw *ServerInterfaceWrapper) SignOutOfGoogle(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignOutOfGoogle(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGoogleAccount operation middleware
+func (siw *ServerInterfaceWrapper) GetGoogleAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGoogleAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetLearningBackupStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetLearningBackupStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLearningBackupStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLearningBackups operation middleware
+func (siw *ServerInterfaceWrapper) ListLearningBackups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLearningBackups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreLearningBackup operation middleware
+func (siw *ServerInterfaceWrapper) RestoreLearningBackup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "backupId" -------------
+	var backupId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "backupId", r.PathValue("backupId"), &backupId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backupId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreLearningBackup(w, r, backupId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelGoogleSignIn operation middleware
+func (siw *ServerInterfaceWrapper) CancelGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelGoogleSignIn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartGoogleSignIn operation middleware
+func (siw *ServerInterfaceWrapper) StartGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartGoogleSignIn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGoogleUsage operation middleware
+func (siw *ServerInterfaceWrapper) GetGoogleUsage(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGoogleUsage(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2819,7 +3387,23 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/storage", wrapper.GetStorageSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/storage", wrapper.SaveStorageSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/storage/usage", wrapper.GetStorageUsage)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/google", wrapper.SignOutOfGoogle)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/google", wrapper.GetGoogleAccount)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/google/sign-in", wrapper.CancelGoogleSignIn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/google/sign-in", wrapper.StartGoogleSignIn)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/google/usage", wrapper.GetGoogleUsage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/google/backup-status", wrapper.GetLearningBackupStatus)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/google/backups", wrapper.ListLearningBackups)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/google/backups/{backupId}/restore", wrapper.RestoreLearningBackup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/storage/check", wrapper.CheckStorage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/archive", wrapper.ListArchivedCourses)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/archive/refresh", wrapper.RefreshArchive)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/archive/runs", wrapper.ListArchiveRuns)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/courses/{courseId}/archive/plan", wrapper.PlanCourseArchive)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/courses/{courseId}/archive", wrapper.CancelCourseArchive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/archive", wrapper.StartCourseArchive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/archive/download", wrapper.DownloadCourseArchive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/archive/remove", wrapper.RemoveArchivedChapters)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/courses/{courseId}/publish/plan", wrapper.PlanCoursePublish)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/publish", wrapper.StartCoursePublish)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/publish", wrapper.CancelPublish)
@@ -2869,6 +3453,10 @@ type NotFoundApplicationProblemPlusJSONResponse Problem
 type ProviderUnreachableApplicationProblemPlusJSONResponse Problem
 
 type UnauthorizedApplicationProblemPlusJSONResponse Problem
+
+type UnreadableBackupApplicationProblemPlusJSONResponse Problem
+
+type UnreadableCatalogApplicationProblemPlusJSONResponse Problem
 
 type CheckAIRequestObject struct {
 	Body *CheckAIJSONRequestBody
@@ -3072,6 +3660,95 @@ type ForgetAIProvider204Response struct {
 func (response ForgetAIProvider204Response) VisitForgetAIProviderResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type ListArchivedCoursesRequestObject struct {
+}
+
+type ListArchivedCoursesResponseObject interface {
+	VisitListArchivedCoursesResponse(w http.ResponseWriter) error
+}
+
+type ListArchivedCourses200JSONResponse []ArchivedCourse
+
+func (response ListArchivedCourses200JSONResponse) VisitListArchivedCoursesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshArchiveRequestObject struct {
+}
+
+type RefreshArchiveResponseObject interface {
+	VisitRefreshArchiveResponse(w http.ResponseWriter) error
+}
+
+type RefreshArchive204Response struct {
+}
+
+func (response RefreshArchive204Response) VisitRefreshArchiveResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RefreshArchive409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshArchive409ApplicationProblemPlusJSONResponse) VisitRefreshArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshArchive502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshArchive502ApplicationProblemPlusJSONResponse) VisitRefreshArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArchiveRunsRequestObject struct {
+}
+
+type ListArchiveRunsResponseObject interface {
+	VisitListArchiveRunsResponse(w http.ResponseWriter) error
+}
+
+type ListArchiveRuns200JSONResponse []ArchiveRun
+
+func (response ListArchiveRuns200JSONResponse) VisitListArchiveRunsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type ClaimCompressionVideosRequestObject struct {
@@ -3541,6 +4218,433 @@ func (response GetCourse404ApplicationProblemPlusJSONResponse) VisitGetCourseRes
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelCourseArchiveRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+}
+
+type CancelCourseArchiveResponseObject interface {
+	VisitCancelCourseArchiveResponse(w http.ResponseWriter) error
+}
+
+type CancelCourseArchive204Response struct {
+}
+
+func (response CancelCourseArchive204Response) VisitCancelCourseArchiveResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type CancelCourseArchive409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CancelCourseArchive409ApplicationProblemPlusJSONResponse) VisitCancelCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartCourseArchiveRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+	Body     *StartCourseArchiveJSONRequestBody
+}
+
+type StartCourseArchiveResponseObject interface {
+	VisitStartCourseArchiveResponse(w http.ResponseWriter) error
+}
+
+type StartCourseArchive202JSONResponse ArchiveRun
+
+func (response StartCourseArchive202JSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartCourseArchive400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response StartCourseArchive400ApplicationProblemPlusJSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartCourseArchive404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response StartCourseArchive404ApplicationProblemPlusJSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartCourseArchive409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response StartCourseArchive409ApplicationProblemPlusJSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartCourseArchive422ApplicationProblemPlusJSONResponse struct {
+	UnreadableCatalogApplicationProblemPlusJSONResponse
+}
+
+func (response StartCourseArchive422ApplicationProblemPlusJSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnreadableCatalogApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartCourseArchive502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response StartCourseArchive502ApplicationProblemPlusJSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchiveRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+	Body     *DownloadCourseArchiveJSONRequestBody
+}
+
+type DownloadCourseArchiveResponseObject interface {
+	VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error
+}
+
+type DownloadCourseArchive202JSONResponse ArchiveRun
+
+func (response DownloadCourseArchive202JSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive400ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive404ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive409ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive422ApplicationProblemPlusJSONResponse struct {
+	UnreadableCatalogApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive422ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnreadableCatalogApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive502ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanCourseArchiveRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+}
+
+type PlanCourseArchiveResponseObject interface {
+	VisitPlanCourseArchiveResponse(w http.ResponseWriter) error
+}
+
+type PlanCourseArchive200JSONResponse ArchivePlan
+
+func (response PlanCourseArchive200JSONResponse) VisitPlanCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanCourseArchive404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PlanCourseArchive404ApplicationProblemPlusJSONResponse) VisitPlanCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanCourseArchive409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response PlanCourseArchive409ApplicationProblemPlusJSONResponse) VisitPlanCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanCourseArchive422ApplicationProblemPlusJSONResponse struct {
+	UnreadableCatalogApplicationProblemPlusJSONResponse
+}
+
+func (response PlanCourseArchive422ApplicationProblemPlusJSONResponse) VisitPlanCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnreadableCatalogApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanCourseArchive502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response PlanCourseArchive502ApplicationProblemPlusJSONResponse) VisitPlanCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveArchivedChaptersRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+	Body     *RemoveArchivedChaptersJSONRequestBody
+}
+
+type RemoveArchivedChaptersResponseObject interface {
+	VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error
+}
+
+type RemoveArchivedChapters200JSONResponse ArchiveRemoval
+
+func (response RemoveArchivedChapters200JSONResponse) VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveArchivedChapters400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveArchivedChapters400ApplicationProblemPlusJSONResponse) VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveArchivedChapters404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveArchivedChapters404ApplicationProblemPlusJSONResponse) VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveArchivedChapters409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveArchivedChapters409ApplicationProblemPlusJSONResponse) VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveArchivedChapters422ApplicationProblemPlusJSONResponse struct {
+	UnreadableCatalogApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveArchivedChapters422ApplicationProblemPlusJSONResponse) VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnreadableCatalogApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveArchivedChapters502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveArchivedChapters502ApplicationProblemPlusJSONResponse) VisitRemoveArchivedChaptersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4522,6 +5626,331 @@ func (response CheckPastedLogin503ApplicationProblemPlusJSONResponse) VisitCheck
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignOutOfGoogleRequestObject struct {
+}
+
+type SignOutOfGoogleResponseObject interface {
+	VisitSignOutOfGoogleResponse(w http.ResponseWriter) error
+}
+
+type SignOutOfGoogle204Response struct {
+}
+
+func (response SignOutOfGoogle204Response) VisitSignOutOfGoogleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetGoogleAccountRequestObject struct {
+}
+
+type GetGoogleAccountResponseObject interface {
+	VisitGetGoogleAccountResponse(w http.ResponseWriter) error
+}
+
+type GetGoogleAccount200JSONResponse GoogleAccount
+
+func (response GetGoogleAccount200JSONResponse) VisitGetGoogleAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLearningBackupStatusRequestObject struct {
+}
+
+type GetLearningBackupStatusResponseObject interface {
+	VisitGetLearningBackupStatusResponse(w http.ResponseWriter) error
+}
+
+type GetLearningBackupStatus200JSONResponse LearningBackupStatus
+
+func (response GetLearningBackupStatus200JSONResponse) VisitGetLearningBackupStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLearningBackupsRequestObject struct {
+}
+
+type ListLearningBackupsResponseObject interface {
+	VisitListLearningBackupsResponse(w http.ResponseWriter) error
+}
+
+type ListLearningBackups200JSONResponse []LearningBackup
+
+func (response ListLearningBackups200JSONResponse) VisitListLearningBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLearningBackups409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ListLearningBackups409ApplicationProblemPlusJSONResponse) VisitListLearningBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLearningBackups502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response ListLearningBackups502ApplicationProblemPlusJSONResponse) VisitListLearningBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreLearningBackupRequestObject struct {
+	BackupId string `json:"backupId"`
+}
+
+type RestoreLearningBackupResponseObject interface {
+	VisitRestoreLearningBackupResponse(w http.ResponseWriter) error
+}
+
+type RestoreLearningBackup200JSONResponse RestoredLearning
+
+func (response RestoreLearningBackup200JSONResponse) VisitRestoreLearningBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreLearningBackup404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreLearningBackup404ApplicationProblemPlusJSONResponse) VisitRestoreLearningBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreLearningBackup409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreLearningBackup409ApplicationProblemPlusJSONResponse) VisitRestoreLearningBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreLearningBackup422ApplicationProblemPlusJSONResponse struct {
+	UnreadableBackupApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreLearningBackup422ApplicationProblemPlusJSONResponse) VisitRestoreLearningBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnreadableBackupApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreLearningBackup502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreLearningBackup502ApplicationProblemPlusJSONResponse) VisitRestoreLearningBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelGoogleSignInRequestObject struct {
+}
+
+type CancelGoogleSignInResponseObject interface {
+	VisitCancelGoogleSignInResponse(w http.ResponseWriter) error
+}
+
+type CancelGoogleSignIn204Response struct {
+}
+
+func (response CancelGoogleSignIn204Response) VisitCancelGoogleSignInResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StartGoogleSignInRequestObject struct {
+}
+
+type StartGoogleSignInResponseObject interface {
+	VisitStartGoogleSignInResponse(w http.ResponseWriter) error
+}
+
+type StartGoogleSignIn202JSONResponse GoogleAccount
+
+func (response StartGoogleSignIn202JSONResponse) VisitStartGoogleSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartGoogleSignIn409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response StartGoogleSignIn409ApplicationProblemPlusJSONResponse) VisitStartGoogleSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartGoogleSignIn502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response StartGoogleSignIn502ApplicationProblemPlusJSONResponse) VisitStartGoogleSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGoogleUsageRequestObject struct {
+}
+
+type GetGoogleUsageResponseObject interface {
+	VisitGetGoogleUsageResponse(w http.ResponseWriter) error
+}
+
+type GetGoogleUsage200JSONResponse GoogleUsage
+
+func (response GetGoogleUsage200JSONResponse) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGoogleUsage204Response struct {
+}
+
+func (response GetGoogleUsage204Response) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetGoogleUsage409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response GetGoogleUsage409ApplicationProblemPlusJSONResponse) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGoogleUsage502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response GetGoogleUsage502ApplicationProblemPlusJSONResponse) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5891,6 +7320,15 @@ type StrictServerInterface interface {
 	// ForgetAIProvider Forget one provider's key and models; forgetting the provider in use leaves none in use
 	// (DELETE /api/ai/settings/providers/{provider})
 	ForgetAIProvider(ctx context.Context, request ForgetAIProviderRequestObject) (ForgetAIProviderResponseObject, error)
+	// ListArchivedCourses Courses that are on Google Drive, here or not, as last seen; Google is not asked
+	// (GET /api/archive)
+	ListArchivedCourses(ctx context.Context, request ListArchivedCoursesRequestObject) (ListArchivedCoursesResponseObject, error)
+	// RefreshArchive Read again which courses are on Google Drive
+	// (POST /api/archive/refresh)
+	RefreshArchive(ctx context.Context, request RefreshArchiveRequestObject) (RefreshArchiveResponseObject, error)
+	// ListArchiveRuns The latest transfer of each course to or from Google Drive since the server started
+	// (GET /api/archive/runs)
+	ListArchiveRuns(ctx context.Context, request ListArchiveRunsRequestObject) (ListArchiveRunsResponseObject, error)
 	// ClaimCompressionVideos Lease a helping machine videos to encode, from the last chapter of the compression queue
 	// (POST /api/compression/claims)
 	ClaimCompressionVideos(ctx context.Context, request ClaimCompressionVideosRequestObject) (ClaimCompressionVideosResponseObject, error)
@@ -5918,6 +7356,21 @@ type StrictServerInterface interface {
 	// GetCourse Chapter and lecture tree with per-lecture progress
 	// (GET /api/courses/{courseId})
 	GetCourse(ctx context.Context, request GetCourseRequestObject) (GetCourseResponseObject, error)
+	// CancelCourseArchive Stop sending or downloading a course; finished chapters stay where they are
+	// (DELETE /api/courses/{courseId}/archive)
+	CancelCourseArchive(ctx context.Context, request CancelCourseArchiveRequestObject) (CancelCourseArchiveResponseObject, error)
+	// StartCourseArchive Queue chosen chapters to be sent to Google Drive; chapters already there stay
+	// (POST /api/courses/{courseId}/archive)
+	StartCourseArchive(ctx context.Context, request StartCourseArchiveRequestObject) (StartCourseArchiveResponseObject, error)
+	// DownloadCourseArchive Queue chosen chapters to come back from Google Drive; files already here are never replaced
+	// (POST /api/courses/{courseId}/archive/download)
+	DownloadCourseArchive(ctx context.Context, request DownloadCourseArchiveRequestObject) (DownloadCourseArchiveResponseObject, error)
+	// PlanCourseArchive Which chapters are on Google Drive, what sending the others would take, and which can come back
+	// (GET /api/courses/{courseId}/archive/plan)
+	PlanCourseArchive(ctx context.Context, request PlanCourseArchiveRequestObject) (PlanCourseArchiveResponseObject, error)
+	// RemoveArchivedChapters Delete chosen chapters from this machine, only when they are intact on Google Drive
+	// (POST /api/courses/{courseId}/archive/remove)
+	RemoveArchivedChapters(ctx context.Context, request RemoveArchivedChaptersRequestObject) (RemoveArchivedChaptersResponseObject, error)
 	// CancelCourseCompression Stop compressing a course; videos already compressed stay compressed
 	// (DELETE /api/courses/{courseId}/compression)
 	CancelCourseCompression(ctx context.Context, request CancelCourseCompressionRequestObject) (CancelCourseCompressionResponseObject, error)
@@ -5972,6 +7425,30 @@ type StrictServerInterface interface {
 	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
 	// (POST /api/downloads/tokens/{host}/check)
 	CheckPastedLogin(ctx context.Context, request CheckPastedLoginRequestObject) (CheckPastedLoginResponseObject, error)
+	// SignOutOfGoogle Forget the Google sign-in on this server
+	// (DELETE /api/google)
+	SignOutOfGoogle(ctx context.Context, request SignOutOfGoogleRequestObject) (SignOutOfGoogleResponseObject, error)
+	// GetGoogleAccount Who is signed in to Google, or the code to type while signing in
+	// (GET /api/google)
+	GetGoogleAccount(ctx context.Context, request GetGoogleAccountRequestObject) (GetGoogleAccountResponseObject, error)
+	// GetLearningBackupStatus When progress and notes last reached Google Drive, and why the last attempt failed
+	// (GET /api/google/backup-status)
+	GetLearningBackupStatus(ctx context.Context, request GetLearningBackupStatusRequestObject) (GetLearningBackupStatusResponseObject, error)
+	// ListLearningBackups Backups of progress and notes on Google Drive, newest first
+	// (GET /api/google/backups)
+	ListLearningBackups(ctx context.Context, request ListLearningBackupsRequestObject) (ListLearningBackupsResponseObject, error)
+	// RestoreLearningBackup Merge a backup into this server; newer progress and notes here are kept
+	// (POST /api/google/backups/{backupId}/restore)
+	RestoreLearningBackup(ctx context.Context, request RestoreLearningBackupRequestObject) (RestoreLearningBackupResponseObject, error)
+	// CancelGoogleSignIn Stop waiting for approval
+	// (DELETE /api/google/sign-in)
+	CancelGoogleSignIn(ctx context.Context, request CancelGoogleSignInRequestObject) (CancelGoogleSignInResponseObject, error)
+	// StartGoogleSignIn Ask Google for a code to type on its page; a sign-in already waiting keeps its code
+	// (POST /api/google/sign-in)
+	StartGoogleSignIn(ctx context.Context, request StartGoogleSignInRequestObject) (StartGoogleSignInResponseObject, error)
+	// GetGoogleUsage Bytes the signed-in Google account uses, against its limit
+	// (GET /api/google/usage)
+	GetGoogleUsage(ctx context.Context, request GetGoogleUsageRequestObject) (GetGoogleUsageResponseObject, error)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
@@ -6273,6 +7750,78 @@ func (sh *strictHandler) ForgetAIProvider(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// ListArchivedCourses operation middleware
+func (sh *strictHandler) ListArchivedCourses(w http.ResponseWriter, r *http.Request) {
+	var request ListArchivedCoursesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListArchivedCourses(ctx, request.(ListArchivedCoursesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListArchivedCourses")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListArchivedCoursesResponseObject); ok {
+		if err := validResponse.VisitListArchivedCoursesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshArchive operation middleware
+func (sh *strictHandler) RefreshArchive(w http.ResponseWriter, r *http.Request) {
+	var request RefreshArchiveRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RefreshArchive(ctx, request.(RefreshArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshArchiveResponseObject); ok {
+		if err := validResponse.VisitRefreshArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListArchiveRuns operation middleware
+func (sh *strictHandler) ListArchiveRuns(w http.ResponseWriter, r *http.Request) {
+	var request ListArchiveRunsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListArchiveRuns(ctx, request.(ListArchiveRunsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListArchiveRuns")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListArchiveRunsResponseObject); ok {
+		if err := validResponse.VisitListArchiveRunsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ClaimCompressionVideos operation middleware
 func (sh *strictHandler) ClaimCompressionVideos(w http.ResponseWriter, r *http.Request) {
 	var request ClaimCompressionVideosRequestObject
@@ -6518,6 +8067,157 @@ func (sh *strictHandler) GetCourse(w http.ResponseWriter, r *http.Request, cours
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCourseResponseObject); ok {
 		if err := validResponse.VisitGetCourseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelCourseArchive operation middleware
+func (sh *strictHandler) CancelCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request CancelCourseArchiveRequestObject
+
+	request.CourseId = courseId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CancelCourseArchive(ctx, request.(CancelCourseArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelCourseArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelCourseArchiveResponseObject); ok {
+		if err := validResponse.VisitCancelCourseArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartCourseArchive operation middleware
+func (sh *strictHandler) StartCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request StartCourseArchiveRequestObject
+
+	request.CourseId = courseId
+
+	var body StartCourseArchiveJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartCourseArchive(ctx, request.(StartCourseArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartCourseArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartCourseArchiveResponseObject); ok {
+		if err := validResponse.VisitStartCourseArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadCourseArchive operation middleware
+func (sh *strictHandler) DownloadCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request DownloadCourseArchiveRequestObject
+
+	request.CourseId = courseId
+
+	var body DownloadCourseArchiveJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadCourseArchive(ctx, request.(DownloadCourseArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadCourseArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadCourseArchiveResponseObject); ok {
+		if err := validResponse.VisitDownloadCourseArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PlanCourseArchive operation middleware
+func (sh *strictHandler) PlanCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request PlanCourseArchiveRequestObject
+
+	request.CourseId = courseId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PlanCourseArchive(ctx, request.(PlanCourseArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PlanCourseArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PlanCourseArchiveResponseObject); ok {
+		if err := validResponse.VisitPlanCourseArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveArchivedChapters operation middleware
+func (sh *strictHandler) RemoveArchivedChapters(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request RemoveArchivedChaptersRequestObject
+
+	request.CourseId = courseId
+
+	var body RemoveArchivedChaptersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveArchivedChapters(ctx, request.(RemoveArchivedChaptersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveArchivedChapters")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveArchivedChaptersResponseObject); ok {
+		if err := validResponse.VisitRemoveArchivedChaptersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7004,6 +8704,200 @@ func (sh *strictHandler) CheckPastedLogin(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CheckPastedLoginResponseObject); ok {
 		if err := validResponse.VisitCheckPastedLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignOutOfGoogle operation middleware
+func (sh *strictHandler) SignOutOfGoogle(w http.ResponseWriter, r *http.Request) {
+	var request SignOutOfGoogleRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignOutOfGoogle(ctx, request.(SignOutOfGoogleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignOutOfGoogle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignOutOfGoogleResponseObject); ok {
+		if err := validResponse.VisitSignOutOfGoogleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGoogleAccount operation middleware
+func (sh *strictHandler) GetGoogleAccount(w http.ResponseWriter, r *http.Request) {
+	var request GetGoogleAccountRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetGoogleAccount(ctx, request.(GetGoogleAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGoogleAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGoogleAccountResponseObject); ok {
+		if err := validResponse.VisitGetGoogleAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLearningBackupStatus operation middleware
+func (sh *strictHandler) GetLearningBackupStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetLearningBackupStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetLearningBackupStatus(ctx, request.(GetLearningBackupStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLearningBackupStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLearningBackupStatusResponseObject); ok {
+		if err := validResponse.VisitGetLearningBackupStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListLearningBackups operation middleware
+func (sh *strictHandler) ListLearningBackups(w http.ResponseWriter, r *http.Request) {
+	var request ListLearningBackupsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListLearningBackups(ctx, request.(ListLearningBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListLearningBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListLearningBackupsResponseObject); ok {
+		if err := validResponse.VisitListLearningBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreLearningBackup operation middleware
+func (sh *strictHandler) RestoreLearningBackup(w http.ResponseWriter, r *http.Request, backupId string) {
+	var request RestoreLearningBackupRequestObject
+
+	request.BackupId = backupId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestoreLearningBackup(ctx, request.(RestoreLearningBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreLearningBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreLearningBackupResponseObject); ok {
+		if err := validResponse.VisitRestoreLearningBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelGoogleSignIn operation middleware
+func (sh *strictHandler) CancelGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+	var request CancelGoogleSignInRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CancelGoogleSignIn(ctx, request.(CancelGoogleSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelGoogleSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelGoogleSignInResponseObject); ok {
+		if err := validResponse.VisitCancelGoogleSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartGoogleSignIn operation middleware
+func (sh *strictHandler) StartGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+	var request StartGoogleSignInRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartGoogleSignIn(ctx, request.(StartGoogleSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartGoogleSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartGoogleSignInResponseObject); ok {
+		if err := validResponse.VisitStartGoogleSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGoogleUsage operation middleware
+func (sh *strictHandler) GetGoogleUsage(w http.ResponseWriter, r *http.Request) {
+	var request GetGoogleUsageRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetGoogleUsage(ctx, request.(GetGoogleUsageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGoogleUsage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGoogleUsageResponseObject); ok {
+		if err := validResponse.VisitGetGoogleUsageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

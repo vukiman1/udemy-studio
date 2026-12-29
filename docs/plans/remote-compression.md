@@ -45,7 +45,7 @@ Thư viện hiện có 981 video, 67 GB. Ước lượng thô: server nén một
 
 ### 3.1 Khoá video (lease)
 
-Migration mới `00009_create_compression_leases.sql`:
+Migration mới `00010_create_compression_leases.sql`:
 
 ```sql
 CREATE TABLE compression_leases (
@@ -63,7 +63,7 @@ CREATE TABLE compression_leases (
 - Khoá hết hạn thì video quay lại hàng chờ. Kết quả gửi về muộn cho một khoá đã mất thì bị từ chối (409).
 - Khi khởi động, server bỏ hết các khoá `server` còn sót lại từ lần chạy trước.
 
-Migration `00010_create_compression_history.sql` ghi lại ai nén video nào: `video_path, worker_name, finished_at, bytes_before, bytes_after`. Phase 2 thêm cột `ssim_min`. Bảng này giúp tìm lại video do một máy nén nếu sau này phát hiện lỗi.
+Migration `00011_create_compression_history.sql` ghi lại ai nén video nào: `video_path, worker_name, finished_at, bytes_before, bytes_after`. Phase 2 thêm cột `ssim_min`. Bảng này giúp tìm lại video do một máy nén nếu sau này phát hiện lỗi.
 
 ### 3.2 Chia việc
 
