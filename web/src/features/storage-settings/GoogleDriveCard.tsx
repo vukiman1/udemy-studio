@@ -15,8 +15,10 @@ import { StorageUsageMeter } from '../../app/StorageUsageMeter'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { SettingsCard } from '../../ui/SettingsCard'
 import { SETTINGS_LABEL, SETTINGS_ROW } from '../../ui/settings-row'
+import { LearningBackupField } from './LearningBackupField'
 
 const CARD_TITLE = 'Google Drive'
+const BACKUP_LABEL = 'Progress & notes'
 
 export function GoogleDriveCard(): ReactElement {
   const account = useGoogleAccount()
@@ -32,6 +34,12 @@ export function GoogleDriveCard(): ReactElement {
           )}
         </div>
       </div>
+      {account.data?.state === 'signed_in' && (
+        <div className={SETTINGS_ROW}>
+          <span className={SETTINGS_LABEL}>{BACKUP_LABEL}</span>
+          <LearningBackupField />
+        </div>
+      )}
     </SettingsCard>
   )
 }
@@ -152,6 +160,8 @@ function SignOutButton(): ReactElement {
     mutationFn: signOutOfGoogle,
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: QUERY_KEYS.googleUsage })
+      queryClient.removeQueries({ queryKey: QUERY_KEYS.learningBackupStatus })
+      queryClient.removeQueries({ queryKey: QUERY_KEYS.learningBackups })
       return queryClient.invalidateQueries({ queryKey: QUERY_KEYS.googleAccount })
     },
   })
