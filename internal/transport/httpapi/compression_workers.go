@@ -15,23 +15,21 @@ const (
 	// workerRoutesPrefix starts every route for machines helping with compression; they present the worker token.
 	workerRoutesPrefix  = apiPrefix + "compression/claims"
 	compressionSource   = "GET " + workerRoutesPrefix + "/{claimId}/videos/{videoId}/source"
-	cloudflareRayHeader = "Cf-Ray"
 	bearerPrefix        = "Bearer "
 	maxWorkerNameLength = 64
 	workersOffDetail    = "no machine may help with compression until a worker token is made"
 	workerTokenDetail   = "the worker token is missing or not the current one"
 )
 
-// requireWorkerToken lets a machine reach the routes for helping machines only with the current worker token, and only
-// over Tailscale or the LAN: Cloudflare adds Cf-Ray to every request it forwards, so one that has it came through the
-// tunnel. The header only ever leads to a refusal, so forging it grants nothing.
+// requireWorkerToken lets a machine reach the routes for helping machines only with the current worker token. The token is
+// all that protects them where a proxy lets these routes past its login, as Cloudflare Access can.
 func requireWorkerToken(compression *transcode.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if !strings.HasPrefix(request.URL.Path, workerRoutesPrefix) {
 			next.ServeHTTP(writer, request)
 			return
 		}
-		if compression == nil || request.Header.Get(cloudflareRayHeader) != "" {
+		if compression == nil {
 			writeProblem(writer, http.StatusNotFound, workersOffDetail)
 			return
 		}
@@ -67,7 +65,7 @@ func (files libraryFiles) serveCompressionSource(compression *transcode.Service)
 			files.logger.Error("compression source unavailable", "err", err)
 			writeProblem(writer, http.StatusInternalServerError, "could not look up the lease")
 		default:
-			files.serve(writer, request, path, http.Header{"Content-Type": {videoContentType}})
+			files.serve(writer, request, path, http.Header{"Content-Type": {videoContentType}, "Cache-Control": {"private, no-store"}})
 		}
 	}
 }
@@ -171,20 +169,34 @@ func (server apiServer) HeartbeatCompressionClaim(ctx context.Context, request g
 	return gen.HeartbeatCompressionClaim204Response{}, nil
 }
 
+var errBadUploadRange = errors.New("X-Upload-Offset must be inside the X-Upload-Length")
+
 func (server apiServer) SubmitCompressionResult(ctx context.Context, request gen.SubmitCompressionResultRequestObject) (gen.SubmitCompressionResultResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.SubmitCompressionResult404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
 	}
-	outcome, err := server.deps.Compression.AcceptResult(ctx, request.ClaimId, request.VideoId, request.Body, request.Params.XContentSHA256)
+	upload := transcode.Upload{Body: request.Body, SHA256: request.Params.XContentSHA256}
+	if request.Params.XUploadOffset != nil {
+		upload.Offset = *request.Params.XUploadOffset
+	}
+	if request.Params.XUploadLength != nil {
+		upload.Total = *request.Params.XUploadLength
+	}
+	if upload.Offset < 0 || upload.Total < 0 || (upload.Offset > 0 && upload.Offset >= upload.Total) {
+		return gen.SubmitCompressionResult400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(errBadUploadRange)}, nil
+	}
+	outcome, err := server.deps.Compression.AcceptResult(ctx, request.ClaimId, request.VideoId, upload)
 	switch {
 	case errors.Is(err, transcode.ErrVideoNotFound):
 		return gen.SubmitCompressionResult404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
 	case errors.Is(err, transcode.ErrNotLeased):
 		return gen.SubmitCompressionResult409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
-	case errors.Is(err, transcode.ErrUploadDamaged):
+	case errors.Is(err, transcode.ErrUploadDamaged), errors.Is(err, transcode.ErrUploadOutOfOrder):
 		return gen.SubmitCompressionResult400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
 	case err != nil:
 		return nil, err
+	case outcome.Kind == transcode.RemoteIncomplete:
+		return gen.SubmitCompressionResult202Response{}, nil
 	}
 	response := gen.SubmitCompressionResult200JSONResponse{Outcome: gen.CompressionResultOutcome(outcome.Kind)}
 	if outcome.Reason != "" {

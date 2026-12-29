@@ -1002,7 +1002,7 @@ paths:
       tags: [raw]
       operationId: getCompressionWorkerScript
       summary: The bash script a machine runs to help with compression, pointed at the address it was fetched from
-      description: Needs no token, since it holds none; a request through Cloudflare answers 404.
+      description: Needs no token, since it holds none.
       responses:
         "200":
           description: The script
@@ -1020,8 +1020,7 @@ paths:
       operationId: claimCompressionVideos
       summary: Lease a helping machine videos to encode, from the last chapter of the compression queue
       description: >-
-        For machines on Tailscale or the LAN only: a request that came through Cloudflare answers 404, as do all
-        these routes until a worker token is made.
+        These routes answer 404 until a worker token is made, and then need that token.
       security:
         - workerToken: []
       requestBody:
@@ -1125,9 +1124,21 @@ paths:
         - name: X-Content-SHA256
           in: header
           required: true
-          description: Hex SHA-256 of the body, to catch an upload damaged on the way
+          description: Hex SHA-256 of the whole encode, to catch an upload damaged on the way
           schema:
             type: string
+        - name: X-Upload-Offset
+          in: header
+          description: Where the body starts in the encode, when it is sent in parts; the first part's is 0
+          schema:
+            type: integer
+            format: int64
+        - name: X-Upload-Length
+          in: header
+          description: Size of the whole encode, when it is sent in parts; without it the body is all of it
+          schema:
+            type: integer
+            format: int64
       requestBody:
         required: true
         content:
@@ -1137,11 +1148,13 @@ paths:
               format: binary
       responses:
         "200":
-          description: What the server made of the encode; the lease is released either way
+          description: What the server made of the encode; the lease is released either way. Sending the last part again gives the same answer.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CompressionResult"
+        "202":
+          description: The part arrived; send the next
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

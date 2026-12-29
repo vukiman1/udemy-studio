@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -46,7 +48,7 @@ func upload(t *testing.T, service *Service, claimed Claim, video ClaimedVideo, s
 	t.Helper()
 	body := strings.Repeat("x", size)
 	sum := sha256.Sum256([]byte(body))
-	return service.AcceptResult(t.Context(), claimed.ID, video.LectureID, strings.NewReader(body), hex.EncodeToString(sum[:]))
+	return service.AcceptResult(t.Context(), claimed.ID, video.LectureID, Upload{Body: strings.NewReader(body), SHA256: hex.EncodeToString(sum[:])})
 }
 
 func TestAMachineClaimsTheQueueChapterByChapterFromTheEnd(t *testing.T) {
@@ -114,15 +116,18 @@ func TestTheRunWaitsForAMachinesVerifiedResultAndCountsIt(t *testing.T) {
 	if len(held) != 0 || machine < 0 || history[machine].Worker != helper || history[machine].SSIMMin != 0.99 {
 		t.Errorf("leases = %+v, history = %+v; want the lease released and the machine recorded", held, history)
 	}
-	if _, err := upload(t, service, claimed, claimed.Videos[0], 400); !errors.Is(err, ErrNotLeased) {
-		t.Errorf("sending the same result again = %v; want ErrNotLeased", err)
+	if again, err := upload(t, service, claimed, claimed.Videos[0], 400); err != nil || again != outcome {
+		t.Errorf("sending the same result again = %+v, %v; want the same answer, in case it was lost", again, err)
+	}
+	if _, err := upload(t, service, claimed, claimed.Videos[0], 300); !errors.Is(err, ErrNotLeased) {
+		t.Errorf("sending another result = %v; want ErrNotLeased", err)
 	}
 }
 
 func TestADamagedUploadChangesNothingAndCanBeSentAgain(t *testing.T) {
 	service, _, videos, leases := startHelped(t)
 	claimed := claim(t, service, 0)
-	_, err := service.AcceptResult(t.Context(), claimed.ID, claimed.Videos[0].LectureID, strings.NewReader("short"), strings.Repeat("0", 64))
+	_, err := service.AcceptResult(t.Context(), claimed.ID, claimed.Videos[0].LectureID, Upload{Body: strings.NewReader("short"), SHA256: strings.Repeat("0", 64)})
 	if !errors.Is(err, ErrUploadDamaged) {
 		t.Fatalf("AcceptResult with a wrong hash = %v; want ErrUploadDamaged", err)
 	}
@@ -256,5 +261,55 @@ func TestComparedFramesAreSpreadOverTheVideo(t *testing.T) {
 	}
 	if short := sampleMoments(500 * time.Millisecond); !slices.Equal(short, []time.Duration{0}) {
 		t.Errorf("moments of a half-second video = %v; want its first frame", short)
+	}
+}
+
+func TestAnEncodeArrivesInPartsAndAPartMayBeSentTwice(t *testing.T) {
+	service, _, videos, _ := startHelped(t)
+	claimed := claim(t, service, 0)
+	body := strings.Repeat("abcd", 100)
+	sum := sha256.Sum256([]byte(body))
+	send := func(from, to int) (RemoteOutcome, error) {
+		return service.AcceptResult(t.Context(), claimed.ID, claimed.Videos[0].LectureID, Upload{
+			Body: strings.NewReader(body[from:to]), SHA256: hex.EncodeToString(sum[:]), Offset: int64(from), Total: int64(len(body)),
+		})
+	}
+	if _, err := send(150, 300); !errors.Is(err, ErrUploadOutOfOrder) {
+		t.Fatalf("a later part first = %v; want ErrUploadOutOfOrder", err)
+	}
+	for _, part := range [][2]int{{0, 150}, {150, 300}, {150, 300}} {
+		if outcome, err := send(part[0], part[1]); err != nil || outcome.Kind != RemoteIncomplete {
+			t.Fatalf("part %v = %+v, %v; want more parts awaited", part, outcome, err)
+		}
+	}
+	if files := videos.snapshot(); files[deep].Codec != h264Codec {
+		t.Fatalf("%s = %+v; want the original until the last part", deep, files[deep])
+	}
+	if outcome, err := send(300, 400); err != nil || outcome.Kind != RemoteCompressed {
+		t.Fatalf("last part = %+v, %v; want it compressed", outcome, err)
+	}
+	if files := videos.snapshot(); files[deep].Codec != HEVCCodec || files[deep].SizeBytes != 400 || len(files) != 6 {
+		t.Errorf("library = %+v; want the video replaced and no part left behind", files)
+	}
+}
+
+func TestAPartCutShortIsSentAgainFromWhereItStarted(t *testing.T) {
+	service, _, _, _ := startHelped(t)
+	claimed := claim(t, service, 0)
+	body := strings.Repeat("abcd", 100)
+	sum := sha256.Sum256([]byte(body))
+	send := func(from int, reader io.Reader) (RemoteOutcome, error) {
+		return service.AcceptResult(t.Context(), claimed.ID, claimed.Videos[0].LectureID, Upload{
+			Body: reader, SHA256: hex.EncodeToString(sum[:]), Offset: int64(from), Total: int64(len(body)),
+		})
+	}
+	if _, err := send(0, strings.NewReader(body[:200])); err != nil {
+		t.Fatalf("first part: %v", err)
+	}
+	if _, err := send(200, io.MultiReader(strings.NewReader(body[200:250]), iotest.ErrReader(io.ErrUnexpectedEOF))); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("cut part = %v; want the read error", err)
+	}
+	if outcome, err := send(200, strings.NewReader(body[200:])); err != nil || outcome.Kind != RemoteCompressed {
+		t.Errorf("the part again = %+v, %v; want it compressed", outcome, err)
 	}
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -52,9 +53,22 @@ func newCompression(options CompressionOptions, libraryDir string, media *os.Roo
 	})
 }
 
-// libraryFiles is the library root, creating files as plain writers.
+// newFileMode is what os.Create gives a file, before the umask.
+const newFileMode = 0o666
+
+// libraryFiles is the library root, opening files as plain writers.
 type libraryFiles struct{ *os.Root }
 
-func (files libraryFiles) Create(path string) (io.WriteCloser, error) {
-	return files.Root.Create(path)
+func (files libraryFiles) WriteFrom(path string, offset int64) (io.WriteCloser, error) {
+	file, err := files.OpenFile(path, os.O_CREATE|os.O_WRONLY, newFileMode)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Truncate(offset); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
 }

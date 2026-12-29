@@ -1,9 +1,9 @@
 const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]']
 const PLAIN_ORIGIN = /^https?:\/\/[A-Za-z0-9.:[\]-]+$/
 
-// A page opened through a public https address or on the server itself says nothing about how other machines reach it.
-export function reachableOrigin(page: Pick<Location, 'protocol' | 'hostname' | 'origin'>): string {
-  return page.protocol === 'http:' && !LOOPBACK_HOSTS.includes(page.hostname) ? page.origin : ''
+// A page opened on the server itself says nothing about how other machines reach it.
+export function reachableOrigin(page: Pick<Location, 'hostname' | 'origin'>): string {
+  return LOOPBACK_HOSTS.includes(page.hostname) ? '' : page.origin
 }
 
 export function workerCommand(address: string, token: string): string | undefined {

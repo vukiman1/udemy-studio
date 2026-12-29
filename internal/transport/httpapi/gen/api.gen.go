@@ -1312,8 +1312,14 @@ type UnreadableCatalog = Problem
 
 // SubmitCompressionResultParams defines parameters for SubmitCompressionResult.
 type SubmitCompressionResultParams struct {
-	// XContentSHA256 Hex SHA-256 of the body, to catch an upload damaged on the way
+	// XContentSHA256 Hex SHA-256 of the whole encode, to catch an upload damaged on the way
 	XContentSHA256 string `json:"X-Content-SHA256"`
+
+	// XUploadOffset Where the body starts in the encode, when it is sent in parts; the first part's is 0
+	XUploadOffset *int64 `json:"X-Upload-Offset,omitempty"`
+
+	// XUploadLength Size of the whole encode, when it is sent in parts; without it the body is all of it
+	XUploadLength *int64 `json:"X-Upload-Length,omitempty"`
 }
 
 // GetLectureCuesParams defines parameters for GetLectureCues.
@@ -1938,6 +1944,44 @@ func (siw *ServerInterfaceWrapper) SubmitCompressionResult(w http.ResponseWriter
 		err := fmt.Errorf("Header parameter X-Content-SHA256 is required, but not found")
 		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Content-SHA256", Err: err})
 		return
+	}
+
+	// ------------- Optional header parameter "X-Upload-Offset" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Upload-Offset")]; found {
+		var XUploadOffset int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Upload-Offset", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Upload-Offset", valueList[0], &XUploadOffset, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Upload-Offset", Err: err})
+			return
+		}
+
+		params.XUploadOffset = &XUploadOffset
+
+	}
+
+	// ------------- Optional header parameter "X-Upload-Length" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Upload-Length")]; found {
+		var XUploadLength int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Upload-Length", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Upload-Length", valueList[0], &XUploadLength, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Upload-Length", Err: err})
+			return
+		}
+
+		params.XUploadLength = &XUploadLength
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -4105,6 +4149,14 @@ func (response SubmitCompressionResult200JSONResponse) VisitSubmitCompressionRes
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type SubmitCompressionResult202Response struct {
+}
+
+func (response SubmitCompressionResult202Response) VisitSubmitCompressionResultResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
 }
 
 type SubmitCompressionResult400ApplicationProblemPlusJSONResponse struct {
