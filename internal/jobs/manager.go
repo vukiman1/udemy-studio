@@ -43,6 +43,7 @@ type Deps struct {
 	// OnFinished runs for every job that ends of its own accord, but not for one cut short by the server stopping.
 	OnFinished    func(ctx context.Context, job Job)
 	ClassifyError func(err error) ErrorKind
+	StartGate     sync.Locker
 }
 
 type Manager struct {
@@ -56,6 +57,9 @@ type Manager struct {
 }
 
 func NewManager(deps Deps) *Manager {
+	if deps.StartGate == nil {
+		deps.StartGate = &sync.Mutex{}
+	}
 	return &Manager{
 		deps:        deps,
 		wake:        make(chan struct{}, 1),
@@ -87,6 +91,8 @@ func (manager *Manager) Restore(ctx context.Context) error {
 }
 
 func (manager *Manager) Submit(ctx context.Context, request Request) (Job, error) {
+	manager.deps.StartGate.Lock()
+	defer manager.deps.StartGate.Unlock()
 	if err := request.validate(); err != nil {
 		return Job{}, err
 	}

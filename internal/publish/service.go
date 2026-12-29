@@ -46,6 +46,7 @@ type Deps struct {
 	LimitBytes int64
 	Now        func() time.Time
 	Logger     *slog.Logger
+	StartGate  sync.Locker
 }
 
 type Plan struct {
@@ -91,6 +92,9 @@ type Service struct {
 }
 
 func NewService(deps Deps) *Service {
+	if deps.StartGate == nil {
+		deps.StartGate = &sync.Mutex{}
+	}
 	return &Service{deps: deps, requests: make(chan pushRequest, 1)}
 }
 
@@ -108,6 +112,8 @@ func (service *Service) Published(ctx context.Context) (Index, bool, error) {
 }
 
 func (service *Service) Start(ctx context.Context, courseID string, chapters []string) (Run, error) {
+	service.deps.StartGate.Lock()
+	defer service.deps.StartGate.Unlock()
 	plan, bucket, err := service.plan(ctx, courseID)
 	if err != nil {
 		return Run{}, err
