@@ -48,5 +48,6 @@ export function TransferResult({ run, state }: TransferResultProps): ReactElemen
 
 function detail(run: ArchiveRun | PublishRun, state: FinishedState): string {
   if (state === 'failed') return run.failure ?? ''
-  return `${String(run.sentFiles)} sent · ${String(run.skippedFiles)} already there`
+  const verb = 'direction' in run && run.direction === 'download' ? 'downloaded' : 'sent'
+  return `${String(run.sentFiles)} ${verb} · ${String(run.skippedFiles)} already there`
 }

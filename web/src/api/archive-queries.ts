@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { apiClient } from './client'
 import { ApiRequestError, QUERY_KEYS } from './queries'
-import type { ArchivedCourse, ArchivePlan, ArchiveRun } from './types'
+import type { ArchivedCourse, ArchiveDirection, ArchivePlan, ArchiveRun } from './types'
 
 const ACTIVE_POLL_MS = 2000
 
@@ -30,7 +30,7 @@ export function useArchiveRuns(isEnabled: boolean): UseQueryResult<ArchiveRun[]>
       query.state.data?.some(isArchiving) === true ? ACTIVE_POLL_MS : false,
     queryFn: async () => {
       const { data, response } = await apiClient.GET('/api/archive/runs')
-      if (data === undefined) throw new ApiRequestError('load the uploads', response.status)
+      if (data === undefined) throw new ApiRequestError('load the Drive transfers', response.status)
       return data
     },
   })
@@ -53,10 +53,7 @@ export function useArchivePlan(courseId: string): UseQueryResult<ArchivePlan> {
   })
 }
 
-export async function startArchive(
-  courseId: string,
-  chapters: readonly string[],
-): Promise<ArchiveRun> {
+async function startArchive(courseId: string, chapters: readonly string[]): Promise<ArchiveRun> {
   const { data, error, response } = await apiClient.POST('/api/courses/{courseId}/archive', {
     params: { path: { courseId } },
     body: { chapters: [...chapters] },
@@ -66,10 +63,32 @@ export async function startArchive(
   return data
 }
 
+async function downloadFromArchive(
+  courseId: string,
+  chapters: readonly string[],
+): Promise<ArchiveRun> {
+  const { data, error, response } = await apiClient.POST(
+    '/api/courses/{courseId}/archive/download',
+    { params: { path: { courseId } }, body: { chapters: [...chapters] } },
+  )
+  if (data === undefined)
+    throw new ApiRequestError(`download ${courseId} from Drive`, response.status, error.detail)
+  return data
+}
+
+export function startTransfer(
+  courseId: string,
+  direction: ArchiveDirection,
+  chapters: readonly string[],
+): Promise<ArchiveRun> {
+  const start = direction === 'upload' ? startArchive : downloadFromArchive
+  return start(courseId, chapters)
+}
+
 export async function cancelArchive(courseId: string): Promise<void> {
   const { error, response } = await apiClient.DELETE('/api/courses/{courseId}/archive', {
     params: { path: { courseId } },
   })
   if (!response.ok)
-    throw new ApiRequestError('stop sending to Drive', response.status, error?.detail)
+    throw new ApiRequestError('stop the Drive transfer', response.status, error?.detail)
 }

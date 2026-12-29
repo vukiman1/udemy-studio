@@ -98,6 +98,8 @@ describe('publishStatus', () => {
 describe('archiveStatus', () => {
   const run: ArchiveRun = {
     courseId: 'course',
+    direction: 'upload',
+    finishedChapters: 0,
     state: 'running',
     totalFiles: 40,
     sentFiles: 10,
@@ -110,6 +112,9 @@ describe('archiveStatus', () => {
   it('tells a waiting course from one being sent', () => {
     expect(archiveStatus(run, undefined).label).toBe('Drive 42%')
     expect(archiveStatus({ ...run, state: 'queued', sentBytes: 0 }, undefined).label).toBe('Queued')
+    expect(archiveStatus({ ...run, direction: 'download' }, undefined).detail).toBe(
+      'Downloading 20/40 files',
+    )
   })
 
   it('asks for an update once an archived chapter changed, and stays red after a failure', () => {

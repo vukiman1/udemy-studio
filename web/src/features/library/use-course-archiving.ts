@@ -17,6 +17,18 @@ export function useCourseArchiving(
     .filter(isArchiving)
     .map((run) => run.courseId)
     .join()
+  const activeDownloads = (runs.data ?? [])
+    .filter((run) => isArchiving(run) && run.direction === 'download')
+    .map((run) => `${run.courseId}:${String(run.finishedChapters)}`)
+    .join()
+
+  useEffect(() => {
+    if (activeDownloads === '') return undefined
+    return () => {
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.courses })
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.courseDetails })
+    }
+  }, [activeDownloads, queryClient])
 
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.archivedCourses })
