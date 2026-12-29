@@ -7,9 +7,10 @@ const NO_CONTENT = 204
 const CONFLICT = 409
 const APPROVAL_POLL_MS = 2_000
 
-export function useGoogleAccount(): UseQueryResult<GoogleAccount> {
+export function useGoogleAccount(isEnabled = true): UseQueryResult<GoogleAccount> {
   return useQuery({
     queryKey: QUERY_KEYS.googleAccount,
+    enabled: isEnabled,
     refetchInterval: (query) => (query.state.data?.state === 'waiting' ? APPROVAL_POLL_MS : false),
     queryFn: async () => {
       const { data, response } = await apiClient.GET('/api/google')

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { CourseTools, PublishRun, TranslationRun } from '../../api/types'
-import { ToolState, compressionStatus, publishStatus, translationStatus } from './tool-state'
+import type { ArchiveRun, CourseTools, PublishRun, TranslationRun } from '../../api/types'
+import {
+  ToolState,
+  archiveStatus,
+  compressionStatus,
+  publishStatus,
+  translationStatus,
+} from './tool-state'
 
 function translationRun(state: TranslationRun['state'], failed = 0): TranslationRun {
   return {
@@ -86,5 +92,29 @@ describe('publishStatus', () => {
 
   it('shows a failed publish until it is retried', () => {
     expect(publishStatus(publishRun('failed'), false).state).toBe(ToolState.Failed)
+  })
+})
+
+describe('archiveStatus', () => {
+  const run: ArchiveRun = {
+    courseId: 'course',
+    state: 'running',
+    totalFiles: 40,
+    sentFiles: 10,
+    skippedFiles: 10,
+    totalBytes: 1000,
+    sentBytes: 420,
+  }
+  const archived = { courseId: 'course', archivedChapters: 15, totalChapters: 23, changed: true }
+
+  it('tells a waiting course from one being sent', () => {
+    expect(archiveStatus(run, undefined).label).toBe('Drive 42%')
+    expect(archiveStatus({ ...run, state: 'queued', sentBytes: 0 }, undefined).label).toBe('Queued')
+  })
+
+  it('asks for an update once an archived chapter changed, and stays red after a failure', () => {
+    expect(archiveStatus(undefined, archived).label).toBe('Update Drive')
+    expect(archiveStatus(undefined, { ...archived, changed: false }).label).toBe('Drive')
+    expect(archiveStatus({ ...run, state: 'failed' }, archived).state).toBe(ToolState.Failed)
   })
 })

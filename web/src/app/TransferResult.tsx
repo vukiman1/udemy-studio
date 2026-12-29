@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { CircleAlert, CircleCheck, CircleStop, type LucideIcon } from 'lucide-react'
-import type { PublishRun } from '../../api/types'
+import type { ArchiveRun, PublishRun } from '../api/types'
 
 type FinishedState = Exclude<PublishRun['state'], 'running'>
 
@@ -27,12 +27,12 @@ const RESULT_LOOKS: Readonly<Record<FinishedState, ResultLook>> = {
   },
 }
 
-interface PublishResultProps {
-  readonly run: PublishRun
+interface TransferResultProps {
+  readonly run: ArchiveRun | PublishRun
   readonly state: FinishedState
 }
 
-export function PublishResult({ run, state }: PublishResultProps): ReactElement {
+export function TransferResult({ run, state }: TransferResultProps): ReactElement {
   const look = RESULT_LOOKS[state]
   const Icon = look.icon
   return (
@@ -46,7 +46,7 @@ export function PublishResult({ run, state }: PublishResultProps): ReactElement 
   )
 }
 
-function detail(run: PublishRun, state: FinishedState): string {
+function detail(run: ArchiveRun | PublishRun, state: FinishedState): string {
   if (state === 'failed') return run.failure ?? ''
   return `${String(run.sentFiles)} sent · ${String(run.skippedFiles)} already there`
 }

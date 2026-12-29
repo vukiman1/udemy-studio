@@ -10,6 +10,7 @@ import { EmptyState } from '../../ui/EmptyState'
 import { CourseCard } from './CourseCard'
 import { PublishedCourseBanner } from './PublishedCourseBanner'
 import { RefreshLibraryButton } from './RefreshLibraryButton'
+import { useCourseArchiving } from './use-course-archiving'
 import { useCoursePublishing } from './use-course-publishing'
 
 const SKELETON_ROWS = ['first', 'second', 'third'] as const
@@ -20,6 +21,7 @@ export function LibraryPage(): ReactElement {
   const isCloudCopy = useIsCloudCopy()
   const tools = useCourseTools(isLibraryCopy)
   const publishing = useCoursePublishing(isLibraryCopy)
+  const archiveOf = useCourseArchiving(isLibraryCopy)
 
   return (
     <main className="grid gap-7 px-5 py-8 md:px-10 md:py-10">
@@ -63,6 +65,7 @@ export function LibraryPage(): ReactElement {
                     course={course}
                     tools={tools.data?.find((entry) => entry.courseId === course.id)}
                     publish={publishing.of(course.id)}
+                    archive={archiveOf(course.id)}
                   />
                 </li>
               ))}
