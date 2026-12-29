@@ -78,13 +78,17 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET "+coversPrefix+"{courseId}", files.serveCover)
 	mux.HandleFunc("GET "+thumbnailsPrefix+"{lectureId}/{fileName}", files.serveThumbnails)
 	mux.HandleFunc("GET "+jobEventsPath, jobEventStream{jobs: deps.Jobs}.serve)
+	if deps.Compression != nil {
+		mux.HandleFunc(compressionSource, files.serveCompressionSource(deps.Compression))
+		mux.HandleFunc("GET "+workerScriptPath, serveWorkerScript(deps.Version))
+	}
 
 	if deps.Frontend != nil {
 		mux.Handle("GET /", spaHandler(deps.Frontend))
 	}
-	var handler http.Handler = mux
+	handler := requireWorkerToken(deps.Compression, mux)
 	if deps.IsCloud {
-		handler = RejectLibraryOnlyRoutes(mux)
+		handler = RejectLibraryOnlyRoutes(handler)
 	}
 	return RejectForeignHosts(deps.PublicHosts, RejectCrossSiteWrites(handler))
 }

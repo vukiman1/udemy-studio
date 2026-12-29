@@ -2,6 +2,7 @@ package app
 
 import (
 	"database/sql"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -36,11 +37,24 @@ func newCompression(options CompressionOptions, libraryDir string, media *os.Roo
 		Catalog: catalog,
 		Prober:  tools,
 		Encoder: tools,
-		Files:   media,
+		Files:   libraryFiles{media},
 		Skips:   sqlite.NewCompressionSkipStore(database),
 		Savings: sqlite.NewCompressionSavingStore(database),
-		Logger:  logger,
+		Leases:  sqlite.NewCompressionLeaseStore(database),
+		History: sqlite.NewCompressionHistoryStore(database),
+		// Machines helping with encoding use the same comparison and the same ffmpeg options as the server.
+		Comparer:        tools,
+		Tokens:          sqlite.NewCompressionTokenStore(database),
+		EncodeArguments: ffmpeg.EncodeArguments(),
+		Logger:          logger,
 
 		StartGate: startGate,
 	})
+}
+
+// libraryFiles is the library root, creating files as plain writers.
+type libraryFiles struct{ *os.Root }
+
+func (files libraryFiles) Create(path string) (io.WriteCloser, error) {
+	return files.Root.Create(path)
 }

@@ -1,11 +1,17 @@
 package transcode
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
+	"path"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -36,7 +42,11 @@ type fakeVideos struct {
 	media    map[string]Media
 	encodeAs map[string]Media
 	blockOn  string
-	skips    map[string]Skip
+	// unblock lets the encode of blockOn go ahead; until it is closed that encode waits for a cancel.
+	unblock chan struct{}
+	skips   map[string]Skip
+	// ssim is what comparing frames of any encode with its original scores.
+	ssim     []float64
 	savings  []Saving
 	sumError error
 }
@@ -54,8 +64,11 @@ func (videos *fakeVideos) Probe(_ context.Context, path string) (Media, error) {
 
 func (videos *fakeVideos) Encode(ctx context.Context, source, target string, _ func(time.Duration)) error {
 	if source == videos.blockOn {
-		<-ctx.Done()
-		return ctx.Err()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-videos.unblock:
+		}
 	}
 	videos.mutex.Lock()
 	defer videos.mutex.Unlock()
@@ -92,6 +105,36 @@ func (videos *fakeVideos) Rename(oldPath, newPath string) error {
 	videos.media[newPath] = videos.media[oldPath]
 	delete(videos.media, oldPath)
 	return nil
+}
+
+// Create takes an upload; once closed, the file probes as the original's encode at the size written.
+func (videos *fakeVideos) Create(path string) (io.WriteCloser, error) {
+	return &fakeUpload{videos: videos, path: path}, nil
+}
+
+type fakeUpload struct {
+	videos *fakeVideos
+	path   string
+	bytes.Buffer
+}
+
+func (upload *fakeUpload) Close() error {
+	upload.videos.mutex.Lock()
+	defer upload.videos.mutex.Unlock()
+	original := path.Join(path.Dir(upload.path), strings.TrimSuffix(strings.TrimPrefix(path.Base(upload.path), "."), remoteSuffix))
+	encoded := upload.videos.encodeAs[original]
+	encoded.SizeBytes = int64(upload.Len())
+	upload.videos.media[upload.path] = encoded
+	return nil
+}
+
+func (videos *fakeVideos) CompareFrames(_ context.Context, _, _ string, at []time.Duration) ([]float64, error) {
+	videos.mutex.Lock()
+	defer videos.mutex.Unlock()
+	if len(at) != ssimSamples {
+		return nil, fmt.Errorf("compared %d frames, want %d", len(at), ssimSamples)
+	}
+	return slices.Clone(videos.ssim), nil
 }
 
 func (videos *fakeVideos) Remove(path string) error {
@@ -148,6 +191,94 @@ func (savings fakeSavings) totals(courseDir string) SizeTotals {
 	return totals
 }
 
+// fakeLeases keeps leases in memory with the same rules as the SQLite store.
+type fakeLeases struct {
+	mutex   sync.Mutex
+	held    map[string]Lease
+	history []HistoryEntry
+}
+
+func newFakeLeases() *fakeLeases { return &fakeLeases{held: map[string]Lease{}} }
+
+func (leases *fakeLeases) Acquire(_ context.Context, lease Lease, now time.Time) (Lease, bool, error) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	if holder, ok := leases.held[lease.Path]; ok && holder.ClaimID != lease.ClaimID && holder.ExpiresAt.After(now) {
+		return holder, false, nil
+	}
+	leases.held[lease.Path] = lease
+	return lease, true, nil
+}
+
+func (leases *fakeLeases) Renew(_ context.Context, path, claimID string, expiresAt, now time.Time) (bool, error) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	holder, ok := leases.held[path]
+	if !ok || holder.ClaimID != claimID || !holder.ExpiresAt.After(now) {
+		return false, nil
+	}
+	holder.ExpiresAt = expiresAt
+	leases.held[path] = holder
+	return true, nil
+}
+
+func (leases *fakeLeases) RenewClaim(_ context.Context, claimID string, expiresAt, now time.Time) (int, error) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	renewed := 0
+	for path, holder := range leases.held {
+		if holder.ClaimID == claimID && holder.ExpiresAt.After(now) {
+			holder.ExpiresAt = expiresAt
+			leases.held[path] = holder
+			renewed++
+		}
+	}
+	return renewed, nil
+}
+
+func (leases *fakeLeases) Find(_ context.Context, path string) (Lease, bool, error) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	lease, ok := leases.held[path]
+	return lease, ok, nil
+}
+
+func (leases *fakeLeases) Release(_ context.Context, path, claimID string) error {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	if holder, ok := leases.held[path]; ok && holder.ClaimID == claimID {
+		delete(leases.held, path)
+	}
+	return nil
+}
+
+func (leases *fakeLeases) ReleaseClaim(_ context.Context, claimID string) error {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	maps.DeleteFunc(leases.held, func(_ string, lease Lease) bool { return lease.ClaimID == claimID })
+	return nil
+}
+
+func (leases *fakeLeases) Record(_ context.Context, entry HistoryEntry) error {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	leases.history = append(leases.history, entry)
+	return nil
+}
+
+// give hands a video to another claim, as when a machine helping the server leased it.
+func (leases *fakeLeases) give(path, claimID, worker string) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	leases.held[path] = Lease{Path: path, ClaimID: claimID, Worker: worker, ExpiresAt: time.Now().Add(time.Hour)}
+}
+
+func (leases *fakeLeases) snapshot() (map[string]Lease, []HistoryEntry) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	return maps.Clone(leases.held), slices.Clone(leases.history)
+}
+
 func (videos *fakeVideos) snapshot() map[string]Media {
 	videos.mutex.Lock()
 	defer videos.mutex.Unlock()
@@ -169,11 +300,37 @@ func newFakeVideos() *fakeVideos {
 			drifts:  {Codec: HEVCCodec, Duration: minute + 2*time.Second, SizeBytes: 400},
 			grows:   {Codec: HEVCCodec, Duration: minute, SizeBytes: 300},
 		},
-		skips: map[string]Skip{},
+		skips:   map[string]Skip{},
+		unblock: make(chan struct{}),
+		ssim:    slices.Repeat([]float64{0.99}, ssimSamples),
 	}
 }
 
+// fakeTokens keeps the worker token's hash in memory.
+type fakeTokens struct {
+	mutex sync.Mutex
+	hash  string
+}
+
+func (tokens *fakeTokens) WorkerTokenHash(context.Context) (string, bool, error) {
+	tokens.mutex.Lock()
+	defer tokens.mutex.Unlock()
+	return tokens.hash, tokens.hash != "", nil
+}
+
+func (tokens *fakeTokens) SaveWorkerTokenHash(_ context.Context, hash string) error {
+	tokens.mutex.Lock()
+	defer tokens.mutex.Unlock()
+	tokens.hash = hash
+	return nil
+}
+
 func startService(t *testing.T, videos *fakeVideos, extraVideos ...string) (*Service, string) {
+	t.Helper()
+	return startServiceWithLeases(t, videos, newFakeLeases(), extraVideos...)
+}
+
+func startServiceWithLeases(t *testing.T, videos *fakeVideos, leases *fakeLeases, extraVideos ...string) (*Service, string) {
 	t.Helper()
 	files := fstest.MapFS{}
 	for _, path := range append([]string{shrinks, drifts, alreadyH265, grows, unfinished, mpeg4}, extraVideos...) {
@@ -183,7 +340,13 @@ func startService(t *testing.T, videos *fakeVideos, extraVideos ...string) (*Ser
 	if err != nil {
 		t.Fatalf("NewCatalog: %v", err)
 	}
-	service := NewService(Deps{Catalog: catalog, Prober: videos, Encoder: videos, Files: videos, Skips: videos, Savings: fakeSavings{videos}, Logger: slog.New(slog.DiscardHandler)})
+	service := NewService(Deps{
+		Catalog: catalog, Prober: videos, Encoder: videos, Files: videos, Skips: videos, Savings: fakeSavings{videos},
+		Leases: leases, History: leases, Comparer: videos, Tokens: &fakeTokens{}, EncodeArguments: []string{"-c:v", "libx265"},
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	service.renewEvery = waitStep
+	service.retryEvery = waitStep
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -367,5 +530,114 @@ func TestAFailingSavingsStoreOnlyDropsTheEstimate(t *testing.T) {
 	service, courseID := startService(t, videos)
 	if plan, err := service.Plan(t.Context(), courseID); err != nil || plan.ShareAfter != 0 || len(plan.Candidates) != 3 {
 		t.Errorf("plan = %+v, %v; want the candidates without an estimate", plan, err)
+	}
+}
+
+func TestAVideoAnotherMachineLeasedIsLeftToItUntilItsLeaseEnds(t *testing.T) {
+	videos := newFakeVideos()
+	leases := newFakeLeases()
+	leases.give(shrinks, "claim-1", "mac-mini")
+	service, courseID := startServiceWithLeases(t, videos, leases)
+	if _, err := service.Start(t.Context(), courseID, []string{introChapter}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	for deadline := time.Now().Add(waitLimit); time.Now().Before(deadline); time.Sleep(waitStep) {
+		if run, _ := service.Status(courseID); run.Finished == 2 {
+			break
+		}
+	}
+	if run, _ := service.Status(courseID); run.State != StateRunning || run.Finished != 2 {
+		t.Fatalf("run while mac-mini holds %s = %+v; want it waiting on that video", shrinks, run)
+	}
+	if files := videos.snapshot(); files[shrinks].Codec != h264Codec {
+		t.Errorf("the server encoded %s while mac-mini held it", shrinks)
+	}
+
+	if err := leases.Release(t.Context(), shrinks, "claim-1"); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	run := waitFor(t, service, courseID, StateDone)
+	if files := videos.snapshot(); files[shrinks].Codec != HEVCCodec || run.Finished != 3 || run.BytesAfter != 400 {
+		t.Errorf("library = %+v, run = %+v; want the server to encode the video mac-mini let go", files[shrinks], run)
+	}
+}
+
+func TestEachServerEncodeIsRecordedAndItsLeaseReleased(t *testing.T) {
+	videos := newFakeVideos()
+	leases := newFakeLeases()
+	service, courseID := startServiceWithLeases(t, videos, leases)
+	if _, err := service.Start(t.Context(), courseID, []string{introChapter}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitFor(t, service, courseID, StateDone)
+
+	held, history := leases.snapshot()
+	if len(held) != 0 {
+		t.Errorf("leases after the run = %+v; want none left", held)
+	}
+	if len(history) != 1 || history[0].Path != shrinks || history[0].Worker != ServerWorker ||
+		history[0].BytesBefore != 1000 || history[0].BytesAfter != 400 || history[0].FinishedAt.IsZero() {
+		t.Errorf("history = %+v; want the one replaced video, by the server", history)
+	}
+}
+
+func TestLeasesLeftByAnEarlierRunOfTheServerAreFreedAtStart(t *testing.T) {
+	videos := newFakeVideos()
+	leases := newFakeLeases()
+	leases.give(shrinks, serverClaim, ServerWorker)
+	service, courseID := startServiceWithLeases(t, videos, leases)
+	if _, err := service.Start(t.Context(), courseID, []string{introChapter}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitFor(t, service, courseID, StateDone)
+
+	if files := videos.snapshot(); files[shrinks].Codec != HEVCCodec {
+		t.Errorf("%s = %+v; want it compressed despite the stale lease", shrinks, files[shrinks])
+	}
+}
+
+func TestLosingTheLeaseStopsTheEncodeAndKeepsTheOriginal(t *testing.T) {
+	videos := newFakeVideos()
+	videos.blockOn = shrinks
+	leases := newFakeLeases()
+	service, courseID := startServiceWithLeases(t, videos, leases)
+	if _, err := service.Start(t.Context(), courseID, []string{introChapter}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	for deadline := time.Now().Add(waitLimit); time.Now().Before(deadline); time.Sleep(waitStep) {
+		if held, _ := leases.snapshot(); held[shrinks].ClaimID == serverClaim {
+			break
+		}
+	}
+	leases.give(shrinks, "claim-1", "mac-mini")
+	run := waitFor(t, service, courseID, StateDone)
+
+	failed := slices.IndexFunc(run.Failed, func(outcome Outcome) bool { return outcome.Path == shrinks })
+	if failed < 0 || run.Failed[failed].Reason != errLeaseLost.Error() {
+		t.Errorf("run = %+v; want %s failed for losing its lease", run, shrinks)
+	}
+	if files := videos.snapshot(); files[shrinks].Codec != h264Codec || len(files) != 5 {
+		t.Errorf("library = %+v; want the original kept and no leftovers", files)
+	}
+	if held, _ := leases.snapshot(); held[shrinks].ClaimID != "claim-1" {
+		t.Errorf("leases = %+v; want mac-mini's lease kept", held)
+	}
+}
+
+func TestAnEncodeAtAnotherFrameSizeIsNotKept(t *testing.T) {
+	videos := newFakeVideos()
+	videos.media[shrinks] = Media{Codec: h264Codec, Duration: time.Minute, SizeBytes: 1000, Width: 1920, Height: 1080}
+	videos.encodeAs[shrinks] = Media{Codec: HEVCCodec, Duration: time.Minute, SizeBytes: 400, Width: 1280, Height: 720}
+	service, courseID := startService(t, videos)
+	if _, err := service.Start(t.Context(), courseID, []string{introChapter}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	run := waitFor(t, service, courseID, StateDone)
+
+	skipped := slices.IndexFunc(run.Skipped, func(outcome Outcome) bool {
+		return outcome.Path == shrinks && outcome.Reason == "encoded at 1280x720, not 1920x1080"
+	})
+	if files := videos.snapshot(); files[shrinks].Codec != h264Codec || skipped < 0 {
+		t.Errorf("library = %+v, run = %+v; want the 720p encode refused", files[shrinks], run)
 	}
 }

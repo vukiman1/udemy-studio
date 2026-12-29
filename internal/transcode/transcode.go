@@ -4,6 +4,7 @@ package transcode
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"time"
 )
@@ -23,6 +24,9 @@ type Media struct {
 	Codec     string
 	Duration  time.Duration
 	SizeBytes int64
+	// Width and Height are the video's frame size in pixels.
+	Width  int
+	Height int
 }
 
 type Prober interface {
@@ -38,6 +42,7 @@ type Encoder interface {
 // Files changes the library; *os.Root satisfies it.
 type Files interface {
 	Stat(path string) (fs.FileInfo, error)
+	Create(path string) (io.WriteCloser, error)
 	Rename(oldPath, newPath string) error
 	Remove(path string) error
 }
@@ -62,6 +67,7 @@ type SkipStore interface {
 }
 
 type Candidate struct {
+	LectureID    string
 	LectureTitle string
 	Path         string
 	Media        Media

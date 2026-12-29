@@ -42,6 +42,7 @@ export const QUERY_KEYS = {
   history: ['history'],
   notes: (lectureId: string) => ['notes', lectureId],
   compressionPlan: (courseId: string) => ['compression-plan', courseId],
+  compressionWorkers: ['compression-workers'],
   aiProviders: ['ai-providers'],
   aiSettings: ['ai-settings'],
   storageSettings: ['storage-settings'],

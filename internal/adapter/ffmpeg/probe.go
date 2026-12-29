@@ -22,6 +22,8 @@ type Tools struct {
 type probeOutput struct {
 	Streams []struct {
 		CodecName string `json:"codec_name"`
+		Width     int    `json:"width"`
+		Height    int    `json:"height"`
 	} `json:"streams"`
 	Format struct {
 		Duration string `json:"duration"`
@@ -32,11 +34,16 @@ type probeOutput struct {
 func (tools Tools) Probe(ctx context.Context, path string) (transcode.Media, error) {
 	output, err := exec.CommandContext(ctx, tools.FFprobe, //nolint:gosec // reason: the binary is operator configuration and the path comes from the library scan
 		"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=codec_name:format=duration,size",
+		"-show_entries", "stream=codec_name,width,height:format=duration,size",
 		"-of", "json", tools.absolute(path)).Output()
 	if err != nil {
 		return transcode.Media{}, fmt.Errorf("ffprobe %s: %w", path, err)
 	}
+	return parseProbe(path, output)
+}
+
+// parseProbe reads ffprobe's JSON for the first video stream and the container.
+func parseProbe(path string, output []byte) (transcode.Media, error) {
 	var probed probeOutput
 	if err := json.Unmarshal(output, &probed); err != nil {
 		return transcode.Media{}, fmt.Errorf("read ffprobe output for %s: %w", path, err)
@@ -56,6 +63,8 @@ func (tools Tools) Probe(ctx context.Context, path string) (transcode.Media, err
 		Codec:     probed.Streams[0].CodecName,
 		Duration:  time.Duration(seconds * float64(time.Second)),
 		SizeBytes: size,
+		Width:     probed.Streams[0].Width,
+		Height:    probed.Streams[0].Height,
 	}, nil
 }
 
