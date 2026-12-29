@@ -769,6 +769,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compression/workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The machines that asked to help with compression since the server started */
+        get: operations["listCompressionWorkers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compression/worker.sh": {
         parameters: {
             query?: never;
@@ -1351,6 +1368,32 @@ export interface components {
             name: string;
             os?: string;
             cores?: number;
+        };
+        CompressionWorkers: {
+            /** @description Whether a worker token was made, without which no machine may help */
+            isEnabled: boolean;
+            workers: components["schemas"]["CompressionWorkerStatus"][];
+        };
+        CompressionWorkerStatus: {
+            name: string;
+            /** @description False once the machine was silent for as long as a lease lasts */
+            isOnline: boolean;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** @description Videos it settled since the server started */
+            finished: number;
+            videos: components["schemas"]["CompressionWorkerVideo"][];
+        };
+        CompressionWorkerVideo: {
+            courseId: string;
+            chapter: string;
+            lectureTitle: string;
+            /** @enum {string} */
+            state: "waiting" | "downloading" | "encoding" | "uploading";
+            /** Format: double */
+            encodedSeconds: number;
+            /** Format: double */
+            lengthSeconds: number;
         };
         CompressionClaimRequest: {
             worker: components["schemas"]["CompressionWorker"];
@@ -3344,6 +3387,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompressionWorkerToken"];
+                };
+            };
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    listCompressionWorkers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machines and what each is working on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionWorkers"];
                 };
             };
             503: components["responses"]["CompressionUnavailable"];

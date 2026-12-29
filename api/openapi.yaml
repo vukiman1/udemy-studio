@@ -983,6 +983,20 @@ paths:
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
+  /api/compression/workers:
+    get:
+      operationId: listCompressionWorkers
+      summary: The machines that asked to help with compression since the server started
+      responses:
+        "200":
+          description: The machines and what each is working on
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionWorkers"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
   /api/compression/worker.sh:
     get:
       tags: [raw]
@@ -1985,6 +1999,58 @@ components:
           type: string
         cores:
           type: integer
+
+    CompressionWorkers:
+      type: object
+      required: [isEnabled, workers]
+      properties:
+        isEnabled:
+          type: boolean
+          description: Whether a worker token was made, without which no machine may help
+        workers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompressionWorkerStatus"
+
+    CompressionWorkerStatus:
+      type: object
+      required: [name, isOnline, lastSeenAt, finished, videos]
+      properties:
+        name:
+          type: string
+        isOnline:
+          type: boolean
+          description: False once the machine was silent for as long as a lease lasts
+        lastSeenAt:
+          type: string
+          format: date-time
+        finished:
+          type: integer
+          description: Videos it settled since the server started
+        videos:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompressionWorkerVideo"
+
+    CompressionWorkerVideo:
+      type: object
+      required: [courseId, chapter, lectureTitle, state, encodedSeconds, lengthSeconds]
+      properties:
+        courseId:
+          type: string
+        chapter:
+          type: string
+        lectureTitle:
+          type: string
+        state:
+          type: string
+          enum: [waiting, downloading, encoding, uploading]
+        encodedSeconds:
+          type: number
+          format: double
+        lengthSeconds:
+          type: number
+          format: double
 
     CompressionClaimRequest:
       type: object

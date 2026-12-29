@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/vukiman1/udemy-studio/internal/transcode"
 	"github.com/vukiman1/udemy-studio/internal/transport/httpapi/gen"
@@ -82,6 +83,31 @@ func (server apiServer) CreateCompressionWorkerToken(ctx context.Context, _ gen.
 	return gen.CreateCompressionWorkerToken201JSONResponse{Token: token}, nil
 }
 
+func (server apiServer) ListCompressionWorkers(ctx context.Context, _ gen.ListCompressionWorkersRequestObject) (gen.ListCompressionWorkersResponseObject, error) {
+	if server.deps.Compression == nil {
+		return gen.ListCompressionWorkers503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
+	}
+	statuses, isEnabled, err := server.deps.Compression.Workers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	workers := make([]gen.CompressionWorkerStatus, len(statuses))
+	for position, status := range statuses {
+		videos := make([]gen.CompressionWorkerVideo, len(status.Videos))
+		for index, video := range status.Videos {
+			videos[index] = gen.CompressionWorkerVideo{
+				CourseId: video.CourseID, Chapter: video.Chapter, LectureTitle: video.LectureTitle,
+				State:          gen.CompressionWorkerVideoState(video.State),
+				EncodedSeconds: video.Encoded.Seconds(), LengthSeconds: video.Length.Seconds(),
+			}
+		}
+		workers[position] = gen.CompressionWorkerStatus{
+			Name: status.Name, IsOnline: status.IsOnline, LastSeenAt: status.LastSeen, Finished: status.Finished, Videos: videos,
+		}
+	}
+	return gen.ListCompressionWorkers200JSONResponse{IsEnabled: isEnabled, Workers: workers}, nil
+}
+
 func (server apiServer) ClaimCompressionVideos(ctx context.Context, request gen.ClaimCompressionVideosRequestObject) (gen.ClaimCompressionVideosResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.ClaimCompressionVideos404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
@@ -128,7 +154,14 @@ func (server apiServer) HeartbeatCompressionClaim(ctx context.Context, request g
 	if server.deps.Compression == nil {
 		return gen.HeartbeatCompressionClaim404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
 	}
-	err := server.deps.Compression.Heartbeat(ctx, request.ClaimId)
+	progress := make([]transcode.VideoProgress, len(request.Body.Videos))
+	for position, video := range request.Body.Videos {
+		progress[position] = transcode.VideoProgress{LectureID: video.Id, State: transcode.VideoState(video.State)}
+		if video.EncodedSeconds != nil {
+			progress[position].Encoded = time.Duration(*video.EncodedSeconds * float64(time.Second))
+		}
+	}
+	err := server.deps.Compression.Heartbeat(ctx, request.ClaimId, progress)
 	if errors.Is(err, transcode.ErrClaimGone) {
 		return gen.HeartbeatCompressionClaim409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
 	}

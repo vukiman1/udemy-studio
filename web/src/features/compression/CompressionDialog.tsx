@@ -10,6 +10,7 @@ import { Button, ButtonVariant } from '../../ui/Button'
 import { CompressionPlanSummary } from './CompressionPlanSummary'
 import { CompressionProgress } from './CompressionProgress'
 import { CompressionResult } from './CompressionResult'
+import { HelpingMachines } from './HelpingMachines'
 
 interface CompressionDialogProps {
   readonly courseId: string
@@ -49,6 +50,7 @@ export function CompressionDialog({
         <>
           <DialogBody>
             <CompressionProgress run={run} />
+            <HelpingMachines />
             {errorNote}
           </DialogBody>
           <DialogFooter>

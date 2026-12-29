@@ -126,6 +126,8 @@ Chạy bằng:
 curl -fsS http://homeserver:8765/api/compression/worker.sh | bash -s -- --token <TOKEN>
 ```
 
+App chỉ nhận `localhost`, địa chỉ IP và các tên trong `UDEMY_STUDIO_PUBLIC_HOST` (server hiện có `homeserver`); tên khác bị trả 403.
+
 Chạy lệnh một lần là script làm liên tục cho tới khi hết việc hoặc bị Ctrl+C:
 
 ```
@@ -152,7 +154,7 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 
 ### 3.6 Giao diện
 
-Thêm mục **"Máy nén phụ"** trên trang Nén:
+Mục **"Helping machines"** nằm trong hộp thoại Compress khi khoá đang nén. Đã có: tạo token kèm lệnh, danh sách máy và video đang làm. Chưa có: tốc độ của từng máy và chế độ chờ duyệt.
 
 - Tạo hoặc đổi token. Token chỉ hiện một lần; server chỉ lưu bản băm SHA-256 trong bảng settings. Hiện kèm lệnh ở 3.5, có nút sao chép.
 - Danh sách máy: tên, lần cuối liên lạc, video đang làm, tốc độ, số video đã xong.

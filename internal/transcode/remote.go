@@ -118,10 +118,12 @@ func (service *Service) Claim(ctx context.Context, worker Worker, maxVideos int)
 					SizeBytes: candidate.Media.SizeBytes, Duration: candidate.Media.Duration,
 				})
 			}
+			service.sawWorker(worker, courseID, claim)
 			service.deps.Logger.Info("videos leased to another machine", "worker", worker.Name, "claim", claim.ID, "chapter", chapterOf(taken[0].Path), "videos", len(taken))
 			return claim, true, nil
 		}
 	}
+	service.sawWorker(worker, "", Claim{})
 	return Claim{}, false, nil
 }
 
@@ -170,8 +172,8 @@ func (service *Service) leaseFromEnd(ctx context.Context, claimID, workerName st
 	return taken, nil
 }
 
-// Heartbeat keeps a machine's claim on its videos for another lease period.
-func (service *Service) Heartbeat(ctx context.Context, claimID string) error {
+// Heartbeat keeps a machine's claim on its videos for another lease period and notes how far it is.
+func (service *Service) Heartbeat(ctx context.Context, claimID string, progress []VideoProgress) error {
 	now := service.now()
 	held, err := service.deps.Leases.RenewClaim(ctx, claimID, now.Add(leaseDuration), now)
 	if err != nil {
@@ -180,6 +182,7 @@ func (service *Service) Heartbeat(ctx context.Context, claimID string) error {
 	if held == 0 {
 		return ErrClaimGone
 	}
+	service.noteProgress(claimID, progress)
 	return nil
 }
 
@@ -209,6 +212,7 @@ func (service *Service) ReleaseClaim(ctx context.Context, claimID string) error 
 	if err := service.deps.Leases.ReleaseClaim(ctx, claimID); err != nil {
 		return err
 	}
+	service.updateWorker(claimID, func(status *WorkerStatus) { status.Videos = nil })
 	service.signalRemote()
 	return nil
 }
@@ -220,6 +224,7 @@ func (service *Service) ReportFailure(ctx context.Context, claimID, lectureID, r
 		return err
 	}
 	service.deps.Logger.Warn("another machine could not encode a video; encoding it here", "path", path, "claim", claimID, "reason", reason)
+	service.noteVideoDone(claimID, lectureID, false)
 	service.giveBack(ctx, path, claimID)
 	return nil
 }
@@ -305,6 +310,7 @@ func (service *Service) AcceptResult(ctx context.Context, claimID, lectureID str
 		}
 	}
 	service.deps.Logger.Info("another machine's encode received", "path", path, "worker", lease.Worker, "outcome", outcome.Kind, "reason", outcome.Reason, "ssim_min", ssimMin)
+	service.noteVideoDone(claimID, lectureID, outcome.Kind != RemoteFailed)
 	switch outcome.Kind {
 	case RemoteCompressed:
 		size := service.sizeAfter(path)

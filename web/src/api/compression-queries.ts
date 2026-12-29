@@ -1,7 +1,9 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { apiClient } from './client'
 import { ApiRequestError, QUERY_KEYS } from './queries'
-import type { CompressionPlan, CompressionRun } from './types'
+import type { CompressionPlan, CompressionRun, CompressionWorkers } from './types'
+
+const WORKERS_POLL_MS = 5_000
 
 export function isCompressing(run: CompressionRun | undefined): boolean {
   return run?.state === 'queued' || run?.state === 'running'
@@ -44,4 +46,24 @@ export async function cancelCompression(courseId: string): Promise<void> {
   })
   if (!response.ok)
     throw new ApiRequestError(`cancel compression of ${courseId}`, response.status, error?.detail)
+}
+
+export function useCompressionWorkers(): UseQueryResult<CompressionWorkers> {
+  return useQuery({
+    queryKey: QUERY_KEYS.compressionWorkers,
+    refetchInterval: WORKERS_POLL_MS,
+    queryFn: async () => {
+      const { data, error, response } = await apiClient.GET('/api/compression/workers')
+      if (data === undefined)
+        throw new ApiRequestError('list helping machines', response.status, error.detail)
+      return data
+    },
+  })
+}
+
+export async function createWorkerToken(): Promise<string> {
+  const { data, error, response } = await apiClient.POST('/api/compression/worker-token')
+  if (data === undefined)
+    throw new ApiRequestError('make a worker token', response.status, error.detail)
+  return data.token
 }

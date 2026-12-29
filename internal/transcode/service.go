@@ -53,6 +53,8 @@ type Service struct {
 	// other machines checks for leases they let expire; tests shorten both.
 	renewEvery time.Duration
 	retryEvery time.Duration
+	// workers are the machines that asked for work, by name.
+	workers map[string]*workerEntry
 }
 
 // courseWork is a queued or running course's plan and what has become of its videos.
@@ -71,7 +73,7 @@ func NewService(deps Deps) *Service {
 	return &Service{
 		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
 		cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), remoteDone: make(chan struct{}, 1),
-		renewEvery: leaseRenewal, retryEvery: leaseRetry,
+		renewEvery: leaseRenewal, retryEvery: leaseRetry, workers: map[string]*workerEntry{},
 	}
 }
 
