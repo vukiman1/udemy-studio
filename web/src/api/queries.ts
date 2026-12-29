@@ -45,6 +45,8 @@ export const QUERY_KEYS = {
   aiSettings: ['ai-settings'],
   storageSettings: ['storage-settings'],
   storageUsage: ['storage-settings', 'usage'],
+  googleAccount: ['google-account'],
+  googleUsage: ['google-account', 'usage'],
   server: ['server'],
   publishPlan: (courseId: string) => ['publish-plan', courseId],
   publishRun: ['publish-run'],
