@@ -26,6 +26,7 @@ const COMPRESS_LABEL = 'Compress'
 const PUBLISH_LABEL = 'Publish'
 const PUBLISHED_LABEL = 'Update R2'
 const ARCHIVE_LABEL = 'Drive'
+const DOWNLOAD_LABEL = 'Download'
 const UPDATE_ARCHIVE_LABEL = 'Update Drive'
 const PERCENT = 100
 
@@ -187,4 +188,11 @@ export function archiveStatus(
         ? 'Send to Google Drive'
         : `${String(archived.archivedChapters)}/${String(archived.totalChapters)} chapters on Drive`,
   }
+}
+
+export function onDriveStatus(run: ArchiveRun | undefined): ToolStatus {
+  const status = archiveStatus(run, undefined)
+  if (status.state === ToolState.Running) return status
+  const detail = status.state === ToolState.Failed ? status.detail : 'Download from Google Drive'
+  return { ...status, label: DOWNLOAD_LABEL, detail }
 }

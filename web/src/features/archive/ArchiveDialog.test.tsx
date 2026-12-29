@@ -59,7 +59,13 @@ function renderDialog(changes: Partial<ArchivePlan>, run?: ArchiveRun): QueryCli
     localFreeBytes: 1_000_000_000,
     ...changes,
   }
-  vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json(plan)))
+  vi.spyOn(globalThis, 'fetch').mockImplementation((request) =>
+    Promise.resolve(
+      Response.json(
+        urlOf(request).endsWith('/remove') ? { chapters: 1, freedBytes: 480_000_000 } : plan,
+      ),
+    ),
+  )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(QUERY_KEYS.archivedCourses, [])
   render(
@@ -68,6 +74,17 @@ function renderDialog(changes: Partial<ArchivePlan>, run?: ArchiveRun): QueryCli
     </QueryClientProvider>,
   )
   return client
+}
+
+function urlOf(request: RequestInfo | URL): string {
+  return request instanceof Request ? request.url : String(request)
+}
+
+function removalRequests(): string[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([request]) => urlOf(request))
+    .filter((url) => url.endsWith('/api/courses/c1/archive/remove'))
 }
 
 beforeEach(() => {
@@ -153,6 +170,50 @@ describe('ArchiveDialog', () => {
     renderDialog({ downloads: [AWAY], localFreeBytes: 100_000_000 })
     fireEvent.click(await screen.findByRole('checkbox', { name: /04 Caching/ }))
     expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled()
+  })
+
+  it('starts with every chapter picked when the course is only on Drive', async () => {
+    renderDialog({ chapters: [], downloads: [AWAY, BROKEN] })
+    expect(await screen.findByRole('checkbox', { name: /04 Caching/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /05 Security/ })).not.toBeChecked()
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+  })
+
+  it('removes only after a second click, and asks again when the choice changes', async () => {
+    const second: ArchiveChapter = { ...ARCHIVED, dir: '06 Queues' }
+    renderDialog({ chapters: [ARCHIVED, second] })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Remove' }))
+    expect(screen.getByRole('button', { name: 'Remove from this machine' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /02 Protocols/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from this machine' }))
+    expect(screen.getByRole('button', { name: 'Remove 2 chapters?' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from this machine' }))
+    expect(removalRequests()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 1 chapter?' }))
+    expect(await screen.findByText('Removed 1 chapter · 480 MB')).toBeInTheDocument()
+    expect(removalRequests()).toHaveLength(1)
+  })
+
+  it('does not take a double click for a confirmation', async () => {
+    renderDialog({ chapters: [ARCHIVED] })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /02 Protocols/ }))
+    const button = screen.getByRole('button', { name: 'Remove from this machine' })
+    fireEvent.click(button, { detail: 1 })
+    fireEvent.click(button, { detail: 2 })
+    expect(screen.getByRole('button', { name: 'Remove 1 chapter?' })).toBeEnabled()
+    expect(removalRequests()).toHaveLength(0)
+  })
+
+  it('cannot remove a chapter that changed or is not on Drive', async () => {
+    renderDialog({ chapters: [MISSING, ARCHIVED, CHANGED] })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Remove' }))
+    expect(screen.getByRole('checkbox', { name: /01 Introduction.*Not on Drive/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /03 HTTP.*Changed/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(1)
   })
 
   it('has the library badges reloaded once Drive has been read', async () => {

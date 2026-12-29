@@ -530,10 +530,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Courses of this library that are on Google Drive, as last seen; Google is not asked */
+        /** Courses that are on Google Drive, here or not, as last seen; Google is not asked */
         get: operations["listArchivedCourses"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archive/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read again which courses are on Google Drive */
+        post: operations["refreshArchive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -603,6 +620,23 @@ export interface paths {
         put?: never;
         /** Queue chosen chapters to come back from Google Drive; files already here are never replaced */
         post: operations["downloadCourseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete chosen chapters from this machine, only when they are intact on Google Drive */
+        post: operations["removeArchivedChapters"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1322,6 +1356,21 @@ export interface components {
             totalChapters: number;
             /** @description Whether an archived chapter differs from the files here */
             changed: boolean;
+            title: string;
+            /**
+             * Format: int64
+             * @description Size of the archived chapters on Google Drive
+             */
+            sizeBytes: number;
+            /** @description Archived chapters that this machine does not have */
+            awayChapters: number;
+            /** @description Whether this machine has any chapter of the course */
+            isHere: boolean;
+        };
+        ArchiveRemoval: {
+            chapters: number;
+            /** Format: int64 */
+            freedBytes: number;
         };
         ArchiveChapter: {
             dir: string;
@@ -2641,6 +2690,26 @@ export interface operations {
             };
         };
     };
+    refreshArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refreshed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
     listArchiveRuns: {
         parameters: {
             query?: never;
@@ -2761,6 +2830,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArchiveRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    removeArchivedChapters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRemoval"];
                 };
             };
             400: components["responses"]["BadRequest"];
