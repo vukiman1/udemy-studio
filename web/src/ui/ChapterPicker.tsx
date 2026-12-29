@@ -30,7 +30,7 @@ export function ChapterPicker({ chapters, selected, onChange }: ChapterPickerPro
       </legend>
       <ul className="m-0 grid max-h-64 [scrollbar-width:thin] list-none gap-1 overflow-y-auto rounded-xl bg-page p-1.5">
         {chapters.map((chapter) => (
-          <li key={chapter.dir}>
+          <li key={chapter.dir} className="min-w-0">
             <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-[13px] hover:bg-ink/5">
               <input
                 type="checkbox"

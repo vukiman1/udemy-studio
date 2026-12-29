@@ -12,10 +12,10 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/library"
 )
 
-func newLearningBackup(google *googleaccount.Service, database *sql.DB, catalog *library.Catalog, logger *slog.Logger) *learningbackup.Service {
+func newLearningBackup(google *googleaccount.Service, drive *googledrive.Files, database *sql.DB, catalog *library.Catalog, logger *slog.Logger) *learningbackup.Service {
 	return learningbackup.NewService(learningbackup.Deps{
 		Account:       google,
-		Vault:         googledrive.NewBackupVault(googledrive.GoogleEndpoints, google),
+		Vault:         googledrive.NewBackupVault(drive),
 		Learning:      sqlite.NewLearningStore(database),
 		Installations: sqlite.NewInstallationStore(database),
 		KeyRenames:    func() map[string]string { return catalog.Current().KeyRenames() },

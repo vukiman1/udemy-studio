@@ -2,6 +2,7 @@ package googledrive
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vukiman1/udemy-studio/internal/platform/secret"
@@ -19,13 +21,20 @@ const (
 	folderMimeType   = "application/vnd.google-apps.folder"
 	jsonMimeType     = "application/json"
 	metadataMimeType = "application/json; charset=UTF-8"
-	fileFields       = "id,appProperties,md5Checksum,modifiedTime"
+	fileFields       = "id,appProperties,md5Checksum,modifiedTime,size"
 	listFields       = "nextPageToken,files(" + fileFields + ")"
 	maxContentBytes  = 32 << 20
+	searchPageSize   = "1000"
+
+	rootFolderName = "Udemy Studio"
+	labelKey       = "udemyStudio"
+	rootLabel      = "root"
 )
 
 var (
 	errFileNotFound         = errors.New("no such file on Google Drive")
+	errIDInUse              = errors.New("a file with this id is already on Google Drive")
+	errNoFileID             = errors.New("no file id was given by Google Drive")
 	errForeignUploadAddress = errors.New("the upload address is not on the expected host")
 )
 
@@ -38,9 +47,11 @@ type file struct {
 	AppProperties map[string]string `json:"appProperties"`
 	MD5Checksum   string            `json:"md5Checksum"`
 	ModifiedTime  time.Time         `json:"modifiedTime"`
+	SizeBytes     int64             `json:"size,string"`
 }
 
 type metadata struct {
+	ID            string            `json:"id,omitempty"`
 	Name          string            `json:"name,omitempty"`
 	MimeType      string            `json:"mimeType,omitempty"`
 	Parents       []string          `json:"parents,omitempty"`
@@ -52,9 +63,11 @@ type call struct {
 	address string
 	header  http.Header
 	body    []byte
+	timeout time.Duration
 }
 
 type answer struct {
+	status int
 	header http.Header
 	body   []byte
 }
@@ -64,10 +77,13 @@ type Files struct {
 	uploadURL string
 	access    AccessTokens
 	http      *http.Client
+	wait      func(ctx context.Context, delay time.Duration) error
+
+	creatingRoot sync.Mutex
 }
 
 func NewFiles(endpoints Endpoints, access AccessTokens) *Files {
-	return &Files{driveURL: endpoints.Drive, uploadURL: endpoints.Upload, access: access, http: &http.Client{Timeout: requestTimeout}}
+	return &Files{driveURL: endpoints.Drive, uploadURL: endpoints.Upload, access: access, http: &http.Client{}, wait: waitWithJitter}
 }
 
 func (files *Files) search(ctx context.Context, properties map[string]string) ([]file, error) {
@@ -75,7 +91,7 @@ func (files *Files) search(ctx context.Context, properties map[string]string) ([
 	for key, value := range properties {
 		terms = append(terms, fmt.Sprintf("appProperties has { key='%s' and value='%s' }", key, value))
 	}
-	query := url.Values{"q": {strings.Join(terms, " and ")}, "fields": {listFields}, "orderBy": {"createdTime"}}
+	query := url.Values{"q": {strings.Join(terms, " and ")}, "fields": {listFields}, "orderBy": {"createdTime"}, "pageSize": {searchPageSize}}
 	var found []file
 	for {
 		var page struct {
@@ -94,56 +110,60 @@ func (files *Files) search(ctx context.Context, properties map[string]string) ([
 	}
 }
 
-func (files *Files) createFolder(ctx context.Context, described metadata) (file, error) {
+func (files *Files) rootFolder(ctx context.Context) (string, error) {
+	files.creatingRoot.Lock()
+	defer files.creatingRoot.Unlock()
+	found, err := files.search(ctx, map[string]string{labelKey: rootLabel})
+	if err != nil {
+		return "", err
+	}
+	if len(found) > 0 {
+		return found[0].ID, nil
+	}
+	return files.createFolder(ctx, metadata{Name: rootFolderName, AppProperties: map[string]string{labelKey: rootLabel}})
+}
+
+func (files *Files) newID(ctx context.Context) (string, error) {
+	var generated struct {
+		IDs []string `json:"ids"`
+	}
+	address := files.driveURL + "/files/generateIds?" + url.Values{"count": {"1"}}.Encode()
+	if err := files.doJSON(ctx, call{method: http.MethodGet, address: address}, &generated); err != nil {
+		return "", err
+	}
+	if len(generated.IDs) == 0 {
+		return "", errNoFileID
+	}
+	return generated.IDs[0], nil
+}
+
+func (files *Files) createFolder(ctx context.Context, described metadata) (string, error) {
+	err := files.retry(ctx, func() error {
+		var err error
+		described.ID, err = files.newID(ctx)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
 	described.MimeType = folderMimeType
 	body, err := json.Marshal(described)
 	if err != nil {
-		return file{}, fmt.Errorf("encode the Drive folder: %w", err)
+		return "", fmt.Errorf("encode the Drive folder: %w", err)
 	}
-	var created file
-	err = files.doJSON(ctx, call{
-		method:  http.MethodPost,
-		address: files.driveURL + "/files?" + url.Values{"fields": {fileFields}}.Encode(),
-		header:  http.Header{"Content-Type": {metadataMimeType}},
-		body:    body,
-	}, &created)
-	return created, err
-}
-
-func (files *Files) create(ctx context.Context, described metadata, content []byte) (file, error) {
-	return files.upload(ctx, http.MethodPost, files.uploadURL+"/files", described, content)
-}
-
-func (files *Files) update(ctx context.Context, id string, described metadata, content []byte) (file, error) {
-	return files.upload(ctx, http.MethodPatch, files.uploadURL+"/files/"+url.PathEscape(id), described, content)
-}
-
-func (files *Files) upload(ctx context.Context, method, address string, described metadata, content []byte) (file, error) {
-	body, err := json.Marshal(described)
-	if err != nil {
-		return file{}, fmt.Errorf("encode the Drive file: %w", err)
-	}
-	started, err := files.do(ctx, call{
-		method:  method,
-		address: address + "?" + url.Values{"uploadType": {"resumable"}, "fields": {fileFields}}.Encode(),
-		header:  http.Header{"Content-Type": {metadataMimeType}, "X-Upload-Content-Type": {jsonMimeType}},
-		body:    body,
+	err = files.retry(ctx, func() error {
+		_, err := files.do(ctx, call{
+			method:  http.MethodPost,
+			address: files.driveURL + "/files",
+			header:  http.Header{"Content-Type": {metadataMimeType}},
+			body:    body,
+		})
+		return err
 	})
-	if err != nil {
-		return file{}, err
+	if err != nil && !errors.Is(err, errIDInUse) {
+		return "", err
 	}
-	session := started.header.Get("Location")
-	if !isSameHost(session, files.uploadURL) {
-		return file{}, errForeignUploadAddress
-	}
-	var stored file
-	err = files.doJSON(ctx, call{
-		method:  http.MethodPut,
-		address: session,
-		header:  http.Header{"Content-Type": {jsonMimeType}},
-		body:    content,
-	}, &stored)
-	return stored, err
+	return described.ID, nil
 }
 
 func (files *Files) read(ctx context.Context, id string) ([]byte, error) {
@@ -174,7 +194,9 @@ func (files *Files) do(ctx context.Context, request call) (answer, error) {
 }
 
 func (files *Files) send(ctx context.Context, request call, access secret.Secret) (answer, error) {
-	outgoing, err := http.NewRequestWithContext(ctx, request.method, request.address, bytes.NewReader(request.body))
+	limited, cancel := context.WithTimeout(ctx, cmp.Or(request.timeout, requestTimeout))
+	defer cancel()
+	outgoing, err := http.NewRequestWithContext(limited, request.method, request.address, bytes.NewReader(request.body))
 	if err != nil {
 		return answer{}, fmt.Errorf("build a Drive request: %w", err)
 	}
@@ -183,6 +205,9 @@ func (files *Files) send(ctx context.Context, request call, access secret.Secret
 	}
 	outgoing.Header.Set("Authorization", "Bearer "+access.Reveal())
 	response, err := files.http.Do(outgoing)
+	if ctx.Err() != nil {
+		return answer{}, ctx.Err()
+	}
 	if err != nil {
 		return answer{}, unreachable(err)
 	}
@@ -193,10 +218,13 @@ func (files *Files) send(ctx context.Context, request call, access secret.Secret
 		return answer{}, unreachable(err)
 	case response.StatusCode == http.StatusNotFound:
 		return answer{}, errFileNotFound
+	case response.StatusCode == http.StatusConflict:
+		return answer{}, errIDInUse
+	case response.StatusCode == http.StatusPermanentRedirect:
 	case response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices:
 		return answer{}, nameDriveError(response.StatusCode, body)
 	}
-	return answer{header: response.Header, body: body}, nil
+	return answer{status: response.StatusCode, header: response.Header, body: body}, nil
 }
 
 func isSameHost(address, expected string) bool {

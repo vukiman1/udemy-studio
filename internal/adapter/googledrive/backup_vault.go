@@ -10,11 +10,8 @@ import (
 )
 
 const (
-	rootFolderName   = "Udemy Studio"
 	backupFolderName = "backup"
 
-	labelKey          = "udemyStudio"
-	rootLabel         = "root"
 	backupFolderLabel = "backups"
 	backupLabel       = "backup"
 
@@ -27,8 +24,8 @@ type BackupVault struct {
 	files *Files
 }
 
-func NewBackupVault(endpoints Endpoints, access AccessTokens) *BackupVault {
-	return &BackupVault{files: NewFiles(endpoints, access)}
+func NewBackupVault(files *Files) *BackupVault {
+	return &BackupVault{files: files}
 }
 
 func (vault *BackupVault) Find(ctx context.Context, installationID string) (learningbackup.Backup, bool, error) {
@@ -63,7 +60,7 @@ func (vault *BackupVault) Create(ctx context.Context, draft learningbackup.Draft
 	}
 	described := describe(draft)
 	described.Name, described.Parents = draft.InstallationID+".json", []string{folderID}
-	stored, err := vault.files.create(ctx, described, draft.Content)
+	stored, err := vault.files.create(ctx, described, jsonContent(draft.Content))
 	if err != nil {
 		return learningbackup.Backup{}, err
 	}
@@ -71,7 +68,7 @@ func (vault *BackupVault) Create(ctx context.Context, draft learningbackup.Draft
 }
 
 func (vault *BackupVault) Update(ctx context.Context, id string, draft learningbackup.Draft) (learningbackup.Backup, error) {
-	stored, err := vault.files.update(ctx, id, describe(draft), draft.Content)
+	stored, err := vault.files.update(ctx, id, describe(draft), jsonContent(draft.Content))
 	if err != nil {
 		return learningbackup.Backup{}, nameMissing(err)
 	}
@@ -91,28 +88,15 @@ func (vault *BackupVault) folder(ctx context.Context) (string, error) {
 	if len(found) > 0 {
 		return found[0].ID, nil
 	}
-	rootID, err := vault.root(ctx)
+	rootID, err := vault.files.rootFolder(ctx)
 	if err != nil {
 		return "", err
 	}
-	created, err := vault.files.createFolder(ctx, metadata{
+	return vault.files.createFolder(ctx, metadata{
 		Name:          backupFolderName,
 		Parents:       []string{rootID},
 		AppProperties: map[string]string{labelKey: backupFolderLabel},
 	})
-	return created.ID, err
-}
-
-func (vault *BackupVault) root(ctx context.Context) (string, error) {
-	found, err := vault.files.search(ctx, map[string]string{labelKey: rootLabel})
-	if err != nil {
-		return "", err
-	}
-	if len(found) > 0 {
-		return found[0].ID, nil
-	}
-	created, err := vault.files.createFolder(ctx, metadata{Name: rootFolderName, AppProperties: map[string]string{labelKey: rootLabel}})
-	return created.ID, err
 }
 
 func describe(draft learningbackup.Draft) metadata {
