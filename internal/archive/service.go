@@ -17,10 +17,10 @@ import (
 
 var (
 	ErrCourseNotFound     = errors.New("no such course")
-	ErrCourseBusy         = errors.New("the course cannot be sent to Drive now")
-	ErrAlreadyQueued      = errors.New("the course is already being sent to Drive")
-	ErrNotQueued          = errors.New("the course is not being sent to Drive")
-	ErrAccountChanged     = errors.New("the Google account changed while the course was being sent")
+	ErrCourseBusy         = errors.New("the course is busy")
+	ErrAlreadyQueued      = errors.New("the course is already on its way to or from Drive")
+	ErrNotQueued          = errors.New("the course is not on its way to or from Drive")
+	ErrAccountChanged     = errors.New("the Google account changed on the way")
 	ErrFileChanged        = errors.New("a file kept changing while it was being sent")
 	ErrUnfinishedDownload = errors.New("a file is not fully downloaded")
 	errNotReadable        = errors.New("the file cannot be read from any position")
@@ -36,18 +36,27 @@ const (
 	StateCancelled State = "cancelled"
 )
 
+type Direction string
+
+const (
+	DirectionUpload   Direction = "upload"
+	DirectionDownload Direction = "download"
+)
+
 func (state State) IsActive() bool { return state == StateQueued || state == StateRunning }
 
 type Run struct {
-	CourseID     string
-	State        State
-	TotalFiles   int
-	SentFiles    int
-	SkippedFiles int
-	TotalBytes   int64
-	SentBytes    int64
-	CurrentFile  string
-	Failure      string
+	CourseID         string
+	Direction        Direction
+	State            State
+	TotalFiles       int
+	SentFiles        int
+	SkippedFiles     int
+	TotalBytes       int64
+	SentBytes        int64
+	FinishedChapters int
+	CurrentFile      string
+	Failure          string
 }
 
 type Summary struct {
@@ -73,6 +82,7 @@ type Account interface {
 type Deps struct {
 	Catalog     *library.Catalog
 	Files       fs.FS
+	Local       Local
 	Vault       Vault
 	Store       Store
 	Account     Account
@@ -80,12 +90,17 @@ type Deps struct {
 	RetryDelays []time.Duration
 	Now         func() time.Time
 	Logger      *slog.Logger
+
+	LocalFreeBytes func() (int64, error)
+	AfterChapter   func(ctx context.Context) error
+	AfterDownload  func(ctx context.Context) error
 }
 
 type job struct {
 	run      Run
 	course   library.Course
 	chapters []string
+	restored []string
 	email    string
 	shelf    Shelf
 	cancel   context.CancelFunc
@@ -93,29 +108,28 @@ type job struct {
 
 type Service struct {
 	deps  Deps
-	wake  chan struct{}
+	wake  map[Direction]chan struct{}
 	mutex sync.Mutex
 	jobs  []*job
 }
 
 func NewService(deps Deps) *Service {
-	return &Service{deps: deps, wake: make(chan struct{}, 1)}
+	return &Service{deps: deps, wake: map[Direction]chan struct{}{
+		DirectionUpload:   make(chan struct{}, 1),
+		DirectionDownload: make(chan struct{}, 1),
+	}}
 }
 
 func (service *Service) Plan(ctx context.Context, courseID string) (Plan, error) {
-	course, err := service.course(courseID)
-	if err != nil {
-		return Plan{}, err
-	}
 	email, err := service.email(ctx)
 	if err != nil {
 		return Plan{}, err
 	}
-	found, err := service.survey(ctx, course)
+	found, err := service.survey(ctx, courseID)
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := service.remember(ctx, email, course.ID, found.catalog.Verified(found.stored)); err != nil {
+	if err := service.remember(ctx, email, courseID, found.catalog.Verified(found.stored)); err != nil {
 		return Plan{}, err
 	}
 	account, err := service.deps.Account.Usage(ctx)
@@ -123,6 +137,10 @@ func (service *Service) Plan(ctx context.Context, courseID string) (Plan, error)
 		return Plan{}, err
 	}
 	plan := found.plan()
+	plan.Downloads = found.downloadable()
+	if plan.LocalFreeBytes, err = service.localFreeBytes(); err != nil {
+		return Plan{}, err
+	}
 	if account.QuotaBytes != nil {
 		free := max(0, *account.QuotaBytes-account.UsedBytes)
 		plan.FreeBytes = &free
@@ -157,7 +175,7 @@ func (service *Service) Start(ctx context.Context, courseID string, chapters []s
 		return Run{}, googleaccount.ErrDriveFull
 	}
 	return service.enqueue(&job{
-		run:      Run{CourseID: courseID, State: StateQueued, TotalBytes: pending},
+		run:      Run{CourseID: courseID, Direction: DirectionUpload, State: StateQueued, TotalBytes: pending},
 		course:   course,
 		chapters: slices.Compact(slices.Sorted(slices.Values(chapters))),
 		email:    email,
@@ -206,8 +224,11 @@ func (service *Service) Archived(ctx context.Context) ([]Summary, error) {
 	var summaries []Summary
 	for _, catalog := range catalogs {
 		course, err := service.course(catalog.Course.ID)
-		if err != nil {
+		if errors.Is(err, ErrCourseNotFound) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		summary, err := service.summarize(ctx, course, catalog)
 		if err != nil {
@@ -221,24 +242,48 @@ func (service *Service) Archived(ctx context.Context) ([]Summary, error) {
 }
 
 func (service *Service) Run(ctx context.Context) error {
+	var lanes sync.WaitGroup
+	lanes.Go(func() { service.work(ctx, DirectionUpload, service.archive) })
+	lanes.Go(func() { service.work(ctx, DirectionDownload, service.download) })
+	lanes.Wait()
+	return nil
+}
+
+func (service *Service) work(ctx context.Context, direction Direction, transfer func(ctx context.Context, running *job) error) {
 	for ctx.Err() == nil {
-		if next, runCtx, found := service.next(ctx); found {
-			service.finish(runCtx, next, service.archiveThroughOutages(runCtx, next))
+		if next, runCtx, found := service.next(ctx, direction); found {
+			err := service.throughOutages(runCtx, next, transfer)
+			if len(next.restored) > 0 && ctx.Err() == nil {
+				err = errors.Join(err, service.refreshLibrary(ctx, next))
+			}
+			service.finish(runCtx, next, err)
 			next.cancel()
 			continue
 		}
 		select {
 		case <-ctx.Done():
-		case <-service.wake:
+		case <-service.wake[direction]:
 		}
 	}
-	return nil
+}
+
+func (service *Service) refreshLibrary(ctx context.Context, finished *job) error {
+	err := service.deps.AfterDownload(ctx)
+	if err != nil {
+		service.deps.Logger.Error("the library was not refreshed after a download", "course", finished.run.CourseID, "err", err)
+	}
+	return err
 }
 
 func (service *Service) course(courseID string) (library.Course, error) {
 	course, found := service.deps.Catalog.Current().Course(courseID)
 	if !found {
 		return library.Course{}, fmt.Errorf("%w: %s", ErrCourseNotFound, courseID)
+	}
+	if _, err := fs.Stat(service.deps.Files, course.Dir); errors.Is(err, fs.ErrNotExist) {
+		return library.Course{}, fmt.Errorf("%w: %s is gone from this machine", ErrCourseNotFound, course.Dir)
+	} else if err != nil {
+		return library.Course{}, fmt.Errorf("look for %s: %w", course.Dir, err)
 	}
 	return course, nil
 }
@@ -252,6 +297,17 @@ func (service *Service) email(ctx context.Context) (string, error) {
 		return "", googleaccount.ErrNotSignedIn
 	}
 	return view.Email, nil
+}
+
+func (service *Service) checkAccount(ctx context.Context, running *job) error {
+	email, err := service.email(ctx)
+	if err != nil {
+		return err
+	}
+	if email != running.email {
+		return ErrAccountChanged
+	}
+	return nil
 }
 
 func (service *Service) checkIdle(courseID string) error {
@@ -279,20 +335,20 @@ func (service *Service) enqueue(added *job) (Run, error) {
 	defer service.mutex.Unlock()
 	isSameCourse := func(known *job) bool { return known.run.CourseID == added.run.CourseID }
 	if index := slices.IndexFunc(service.jobs, isSameCourse); index >= 0 && service.jobs[index].run.State.IsActive() {
-		return Run{}, fmt.Errorf("%w: %s", ErrAlreadyQueued, added.course.Title)
+		return Run{}, ErrAlreadyQueued
 	}
 	service.jobs = append(slices.DeleteFunc(service.jobs, isSameCourse), added)
 	select {
-	case service.wake <- struct{}{}:
+	case service.wake[added.run.Direction] <- struct{}{}:
 	default:
 	}
 	return added.run, nil
 }
 
-func (service *Service) next(ctx context.Context) (*job, context.Context, bool) {
+func (service *Service) next(ctx context.Context, direction Direction) (*job, context.Context, bool) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	index := slices.IndexFunc(service.jobs, func(queued *job) bool { return queued.run.State == StateQueued })
+	index := slices.IndexFunc(service.jobs, func(queued *job) bool { return queued.run.State == StateQueued && queued.run.Direction == direction })
 	if index < 0 {
 		return nil, nil, false
 	}
@@ -312,7 +368,7 @@ func (service *Service) finish(ctx context.Context, finished *job, err error) {
 	case ctx.Err() != nil:
 		finished.run.State = StateCancelled
 	default:
-		service.deps.Logger.Error("sending a course to Drive failed", "course", finished.run.CourseID, "err", err)
+		service.deps.Logger.Error("a Drive transfer failed", "direction", finished.run.Direction, "course", finished.run.CourseID, "err", err)
 		finished.run.State, finished.run.Failure = StateFailed, err.Error()
 	}
 }

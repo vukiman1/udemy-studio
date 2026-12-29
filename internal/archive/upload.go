@@ -16,7 +16,6 @@ import (
 
 	"github.com/vukiman1/udemy-studio/internal/coursefiles"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
-	"github.com/vukiman1/udemy-studio/internal/library"
 )
 
 const (
@@ -30,10 +29,16 @@ type survey struct {
 	checksums map[string]Checksum
 	catalog   Catalog
 	stored    []StoredFile
+	here      map[string]bool
+	staged    map[string]int64
 }
 
 func (found survey) plan() Plan {
 	return Compare(found.files, found.checksums, found.catalog, found.stored)
+}
+
+func (found survey) downloadable() []DownloadChapter {
+	return Downloadable(found.catalog, found.stored, found.staged, func(chapter string) bool { return found.here[chapter] })
 }
 
 type sentFile struct {
@@ -41,12 +46,13 @@ type sentFile struct {
 	stored   StoredFile
 }
 
-func (service *Service) survey(ctx context.Context, course library.Course) (survey, error) {
-	files, checksums, err := service.local(ctx, course)
-	if err != nil {
+func (service *Service) survey(ctx context.Context, courseID string) (survey, error) {
+	course, err := service.course(courseID)
+	isHere := err == nil
+	if err != nil && !errors.Is(err, ErrCourseNotFound) {
 		return survey{}, err
 	}
-	described := CatalogCourse{ID: course.ID, Dir: course.Dir, Title: course.Title}
+	described := CatalogCourse{ID: courseID, Dir: course.Dir, Title: course.Title}
 	shelf, err := service.deps.Vault.Open(ctx, described)
 	if err != nil {
 		return survey{}, err
@@ -61,13 +67,29 @@ func (service *Service) survey(ctx context.Context, course library.Course) (surv
 			return survey{}, err
 		}
 	}
-	catalog.Course = described
-	return survey{shelf: shelf, files: files, checksums: checksums, catalog: catalog, stored: shelf.Files()}, nil
+	found := survey{shelf: shelf, catalog: catalog, stored: shelf.Files()}
+	switch {
+	case isHere:
+		found.catalog.Course = described
+		found.files, found.checksums, err = service.local(ctx, course)
+	case !isFound:
+		return survey{}, fmt.Errorf("%w: %s", ErrCourseNotFound, courseID)
+	default:
+		err = catalog.checkCourse(courseID)
+	}
+	if err != nil {
+		return survey{}, err
+	}
+	if found.here, err = chaptersHere(service.deps.Files, found.catalog.Course.Dir); err != nil {
+		return survey{}, err
+	}
+	found.staged, err = service.stagingOf(found.catalog).sizes()
+	return found, err
 }
 
-func (service *Service) archiveThroughOutages(ctx context.Context, running *job) error {
+func (service *Service) throughOutages(ctx context.Context, running *job, transfer func(ctx context.Context, running *job) error) error {
 	for _, delay := range service.deps.RetryDelays {
-		err := service.archive(ctx, running)
+		err := transfer(ctx, running)
 		if !errors.Is(err, googleaccount.ErrUnreachable) {
 			return err
 		}
@@ -78,14 +100,14 @@ func (service *Service) archiveThroughOutages(ctx context.Context, running *job)
 		case <-time.After(delay):
 		}
 	}
-	return service.archive(ctx, running)
+	return transfer(ctx, running)
 }
 
 func (service *Service) archive(ctx context.Context, running *job) error {
 	if err := service.checkIdle(running.course.ID); err != nil {
 		return err
 	}
-	found, err := service.survey(ctx, running.course)
+	found, err := service.survey(ctx, running.course.ID)
 	if err != nil {
 		return err
 	}
@@ -99,7 +121,7 @@ func (service *Service) archive(ctx context.Context, running *job) error {
 	running.shelf = found.shelf
 	groups := append([]string{""}, running.chapters...)
 	service.update(running, func(run *Run) {
-		*run = Run{CourseID: running.course.ID, State: StateRunning, TotalBytes: pending}
+		*run = Run{CourseID: running.course.ID, Direction: DirectionUpload, State: StateRunning, TotalBytes: pending}
 		for _, file := range found.files {
 			if slices.Contains(groups, coursefiles.ChapterOf(file.Path)) {
 				run.TotalFiles++
@@ -107,12 +129,8 @@ func (service *Service) archive(ctx context.Context, running *job) error {
 		}
 	})
 	for _, chapter := range groups {
-		email, err := service.email(ctx)
-		if err != nil {
+		if err := service.checkAccount(ctx, running); err != nil {
 			return err
-		}
-		if email != running.email {
-			return ErrAccountChanged
 		}
 		if err := service.archiveChapter(ctx, running, &found, chapter); err != nil {
 			return err
@@ -272,12 +290,18 @@ func (service *Service) checksum(ctx context.Context, courseID, filePath string,
 	if !isSeekable {
 		return Checksum{}, fmt.Errorf("%w: %s", errNotReadable, filePath)
 	}
-	hash := md5.New() //nolint:gosec // reason: Drive reports MD5, it is not used for security
-	if _, err := io.Copy(hash, io.NewSectionReader(content, 0, info.Size())); err != nil {
+	sum, err := md5Of(io.NewSectionReader(content, 0, info.Size()))
+	if err != nil {
 		return Checksum{}, fmt.Errorf("read %s: %w", filePath, err)
 	}
-	computed := Checksum{SizeBytes: info.Size(), ModifiedAt: info.ModTime(), MD5: hex.EncodeToString(hash.Sum(nil))}
+	computed := Checksum{SizeBytes: info.Size(), ModifiedAt: info.ModTime(), MD5: sum}
 	return computed, service.deps.Store.SaveChecksum(ctx, courseID, filePath, computed)
+}
+
+func md5Of(content io.Reader) (string, error) {
+	hash := md5.New() //nolint:gosec // reason: Drive reports MD5, it is not used for security
+	_, err := io.Copy(hash, content)
+	return hex.EncodeToString(hash.Sum(nil)), err
 }
 
 func onlyOnDrive(found survey, chapter string, recorded []CatalogFile) []CatalogFile {

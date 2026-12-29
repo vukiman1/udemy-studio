@@ -44,6 +44,7 @@ func TestCatalogThatCannotBeTrustedIsRefused(t *testing.T) {
 		"broken JSON":              {`{"format":1,`, ErrUnreadableCatalog},
 		"no format":                {`{}`, ErrUnreadableCatalog},
 		"a path outside":           {strings.Replace(string(valid), "01 A/001.mp4", "../001.mp4", 1), ErrUnreadableCatalog},
+		"a hidden folder":          {strings.Replace(string(valid), "01 A/001.mp4", ".from-drive/001.mp4", 1), ErrUnreadableCatalog},
 		"a newer version's format": {strings.Replace(string(valid), `"format":1`, `"format":2`, 1), ErrNewerCatalog},
 	}
 	for name, testCase := range cases {

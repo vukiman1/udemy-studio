@@ -48,6 +48,8 @@ func newArchiveTestApp(t *testing.T) *archiveTestApp {
 			BusyWith: func(string) string { return app.busyWith },
 			Now:      time.Now,
 			Logger:   slog.New(slog.DiscardHandler),
+
+			LocalFreeBytes: func() (int64, error) { return 1 << 40, nil },
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		stopped := make(chan struct{})

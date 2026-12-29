@@ -2,8 +2,8 @@ package app
 
 import (
 	"database/sql"
-	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"time"
 
@@ -12,7 +12,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/archive"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/jobs"
-	"github.com/vukiman1/udemy-studio/internal/library"
+	"github.com/vukiman1/udemy-studio/internal/platform/diskspace"
 	"github.com/vukiman1/udemy-studio/internal/publish"
 	"github.com/vukiman1/udemy-studio/internal/transcode"
 	"github.com/vukiman1/udemy-studio/internal/translate"
@@ -27,10 +27,11 @@ type courseWork struct {
 	publishing  *publish.Service
 }
 
-func newArchive(google *googleaccount.Service, drive *googledrive.Files, database *sql.DB, catalog *library.Catalog, files fs.FS, work courseWork, logger *slog.Logger) *archive.Service {
+func newArchive(google *googleaccount.Service, drive *googledrive.Files, database *sql.DB, media *os.Root, refresher libraryRefresher, work courseWork, logger *slog.Logger) *archive.Service {
 	return archive.NewService(archive.Deps{
-		Catalog:     catalog,
-		Files:       files,
+		Catalog:     refresher.catalog,
+		Files:       media.FS(),
+		Local:       media,
 		Vault:       googledrive.NewCourseVault(drive),
 		Store:       sqlite.NewArchiveStore(database),
 		Account:     google,
@@ -38,6 +39,10 @@ func newArchive(google *googleaccount.Service, drive *googledrive.Files, databas
 		RetryDelays: archiveRetryDelays,
 		Now:         time.Now,
 		Logger:      logger,
+
+		LocalFreeBytes: func() (int64, error) { return diskspace.Free(media.Name()) },
+		AfterChapter:   refresher.afterChapterDownloaded,
+		AfterDownload:  refresher.afterLibraryChanged,
 	})
 }
 

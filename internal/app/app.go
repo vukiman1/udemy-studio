@@ -120,7 +120,7 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	var archiving *archive.Service
 	if options.Role != RoleCloud {
 		work := courseWork{downloads: downloads.jobs, compression: compression, translation: translation, publishing: publishing}
-		archiving = newArchive(google, drive, database, catalog, media.FS(), work, logger)
+		archiving = newArchive(google, drive, database, media, refresher, work, logger)
 	}
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Version:        options.Version,

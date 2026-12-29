@@ -3,6 +3,7 @@ package archive_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"testing"
@@ -33,6 +34,9 @@ type bench struct {
 	account *archivetest.Account
 	service *archive.Service
 	busy    string
+
+	localFree int64
+	refreshed []string
 }
 
 func newBench(t *testing.T) *bench {
@@ -48,23 +52,38 @@ func newBench(t *testing.T) *bench {
 		vault:   archivetest.NewVault(),
 		account: archivetest.NewAccount(email, freeBytes),
 	}
-	catalog, err := library.NewCatalog(bench.media)
+	bench.serve(t, bench.media, nil)
+	return bench
+}
+
+func (bench *bench) serve(t *testing.T, files fs.FS, local archive.Local) {
+	t.Helper()
+	catalog, err := library.NewCatalog(files)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 	bench.catalog = catalog
 	bench.service = archive.NewService(archive.Deps{
-		Catalog:     catalog,
-		Files:       bench.media,
-		Vault:       bench.vault,
-		Store:       archivetest.NewStore(),
-		Account:     bench.account,
-		BusyWith:    func(string) string { return bench.busy },
-		RetryDelays: []time.Duration{time.Millisecond, time.Millisecond},
-		Now:         func() time.Time { return time.Date(2026, 12, 29, 7, 0, 0, 0, time.UTC) },
-		Logger:      slog.New(slog.DiscardHandler),
+		Catalog:        catalog,
+		Files:          files,
+		Local:          local,
+		Vault:          bench.vault,
+		Store:          archivetest.NewStore(),
+		Account:        bench.account,
+		BusyWith:       func(string) string { return bench.busy },
+		RetryDelays:    []time.Duration{time.Millisecond, time.Millisecond},
+		Now:            func() time.Time { return time.Date(2026, 12, 29, 7, 0, 0, 0, time.UTC) },
+		Logger:         slog.New(slog.DiscardHandler),
+		LocalFreeBytes: func() (int64, error) { return bench.localFree, nil },
+		AfterChapter: func(context.Context) error {
+			bench.refreshed = append(bench.refreshed, "chapter")
+			return catalog.Rescan()
+		},
+		AfterDownload: func(context.Context) error {
+			bench.refreshed = append(bench.refreshed, "download")
+			return catalog.Rescan()
+		},
 	})
-	return bench
 }
 
 func (bench *bench) work(t *testing.T) {
