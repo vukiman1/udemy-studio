@@ -71,7 +71,7 @@ Trên Drive: `Udemy Studio/<khoá>/<chương>/<file>`, giữ nguyên tên file �
 
 App gắn một nhãn ẩn riêng (`appProperties`) lên thư mục gốc và từng thư mục khoá, rồi tìm theo nhãn đó chứ không theo tên. Đổi tên hay di chuyển thư mục trên Drive thì app vẫn tìm ra. Nếu chưa có thư mục gốc thì mới tạo.
 
-Mỗi lần đăng nhập, và khi bấm **Refresh**, app đọc các `studio.json` rồi so với máy:
+Mỗi lần đăng nhập, và khi bấm **Refresh**, app đọc các `studio.json` rồi so với máy. Phần này làm ở bước 5; ở bước 3, máy mới đăng nhập chỉ hiện nhãn Drive của một khoá sau khi mở hộp thoại của khoá đó.
 
 | Trạng thái | Khi nào | Nút |
 |---|---|---|
@@ -101,10 +101,11 @@ Với khoá học, app chỉ báo trạng thái, không tự gửi hay tải. C�
 
 **Cất lên**
 1. Bỏ qua file đã có trên Drive và chưa đổi.
-2. Gửi từng file theo kiểu nối tiếp được, rồi so MD5 Drive trả về với MD5 tính lúc gửi.
-3. Ghi lại `studio.json` sau cùng.
+2. Tính MD5 trước khi gửi và nhớ lại theo dung lượng cùng giờ sửa file. Gửi 4 file cùng lúc theo kiểu nối tiếp được, rồi so với MD5 Drive trả về. File đổi trong lúc gửi thì gửi lại một lần, vẫn khác thì báo lỗi.
+3. Ghi lại `studio.json` sau mỗi chương. File đổi tên thì bản tên cũ vào thùng rác Drive. File không còn trên máy thì vẫn được giữ trên Drive.
+4. Chương còn file tải dở từ Udemy thì không cất. Mất mạng thì app tự thử lại trong khoảng hai tiếng rồi mới báo lỗi.
 
-Dừng hoặc khởi động lại app giữa chừng thì bấm lại, file đã xong không gửi lại.
+Mỗi lúc chỉ cất một khoá, các khoá bấm sau xếp hàng chờ. Dừng hoặc khởi động lại app giữa chừng thì bấm lại, chương và file đã xong không gửi lại.
 
 **Xoá bản trên máy** (theo chương, sau khi bạn xác nhận)
 1. Hỏi lại Drive: mọi file của chương phải còn đó, đúng dung lượng và MD5.
@@ -122,7 +123,7 @@ File gốc trên máy đã có thì không ghi đè. Bản trên Drive vẫn gi�
 
 **Xoá trên Drive:** chuyển vào thùng rác Drive. Nếu đó là bản duy nhất thì app hỏi thêm một lần.
 
-**Chặn va chạm:** không cất hoặc xoá khoá đang nén, đang dịch hoặc đang đẩy lên R2. Khi có lượt tải nào từ Udemy đang chạy thì chặn với mọi khoá, vì lượt tải chỉ lưu link chứ không lưu thư mục khoá. Chiều ngược lại cũng vậy.
+**Chặn va chạm:** không cất hoặc xoá khoá đang nén, đang dịch hoặc đang đẩy lên R2. Khi có lượt tải nào từ Udemy đang chạy thì chặn với mọi khoá, vì lượt tải chỉ lưu link chứ không lưu thư mục khoá. Ở bước 3 chỉ kiểm tra lúc bắt đầu cất, vì cất chỉ đọc file. Chiều ngược lại làm ở bước 5, khi app bắt đầu xoá file.
 
 ## 6. Thay đổi trong code
 
@@ -132,8 +133,8 @@ File gốc trên máy đã có thì không ghi đè. Bản trên Drive vẫn gi�
 | `internal/adapter/googledrive` (mới) | Đăng nhập, gửi, tải, liệt kê, thùng rác, dung lượng |
 | `internal/learningbackup` (mới) | Sao lưu định kỳ, gộp khi Restore |
 | `internal/publish` | Tách phần liệt kê file khoá và chia chương để cả hai dùng chung |
-| SQLite | Bảng `archived_courses` lưu mục lục từng khoá, dựng lại được từ các `studio.json` trên Drive. Mã bản cài nằm trong bảng `settings` |
-| API + web | Đường dẫn `/api/drive…`, khung đăng nhập, hộp thoại Drive, mục On Drive |
+| SQLite | Bảng `archived_courses` lưu mục lục từng khoá theo tài khoản, dựng lại được từ các `studio.json` trên Drive. Bảng `file_checksums` nhớ MD5 để không phải đọc lại file. Mã bản cài nằm trong bảng `settings` |
+| API + web | Đường dẫn `/api/archive…` và `/api/courses/{courseId}/archive`, khung đăng nhập, hộp thoại Drive, mục On Drive |
 
 Thư viện hiện chỉ nhận khoá có thư mục chương, nên khoá cất hết sẽ tự biến khỏi danh sách trên. Bộ quét không phải sửa. Tiến độ và ghi chú nằm trong SQLite, gắn với id Udemy hoặc đường dẫn của bài. Cất rồi tải về không đổi hai thứ này, và app không có chỗ nào xoá tiến độ khi khoá biến mất.
 
@@ -145,7 +146,7 @@ Bản `cloud` trên VPS không có tính năng này, nên tiến độ học tr�
 - Nếu bấm tải khoá đó từ Udemy, app sẽ tải lại các chương thiếu từ Udemy, không lấy từ Drive.
 - Sao lưu không phải đồng bộ: học trên hai máy thì tiến độ chỉ gộp lại khi bấm Restore.
 - Google giới hạn đẩy lên 750 GB mỗi ngày.
-- Khoá AWS có 1.374 file, phần lớn rất nhỏ. Bước 3 sẽ đo tốc độ thật; nếu chậm thì gửi vài file cùng lúc.
+- Khoá AWS có 1.374 file, phần lớn rất nhỏ. Bước 3 gửi 4 file cùng lúc.
 - Nên nén H.265 trước khi cất. Nén sau khi cất thì phải gửi lại các video đã đổi.
 
 ## 8. Thứ tự làm
