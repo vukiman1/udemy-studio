@@ -60,7 +60,7 @@ describe('HelpingMachines', () => {
   it('gives the command to run once the address is known', async () => {
     renderMachines(NONE)
     fireEvent.click(await screen.findByRole('button', { name: 'Add a machine' }))
-    fireEvent.change(await screen.findByLabelText('Server address on Tailscale or the LAN'), {
+    fireEvent.change(await screen.findByLabelText('Server address'), {
       target: { value: 'http://100.99.0.1:8765' },
     })
     expect(

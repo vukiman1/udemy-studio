@@ -27,19 +27,16 @@ var (
 )
 
 // serveWorkerScript sends the script a machine runs to help with compression, pointed back at the address it was
-// fetched from. It is no secret, but a request through Cloudflare is refused like the routes the script calls.
+// fetched from. It is no secret.
 func serveWorkerScript(version string) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		if request.Header.Get(cloudflareRayHeader) != "" {
-			writeProblem(writer, http.StatusNotFound, workersOffDetail)
-			return
-		}
 		if !scriptHost.MatchString(request.Host) {
 			writeProblem(writer, http.StatusBadRequest, "fetch the script by the server's host name or IP address")
 			return
 		}
 		scheme := "http"
-		if request.TLS != nil {
+		// A tunnel or proxy ends TLS before this server. Whoever forges the header only changes their own script.
+		if request.TLS != nil || request.Header.Get("X-Forwarded-Proto") == "https" {
 			scheme = "https"
 		}
 		script := strings.NewReplacer(

@@ -93,7 +93,8 @@ func TestMachinesAreKeptOutUntilATokenIsMadeAndThenNeedIt(t *testing.T) {
 	}{
 		{name: "no token", body: claimBody, want: http.StatusUnauthorized},
 		{name: "replaced token", token: first, body: claimBody, want: http.StatusUnauthorized},
-		{name: "through Cloudflare", token: token, headers: map[string]string{"Cf-Ray": "8f0c-SIN"}, body: claimBody, want: http.StatusNotFound},
+		{name: "through Cloudflare without the token", headers: map[string]string{"Cf-Ray": "8f0c-SIN"}, body: claimBody, want: http.StatusUnauthorized},
+		{name: "through Cloudflare", token: token, headers: map[string]string{"Cf-Ray": "8f0c-SIN"}, body: claimBody, want: http.StatusNoContent},
 		{name: "reserved name", token: token, body: `{"worker": {"name": "server"}}`, want: http.StatusBadRequest},
 		{name: "nothing queued", token: token, body: claimBody, want: http.StatusNoContent},
 	}
@@ -137,8 +138,9 @@ func TestTheWorkerScriptPointsBackAtTheServerItCameFrom(t *testing.T) {
 		!strings.Contains(string(script), "DOCKER_IMAGE='ghcr.io/vukiman1/udemy-studio:latest'") || strings.Contains(string(script), "__") {
 		t.Errorf("script = %d, want it filled in with %s and the image:\n%.400s", status, host, script)
 	}
-	if status, _ := app.send(t, http.MethodGet, "/api/compression/worker.sh", "", "", map[string]string{"Cf-Ray": "8f0c-SIN"}); status != http.StatusNotFound {
-		t.Errorf("script through Cloudflare = %d, want 404", status)
+	status, script = app.send(t, http.MethodGet, "/api/compression/worker.sh", "", "", map[string]string{"X-Forwarded-Proto": "https"})
+	if status != http.StatusOK || !strings.Contains(string(script), "SERVER_URL='https://"+host+"'") {
+		t.Errorf("script behind an https proxy = %d, want it to call back over https", status)
 	}
 }
 

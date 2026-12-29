@@ -15,7 +15,9 @@ SERVER_URL='__SERVER_URL__'
 DOCKER_IMAGE='__DOCKER_IMAGE__'
 IDLE_SECONDS=60
 DOWNLOAD_ATTEMPTS=5
-UPLOAD_ATTEMPTS=3
+UPLOAD_ATTEMPTS=5
+# Cloudflare refuses a request over 100 MB, so an encode is sent in parts.
+PART_MEGABYTES=48
 
 usage() {
 	cat <<'USAGE'
@@ -123,7 +125,7 @@ check_server() {
 	local status
 	status=$(curl -sS --connect-timeout 5 -o /dev/null -w '%{http_code}' "$SERVER_URL/healthz" 2>/dev/null || true)
 	if [ "$status" = 000 ]; then
-		fail "cannot reach $SERVER_URL. Is Tailscale running on this machine? Try: tailscale status"
+		fail "cannot reach $SERVER_URL. If that is a Tailscale address, is Tailscale running on this machine?"
 	fi
 }
 
@@ -249,17 +251,28 @@ encode() {
 	return $status
 }
 
+# send_part INDEX OFFSET SUM RESULT sends the part of an encode starting at OFFSET and prints the HTTP status.
+send_part() {
+	local id=${VIDEO_IDS[$1]} target part
+	target="$CLAIM_DIR/$id.h265.mp4"
+	part="$CLAIM_DIR/$id.part"
+	dd if="$target" of="$part" bs=1048576 skip=$(($2 / 1048576)) count="$PART_MEGABYTES" 2>/dev/null || return
+	api PUT "/api/compression/claims/$CLAIM_ID/videos/$id/result" "$4" \
+		-H "X-Content-SHA256: $3" -H "X-Upload-Offset: $2" -H "X-Upload-Length: $(file_size "$target")" \
+		-H 'Content-Type: application/octet-stream' -T "$part"
+}
+
 # upload INDEX sends an encode back and prints what the server made of it; it fails if the server never answered.
 upload() {
-	local id=${VIDEO_IDS[$1]} size=${VIDEO_SIZES[$1]} target sum status attempt outcome reason result
+	local id=${VIDEO_IDS[$1]} size=${VIDEO_SIZES[$1]} target sum status failures=0 offset=0 outcome reason result
 	target="$CLAIM_DIR/$id.h265.mp4"
 	result="$CLAIM_DIR/$id.result.json"
 	sum=$(sha256 "$target")
 	set_state "$id" uploading
-	for attempt in $(seq 1 "$UPLOAD_ATTEMPTS"); do
-		status=$(api PUT "/api/compression/claims/$CLAIM_ID/videos/$id/result" "$result" \
-			-H "X-Content-SHA256: $sum" -H 'Content-Type: application/octet-stream' -T "$target")
+	while [ "$failures" -lt "$UPLOAD_ATTEMPTS" ]; do
+		status=$(send_part "$1" "$offset" "$sum" "$result")
 		case $status in
+		202) offset=$((offset + PART_MEGABYTES * 1048576)) failures=0 ;;
 		200)
 			outcome=$(json_strings outcome "$result" | head -1)
 			reason=$(json_strings reason "$result" | head -1)
@@ -273,8 +286,16 @@ upload() {
 			esac
 			return 0
 			;;
-		400) log "  upload damaged on the way ($(problem_detail "$result")); sending it again" ;;
-		000) log "  server unreachable; sending it again in 10 s" && sleep 10 ;;
+		400)
+			log "  upload damaged on the way ($(problem_detail "$result")); sending it again"
+			offset=0 failures=$((failures + 1))
+			;;
+		# A proxy gives up on a long check with a 5xx; asking again then gets the answer once the check is done.
+		000 | 5*)
+			failures=$((failures + 1))
+			log "  no answer from the server ($status); sending the last part again in 10 s"
+			sleep 10
+			;;
 		*)
 			log "  ✗ the server answered $status: $(problem_detail "$result")"
 			return 0
@@ -385,6 +406,7 @@ main() {
 			sleep "$IDLE_SECONDS"
 			;;
 		401) fail "the server refused the token: $(problem_detail "$response"). Make a new one on the Compression page." ;;
+		302 | 403) fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/claims through" ;;
 		404) fail "the server does not take help: $(problem_detail "$response")" ;;
 		000)
 			log "cannot reach $SERVER_URL; trying again in $IDLE_SECONDS s"

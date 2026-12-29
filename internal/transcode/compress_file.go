@@ -63,6 +63,8 @@ func (service *Service) compressUnlessElsewhere(ctx context.Context, courseID st
 	}
 	leaseCtx, release := service.holdLease(ctx, candidate.Path)
 	defer release()
+	// A machine that vanished halfway through sending its encode leaves the part it sent.
+	service.discard(hiddenSibling(candidate.Path, remoteSuffix))
 	// Another machine's result may have been counted between its lease ending and this one starting.
 	if service.isSettled(courseID, candidate.Path) {
 		return true

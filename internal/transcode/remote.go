@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"maps"
 	mathrand "math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,10 +38,11 @@ const (
 )
 
 var (
-	ErrVideoNotFound = errors.New("no such video")
-	ErrNotLeased     = errors.New("the video is not leased to this claim; the lease may have expired")
-	ErrClaimGone     = errors.New("the claim holds no video any more; its leases expired or were released")
-	ErrUploadDamaged = errors.New("the upload does not match its SHA-256; send it again")
+	ErrVideoNotFound    = errors.New("no such video")
+	ErrNotLeased        = errors.New("the video is not leased to this claim; the lease may have expired")
+	ErrClaimGone        = errors.New("the claim holds no video any more; its leases expired or were released")
+	ErrUploadOutOfOrder = errors.New("this part does not follow what the server has; send the encode again from its start")
+	ErrUploadDamaged    = errors.New("the upload does not match its SHA-256; send it again")
 )
 
 // Comparer scores frames of an encode against the original's, both relative to the library.
@@ -81,6 +85,8 @@ const (
 	RemoteCompressed RemoteOutcomeKind = "compressed"
 	RemoteNotWorthIt RemoteOutcomeKind = "notWorthIt"
 	RemoteFailed     RemoteOutcomeKind = "failed"
+	// RemoteIncomplete means more parts of the encode are to come.
+	RemoteIncomplete RemoteOutcomeKind = "incomplete"
 )
 
 type RemoteOutcome struct {
@@ -213,6 +219,7 @@ func (service *Service) ReleaseClaim(ctx context.Context, claimID string) error 
 		return err
 	}
 	service.updateWorker(claimID, func(status *WorkerStatus) { status.Videos = nil })
+	service.forgetUploads(claimID)
 	service.signalRemote()
 	return nil
 }
@@ -274,10 +281,65 @@ func (service *Service) signalRemote() {
 	}
 }
 
+// Upload is an encode a machine sends back, whole or one part per request, since a proxy such as Cloudflare caps
+// how large a request may be.
+type Upload struct {
+	Body io.Reader
+	// SHA256 is the hex hash of the whole encode, the same with every part.
+	SHA256 string
+	// Offset is where Body starts in the encode, and Total the encode's size; a zero Total means Body is all of it.
+	Offset int64
+	Total  int64
+}
+
+// remoteUpload is how much of an encode arrived. Its mutex makes a part sent again wait for the first try, whose
+// answer may have been lost on the way while the encode was still being checked.
+type remoteUpload struct {
+	mutex    sync.Mutex
+	sha256   string
+	hash     hash.Hash
+	received int64
+	settled  *RemoteOutcome
+}
+
+type uploadKey struct{ claimID, lectureID string }
+
+func (service *Service) uploadOf(key uploadKey) *remoteUpload {
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	upload, ok := service.uploads[key]
+	if !ok {
+		upload = &remoteUpload{}
+		service.uploads[key] = upload
+	}
+	return upload
+}
+
+func (service *Service) forgetUploads(claimID string) {
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	maps.DeleteFunc(service.uploads, func(key uploadKey, _ *remoteUpload) bool { return key.claimID == claimID })
+}
+
 // AcceptResult receives a machine's encode of a video it holds and replaces the original only once the encode
 // is verified: same codec, length and frame size, smaller, the original unchanged meanwhile, and frames that
 // look like the original's. The upload goes to a hidden file next to the original, so a bad one changes nothing.
-func (service *Service) AcceptResult(ctx context.Context, claimID, lectureID string, body io.Reader, sha256Hex string) (RemoteOutcome, error) {
+// Until the last part is in, the outcome is RemoteIncomplete.
+func (service *Service) AcceptResult(ctx context.Context, claimID, lectureID string, upload Upload) (RemoteOutcome, error) {
+	_, _, err := service.leasedVideo(ctx, claimID, lectureID)
+	if err != nil && !errors.Is(err, ErrNotLeased) {
+		return RemoteOutcome{}, err
+	}
+	progress, known := service.knownUpload(uploadKey{claimID, lectureID}, err == nil)
+	if !known {
+		return RemoteOutcome{}, err
+	}
+	progress.mutex.Lock()
+	defer progress.mutex.Unlock()
+	if progress.settled != nil && strings.EqualFold(progress.sha256, upload.SHA256) {
+		return *progress.settled, nil
+	}
+	// The wait for an earlier try may have outlasted the lease.
 	path, lease, err := service.leasedVideo(ctx, claimID, lectureID)
 	if err != nil {
 		return RemoteOutcome{}, err
@@ -287,21 +349,46 @@ func (service *Service) AcceptResult(ctx context.Context, claimID, lectureID str
 		return RemoteOutcome{}, fmt.Errorf("read the original %s: %w", path, err)
 	}
 	temporary := hiddenSibling(path, remoteSuffix)
-	defer service.discard(temporary)
-	written, sum, err := service.receive(temporary, body, original.SizeBytes)
-	if err != nil {
-		return RemoteOutcome{}, err
+	isTooLarge := upload.Total >= original.SizeBytes
+	if !isTooLarge {
+		isComplete, err := service.receive(temporary, progress, upload, original.SizeBytes)
+		if err != nil || !isComplete {
+			return RemoteOutcome{Kind: RemoteIncomplete}, err
+		}
+		isTooLarge = progress.received >= original.SizeBytes
 	}
-	if written < original.SizeBytes && !strings.EqualFold(sum, sha256Hex) {
+	defer service.discard(temporary)
+	if !isTooLarge && !strings.EqualFold(hex.EncodeToString(progress.hash.Sum(nil)), upload.SHA256) {
+		progress.received = 0
 		return RemoteOutcome{}, ErrUploadDamaged
 	}
+	outcome := service.settleRemote(ctx, claimID, lectureID, lease, original, max(upload.Total, progress.received), temporary)
+	progress.sha256, progress.settled = upload.SHA256, &outcome
+	return outcome, nil
+}
+
+// knownUpload finds an upload, starting one only for a claim that holds the video: without the lease, all that is
+// left to give is the outcome of an encode already settled.
+func (service *Service) knownUpload(key uploadKey, isLeased bool) (*remoteUpload, bool) {
+	if isLeased {
+		return service.uploadOf(key), true
+	}
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	upload, ok := service.uploads[key]
+	return upload, ok
+}
+
+// settleRemote checks an encode that arrived whole, and counts it or gives the video back to this server.
+func (service *Service) settleRemote(ctx context.Context, claimID, lectureID string, lease Lease, original Media, size int64, temporary string) RemoteOutcome {
+	path := lease.Path
 	// The upload is in, so the client hanging up from here on must not leave the check half done.
 	checkCtx := context.WithoutCancel(ctx)
 	courseID, candidate := service.candidateOf(path, original)
 	var outcome RemoteOutcome
 	var ssimMin float64
-	if written >= original.SizeBytes {
-		outcome = RemoteOutcome{Kind: RemoteNotWorthIt, Reason: notSmallerReason(written, original.SizeBytes)}
+	if size >= original.SizeBytes {
+		outcome = RemoteOutcome{Kind: RemoteNotWorthIt, Reason: notSmallerReason(size, original.SizeBytes)}
 	} else {
 		var encoded Media
 		outcome, encoded, ssimMin = service.checkRemote(checkCtx, lease, path, original, temporary)
@@ -313,32 +400,54 @@ func (service *Service) AcceptResult(ctx context.Context, claimID, lectureID str
 	service.noteVideoDone(claimID, lectureID, outcome.Kind != RemoteFailed)
 	switch outcome.Kind {
 	case RemoteCompressed:
-		size := service.sizeAfter(path)
-		service.settle(courseID, candidate, fileResult{kind: fileCompressed, bytesAfter: size})
+		service.settle(courseID, candidate, fileResult{kind: fileCompressed, bytesAfter: service.sizeAfter(path)})
 	case RemoteNotWorthIt:
 		service.remember(checkCtx, Skip{Path: path, SizeBytes: original.SizeBytes, Reason: outcome.Reason})
 		service.settle(courseID, candidate, fileResult{kind: fileNotWorthIt, reason: outcome.Reason})
-	case RemoteFailed:
+	case RemoteFailed, RemoteIncomplete:
 		service.giveBack(checkCtx, path, claimID)
-		return outcome, nil
+		return outcome
 	}
 	service.releaseRemote(checkCtx, path, claimID)
-	return outcome, nil
+	return outcome
 }
 
-// receive writes an upload to a temporary file, stopping once it is as large as the original, since it could
-// then never be kept. It returns how much it wrote and the SHA-256 of what it wrote.
-func (service *Service) receive(temporary string, body io.Reader, limit int64) (int64, string, error) {
-	file, err := service.deps.Files.Create(temporary)
+// receive writes a part to the temporary file and reports whether the encode is all there. It stops once the file is
+// as large as the original, since it could then never be kept.
+func (service *Service) receive(temporary string, progress *remoteUpload, upload Upload, originalSize int64) (bool, error) {
+	switch {
+	case upload.Offset == 0:
+		progress.sha256, progress.hash, progress.received, progress.settled = upload.SHA256, sha256.New(), 0, nil
+	case !strings.EqualFold(progress.sha256, upload.SHA256) || upload.Offset > progress.received || progress.hash == nil:
+		return false, ErrUploadOutOfOrder
+	case upload.Offset < progress.received:
+		// This part arrived before, and only its answer was lost.
+		return false, nil
+	}
+	// A part cut short must not count, so the hash moves on only once all of it is written.
+	cloner, ok := progress.hash.(hash.Cloner)
+	if !ok {
+		return false, errors.New("the SHA-256 in use cannot be cloned")
+	}
+	next, err := cloner.Clone()
 	if err != nil {
-		return 0, "", fmt.Errorf("create %s: %w", temporary, err)
+		return false, fmt.Errorf("continue the upload's hash: %w", err)
 	}
-	hash := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, limit))
+	limit := originalSize
+	if upload.Total > 0 {
+		limit = upload.Total
+	}
+	file, err := service.deps.Files.WriteFrom(temporary, upload.Offset)
+	if err != nil {
+		return false, fmt.Errorf("write %s: %w", temporary, err)
+	}
+	written, copyErr := io.Copy(io.MultiWriter(file, next), io.LimitReader(upload.Body, limit-upload.Offset))
 	if err := errors.Join(copyErr, file.Close()); err != nil {
-		return 0, "", fmt.Errorf("receive the encode: %w", err)
+		return false, fmt.Errorf("receive the encode: %w", err)
 	}
-	return written, hex.EncodeToString(hash.Sum(nil)), nil
+	progress.hash = next
+	progress.received += written
+	return upload.Total == 0 || progress.received == upload.Total, nil
 }
 
 func (service *Service) checkRemote(ctx context.Context, lease Lease, path string, original Media, temporary string) (RemoteOutcome, Media, float64) {
