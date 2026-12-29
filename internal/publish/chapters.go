@@ -4,7 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
+
+	"github.com/vukiman1/udemy-studio/internal/coursefiles"
 )
 
 var (
@@ -22,24 +23,16 @@ type ChapterPlan struct {
 }
 
 type Selection struct {
-	Files        []courseFile
+	Files        []coursefiles.File
 	TotalBytes   int64
 	PendingBytes int64
 	Chapters     []string
 }
 
-func chapterOf(filePath string) string {
-	chapter, _, isInFolder := strings.Cut(filePath, "/")
-	if !isInFolder {
-		return ""
-	}
-	return chapter
-}
-
 func (plan Plan) Chapters() []ChapterPlan {
 	var chapters []ChapterPlan
 	for _, file := range plan.Files {
-		dir := chapterOf(file.Path)
+		dir := coursefiles.ChapterOf(file.Path)
 		if dir == "" {
 			continue
 		}
@@ -56,7 +49,7 @@ func (plan Plan) Chapters() []ChapterPlan {
 func (plan Plan) SharedBytes() int64 {
 	var shared int64
 	for _, file := range plan.Files {
-		if chapterOf(file.Path) == "" {
+		if coursefiles.ChapterOf(file.Path) == "" {
 			shared += file.SizeBytes
 		}
 	}
@@ -80,7 +73,7 @@ func (plan Plan) Select(chapters []string) (Selection, error) {
 		}
 	}
 	for _, file := range plan.Files {
-		chapter := chapterOf(file.Path)
+		chapter := coursefiles.ChapterOf(file.Path)
 		if chapter == "" || slices.Contains(chapters, chapter) {
 			selection.Files = append(selection.Files, file)
 			selection.TotalBytes += file.SizeBytes
@@ -97,7 +90,7 @@ func (plan Plan) isChapterPublished(dir string) bool {
 	return len(plan.Published.Chapters) == 0 || slices.Contains(plan.Published.Chapters, dir)
 }
 
-func (plan Plan) pendingBytes(file courseFile) int64 {
+func (plan Plan) pendingBytes(file coursefiles.File) int64 {
 	object, found := plan.Remote[ObjectKey(plan.Course.Dir, file.Path)]
 	if found && isUpToDate(object, file) {
 		return 0
