@@ -1,6 +1,6 @@
 # Thiết kế: cất khoá học lên Google Drive
 
-Ngày: 2026-12-29 · Trạng thái: đã duyệt 2026-12-29, chưa code
+Ngày: 2026-12-29 · Trạng thái: đã duyệt 2026-12-29 · Bước 1 đã vào `develop`
 
 ## 1. Mục tiêu
 
@@ -59,7 +59,7 @@ On Drive
 - Quyền xin là `drive.file`: app chỉ thấy file do chính nó tạo.
 - App tự giữ và tự gia hạn token, mã hoá bằng `sealedbox` như khoá R2.
 - **Việc bạn làm một lần:** tạo một ứng dụng trên Google Cloud, loại "TVs and Limited Input devices", rồi đặt `UDEMY_STUDIO_GOOGLE_CLIENT_ID` và `UDEMY_STUDIO_GOOGLE_CLIENT_SECRET` vào `.env` của server. Repo đang công khai nên hai giá trị này không nằm trong code.
-- Ứng dụng đó để loại External. Khi còn ở chế độ Testing, Google bắt đăng nhập lại sau mỗi 7 ngày. Muốn bỏ giới hạn này phải bấm Publish, và Google đòi có trang chủ cùng trang chính sách riêng tư công khai trước.
+- Ứng dụng đó để loại External, đã Publish ngày 2026-12-29 nên phiên đăng nhập không còn bị cắt sau 7 ngày. Trang chủ và trang chính sách nằm ở `kimanlab.online/udemy-studio/`.
 - Bấm Sign out chỉ xoá đăng nhập trên máy đó, không huỷ quyền ở Google, để các bản cài khác không bị đăng xuất theo.
 - Giữ nguyên ứng dụng Google này về sau. Đổi sang ứng dụng khác thì app không còn thấy các file đã cất, dù chúng vẫn nằm trên Drive.
 
@@ -87,6 +87,9 @@ Với khoá học, app chỉ báo trạng thái, không tự gửi hay tải. C�
 - Tự chạy sau khi đăng nhập. Khi có thay đổi, app gửi tối đa 10 phút một lần, nên hỏng máy thì mất nhiều nhất khoảng 10 phút cuối.
 - Gửi toàn bộ tiến độ và ghi chú của mọi khoá, kể cả khoá chưa cất, trong một file JSON nhỏ: `Udemy Studio/backup/<mã bản cài>.json`.
 - Mỗi bản cài app có mã riêng và chỉ ghi file của mình. App mới cài còn trống nên không thể ghi đè bản sao lưu cũ.
+- Trước khi ghi, app so file trên Drive với lần gửi cuối của mình. Nếu khác, như khi server vừa được khôi phục từ một bản cũ, app tạo file mới thay vì ghi đè, và gợi ý Restore từ file kia.
+- Mỗi ngày app hỏi lại Drive một lần dù không có thay đổi, để gửi lại nếu file sao lưu đã bị xoá.
+- Mã bản cài được giữ riêng cho từng tài khoản Google.
 - Lỗi mạng thì thử lại ở lượt sau, không chặn việc học. Trang Cloud storage hiện lỗi và giờ sao lưu thành công gần nhất.
 
 **Restore** cho chọn bản sao lưu theo ngày, rồi gộp vào máy trong một transaction chứ không thay thế:
@@ -149,7 +152,7 @@ Bản `cloud` trên VPS không có tính năng này, nên tiến độ học tr�
 
 Mỗi bước là một PR vào `develop`:
 
-1. **Đăng nhập Google** và hiện dung lượng. Thử thật trên home server. Trong lúc làm các bước sau thì theo dõi xem phiên có sống quá 7 ngày không.
+1. **Đăng nhập Google** và hiện dung lượng. Đã xong.
 2. **Sao lưu và Restore tiến độ, ghi chú**. File nhỏ nên cũng là lần thử đầu cho việc gửi và tải.
 3. **Cất lên Drive**, chưa xoá gì trên máy.
 4. **Tải về**, thử trên một bản sao: cất, tải về, so từng file với bản gốc.

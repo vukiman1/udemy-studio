@@ -36,6 +36,8 @@ function renderCard(
     const { pathname } = new URL(request.url)
     if (pathname === '/api/google/sign-in') return Promise.resolve(signIn())
     if (pathname === '/api/google/usage') return Promise.resolve(usage())
+    if (pathname === '/api/google/backup-status') return Promise.resolve(Response.json({}))
+    if (pathname === '/api/google/backups') return Promise.resolve(Response.json([]))
     const account = remaining.length > 1 ? remaining.shift() : remaining[0]
     return Promise.resolve(Response.json(account))
   })

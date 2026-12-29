@@ -15,6 +15,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/adapter/googledrive"
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
+	"github.com/vukiman1/udemy-studio/internal/learningbackup"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/notes"
 	"github.com/vukiman1/udemy-studio/internal/progress"
@@ -87,9 +88,11 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	}
 
 	var google *googleaccount.Service
+	var learningBackup *learningbackup.Service
 	var compression *transcode.Service
 	if options.Role != RoleCloud {
 		google = newGoogleAccount(options.Google, box, database, logger)
+		learningBackup = newLearningBackup(google, database, catalog, logger)
 		compression = newCompression(options.Compression, options.LibraryDir, media, database, catalog, logger)
 	}
 	refresher := libraryRefresher{
@@ -112,28 +115,29 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	publishing := newPublish(storage, catalog, media.FS(), logger)
 	translation := newTranslationQueue(media, refresher, ai, logger)
 	handler := httpapi.NewHandler(httpapi.Deps{
-		Version:      options.Version,
-		Frontend:     frontend,
-		Catalog:      catalog,
-		Media:        source.files,
-		MediaLinks:   source.links,
-		SyncLibrary:  source.syncer(refresher.afterLibraryChanged),
-		IsCloud:      options.Role == RoleCloud,
-		Progress:     progressService,
-		Search:       refresher.search,
-		Notes:        notesService,
-		Compression:  compression,
-		Translation:  translation,
-		AI:           ai,
-		Storage:      storage,
-		Google:       google,
-		Publish:      publishing,
-		Login:        downloads.login,
-		Jobs:         downloads.jobs,
-		Previewer:    downloads.coursePreviewer(),
-		SavedCourses: downloads.savedCourses,
-		Logger:       logger,
-		PublicHosts:  options.PublicHosts,
+		Version:        options.Version,
+		Frontend:       frontend,
+		Catalog:        catalog,
+		Media:          source.files,
+		MediaLinks:     source.links,
+		SyncLibrary:    source.syncer(refresher.afterLibraryChanged),
+		IsCloud:        options.Role == RoleCloud,
+		Progress:       progressService,
+		Search:         refresher.search,
+		Notes:          notesService,
+		Compression:    compression,
+		Translation:    translation,
+		AI:             ai,
+		Storage:        storage,
+		Google:         google,
+		LearningBackup: learningBackup,
+		Publish:        publishing,
+		Login:          downloads.login,
+		Jobs:           downloads.jobs,
+		Previewer:      downloads.coursePreviewer(),
+		SavedCourses:   downloads.savedCourses,
+		Logger:         logger,
+		PublicHosts:    options.PublicHosts,
 	})
 	address, accessCode := options.ListenAddress, ""
 	if options.LANMode {
@@ -156,7 +160,7 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	workers := append(downloads.workers(), refresher.indexSubtitles, translation.Run, publishing.Run)
 	workers = append(workers, source.workers(refresher.afterLibraryChanged)...)
 	if google != nil {
-		workers = append(workers, google.Run)
+		workers = append(workers, google.Run, learningBackup.Run)
 	}
 	if compression != nil {
 		workers = append(workers, compression.Run, compression.Survey)

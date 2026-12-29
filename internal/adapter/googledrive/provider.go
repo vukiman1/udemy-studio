@@ -35,12 +35,14 @@ type Endpoints struct {
 	DeviceCode string
 	Token      string
 	Drive      string
+	Upload     string
 }
 
 var GoogleEndpoints = Endpoints{ //nolint:gosec // reason: public addresses, the word Token looks like a credential
 	DeviceCode: "https://oauth2.googleapis.com/device/code",
 	Token:      "https://oauth2.googleapis.com/token",
 	Drive:      "https://www.googleapis.com/drive/v3",
+	Upload:     "https://www.googleapis.com/upload/drive/v3",
 }
 
 type Provider struct {

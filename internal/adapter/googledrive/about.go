@@ -16,6 +16,8 @@ import (
 const (
 	aboutFields    = "user(emailAddress),storageQuota(limit,usage)"
 	maxAnswerBytes = 1 << 20
+
+	reasonDriveFull = "storageQuotaExceeded"
 )
 
 var driveDisabledReasons = []string{"accessNotConfigured", "SERVICE_DISABLED"}
@@ -78,6 +80,9 @@ func nameDriveError(status int, body []byte) error {
 	reasons := driveFailureReasons(body)
 	if status == http.StatusForbidden && slices.ContainsFunc(reasons, isDriveDisabled) {
 		return googleaccount.ErrDriveDisabled
+	}
+	if slices.Contains(reasons, reasonDriveFull) {
+		return googleaccount.ErrDriveFull
 	}
 	if len(reasons) == 0 {
 		return refusedRequest(status, "")

@@ -1,6 +1,7 @@
 package googleaccount_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"testing"
@@ -249,5 +250,32 @@ func TestWithoutAGoogleClientSignInIsUnavailable(t *testing.T) {
 	}
 	if _, err := service.StartSignIn(t.Context()); !errors.Is(err, googleaccount.ErrUnavailable) {
 		t.Errorf("StartSignIn = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestARejectedTokenIsRenewedOnce(t *testing.T) {
+	cases := map[string]struct {
+		rejections int
+		want       error
+		calls      int
+	}{
+		"accepted after renewal": {rejections: 1, want: nil, calls: 2},
+		"rejected every time":    {rejections: 9, want: googleaccount.ErrTokenRejected, calls: 2},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			provider := googleaccounttest.NewProvider()
+			calls := 0
+			err := newService(provider, signedInStore(t)).WithAccessToken(t.Context(), func(context.Context, secret.Secret) error {
+				calls++
+				if calls <= testCase.rejections {
+					return googleaccount.ErrTokenRejected
+				}
+				return nil
+			})
+			if !errors.Is(err, testCase.want) || calls != testCase.calls || provider.Refreshes.Load() != 2 {
+				t.Errorf("err = %v after %d calls and %d refreshes", err, calls, provider.Refreshes.Load())
+			}
+		})
 	}
 }
