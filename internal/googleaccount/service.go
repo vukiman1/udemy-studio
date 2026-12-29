@@ -250,20 +250,30 @@ func (service *Service) keep(ctx context.Context, renewed Session, tokens Tokens
 }
 
 func (service *Service) Usage(ctx context.Context) (Account, error) {
-	account, err := service.account(ctx)
-	if errors.Is(err, ErrTokenRejected) {
-		service.forgetAccessToken()
-		return service.account(ctx)
-	}
+	var account Account
+	err := service.WithAccessToken(ctx, func(ctx context.Context, access secret.Secret) error {
+		var err error
+		account, err = service.deps.Provider.Account(ctx, access)
+		return err
+	})
 	return account, err
 }
 
-func (service *Service) account(ctx context.Context) (Account, error) {
+func (service *Service) WithAccessToken(ctx context.Context, call func(context.Context, secret.Secret) error) error {
+	err := service.callWithToken(ctx, call)
+	if !errors.Is(err, ErrTokenRejected) {
+		return err
+	}
+	service.forgetAccessToken()
+	return service.callWithToken(ctx, call)
+}
+
+func (service *Service) callWithToken(ctx context.Context, call func(context.Context, secret.Secret) error) error {
 	access, err := service.AccessToken(ctx)
 	if err != nil {
-		return Account{}, err
+		return err
 	}
-	return service.deps.Provider.Account(ctx, access)
+	return call(ctx, access)
 }
 
 func (service *Service) forgetAccessToken() {

@@ -28,6 +28,7 @@ var (
 	ErrDriveNotAllowed   = errors.New("access to Drive was not allowed; sign in again and allow it")
 	ErrClientRejected    = errors.New("the client ID or secret was rejected by Google")
 	ErrDriveDisabled     = errors.New("the Google Drive API is not enabled for this Google app")
+	ErrDriveFull         = errors.New("no space left on Google Drive")
 	ErrUnreachable       = errors.New("could not reach Google")
 	ErrRefused           = errors.New("the request was refused by Google")
 	ErrTokenRejected     = errors.New("the access token was rejected by Google")
