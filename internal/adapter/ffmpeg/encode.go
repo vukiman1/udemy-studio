@@ -25,15 +25,22 @@ const (
 	encodedKey     = "out_time_us="
 )
 
+// EncodeArguments are the output options of every H.265 encode, this server's and those of the machines helping it.
+func EncodeArguments() []string {
+	return []string{
+		"-c:v", "libx265", "-crf", constantRateFactor, "-preset", x265Preset, "-x265-params", "log-level=error",
+		"-tag:v", "hvc1", "-c:a", "copy", "-movflags", "+faststart",
+	}
+}
+
 func (tools Tools) Encode(ctx context.Context, source, target string, onProgress func(encoded time.Duration)) error {
 	arguments := []string{
 		"-n", niceness, tools.FFmpeg,
 		"-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-y",
 		"-i", tools.absolute(source),
-		"-c:v", "libx265", "-crf", constantRateFactor, "-preset", x265Preset, "-x265-params", "log-level=error",
-		"-tag:v", "hvc1", "-c:a", "copy", "-movflags", "+faststart",
-		"-progress", "pipe:1", "-f", "mp4", tools.absolute(target),
 	}
+	arguments = append(arguments, EncodeArguments()...)
+	arguments = append(arguments, "-progress", "pipe:1", "-f", "mp4", tools.absolute(target))
 	command := exec.CommandContext(ctx, NiceBinary, arguments...) //nolint:gosec // reason: the binary is operator configuration and paths come from the library scan
 	var errorOutput bytes.Buffer
 	command.Stderr = &errorOutput

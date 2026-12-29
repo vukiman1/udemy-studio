@@ -79,3 +79,12 @@ func TestLANAccessRedirectNeverLeavesTheServer(t *testing.T) {
 		t.Errorf("location = %q, want a same-origin path", location)
 	}
 }
+
+func TestLANAccessLeavesHelpingMachinesToTheWorkerToken(t *testing.T) {
+	if recorder := lanRequest(t, lanClientAddr, "/api/compression/claims/abc/heartbeat", nil); recorder.Body.String() != "inside" {
+		t.Errorf("worker route without the LAN code: status = %d; want it passed on to the worker token check", recorder.Code)
+	}
+	if recorder := lanRequest(t, lanClientAddr, "/api/compression/worker-token", nil); recorder.Code != http.StatusUnauthorized {
+		t.Errorf("making a worker token without the LAN code: status = %d, want 401", recorder.Code)
+	}
+}

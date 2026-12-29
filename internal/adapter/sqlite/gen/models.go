@@ -14,6 +14,24 @@ type ArchivedCourse struct {
 	Catalog      string
 }
 
+type CompressionHistory struct {
+	VideoPath   string
+	WorkerName  string
+	FinishedAt  string
+	BytesBefore int64
+	BytesAfter  int64
+	SsimMin     sql.NullFloat64
+}
+
+type CompressionLease struct {
+	VideoPath   string
+	ClaimID     string
+	WorkerName  string
+	SourceSize  int64
+	SourceMtime int64
+	ExpiresAt   int64
+}
+
 type CompressionSaving struct {
 	VideoPath   string
 	CourseDir   string
