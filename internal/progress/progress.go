@@ -24,6 +24,14 @@ type Record struct {
 
 func (record Record) IsCompleted() bool { return record.CompletedAt != nil }
 
+func (record Record) Validate() error {
+	return validate(Report{
+		LectureKey:      record.LectureKey,
+		PositionSeconds: record.PositionSeconds,
+		DurationSeconds: record.DurationSeconds,
+	})
+}
+
 type Report struct {
 	LectureKey      string
 	PositionSeconds float64

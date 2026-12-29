@@ -3,6 +3,7 @@ package app
 import (
 	"io/fs"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/vukiman1/udemy-studio/internal/library"
@@ -10,7 +11,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/publish"
 )
 
-func newPublish(storage *objectstore.Service, catalog *library.Catalog, files fs.FS, logger *slog.Logger) *publish.Service {
+func newPublish(storage *objectstore.Service, catalog *library.Catalog, files fs.FS, startGate sync.Locker, logger *slog.Logger) *publish.Service {
 	return publish.NewService(publish.Deps{
 		Catalog:    catalog,
 		Files:      files,
@@ -18,5 +19,6 @@ func newPublish(storage *objectstore.Service, catalog *library.Catalog, files fs
 		LimitBytes: publish.DefaultLimitBytes,
 		Now:        time.Now,
 		Logger:     logger,
+		StartGate:  startGate,
 	})
 }

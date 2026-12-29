@@ -55,3 +55,14 @@ func TestPublicHostsAreBareLowercaseHostnames(t *testing.T) {
 		}
 	}
 }
+
+func TestHalfAGoogleClientIsRefused(t *testing.T) {
+	for _, half := range [][2]string{{"id", ""}, {"", "secret"}} {
+		if _, err := googleClient(half[0], half[1]); !errors.Is(err, ErrIncompleteGoogleClient) {
+			t.Errorf("googleClient with one value missing = %v; want ErrIncompleteGoogleClient", err)
+		}
+	}
+	if _, err := googleClient("", ""); err != nil {
+		t.Errorf("googleClient without values = %v; want the feature off", err)
+	}
+}

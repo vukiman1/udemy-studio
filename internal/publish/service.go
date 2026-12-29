@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vukiman1/udemy-studio/internal/coursefiles"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/objectstore"
 )
@@ -45,11 +46,12 @@ type Deps struct {
 	LimitBytes int64
 	Now        func() time.Time
 	Logger     *slog.Logger
+	StartGate  sync.Locker
 }
 
 type Plan struct {
 	Course     library.Course
-	Files      []courseFile
+	Files      []coursefiles.File
 	LimitBytes int64
 	Published  *Index
 	Remote     map[string]objectstore.Object
@@ -90,6 +92,9 @@ type Service struct {
 }
 
 func NewService(deps Deps) *Service {
+	if deps.StartGate == nil {
+		deps.StartGate = &sync.Mutex{}
+	}
 	return &Service{deps: deps, requests: make(chan pushRequest, 1)}
 }
 
@@ -107,6 +112,8 @@ func (service *Service) Published(ctx context.Context) (Index, bool, error) {
 }
 
 func (service *Service) Start(ctx context.Context, courseID string, chapters []string) (Run, error) {
+	service.deps.StartGate.Lock()
+	defer service.deps.StartGate.Unlock()
 	plan, bucket, err := service.plan(ctx, courseID)
 	if err != nil {
 		return Run{}, err
@@ -176,7 +183,7 @@ func (service *Service) plan(ctx context.Context, courseID string) (Plan, object
 	if !found {
 		return Plan{}, nil, fmt.Errorf("%w: %s", ErrCourseNotFound, courseID)
 	}
-	files, err := listCourseFiles(service.deps.Files, course.Dir)
+	files, err := coursefiles.List(service.deps.Files, course.Dir)
 	if err != nil {
 		return Plan{}, nil, err
 	}
@@ -287,7 +294,7 @@ func listsAny(index *Index, keys []string) bool {
 	return slices.ContainsFunc(keys, func(key string) bool { return listed[key] })
 }
 
-func splitByWanted(listed []objectstore.Object, courseDir string, files []courseFile) (map[string]objectstore.Object, []string) {
+func splitByWanted(listed []objectstore.Object, courseDir string, files []coursefiles.File) (map[string]objectstore.Object, []string) {
 	wanted := make(map[string]bool, len(files))
 	for _, file := range files {
 		wanted[ObjectKey(courseDir, file.Path)] = true
@@ -304,7 +311,7 @@ func splitByWanted(listed []objectstore.Object, courseDir string, files []course
 	return kept, unwanted
 }
 
-func (service *Service) send(ctx context.Context, bucket objectstore.Bucket, courseDir string, file courseFile, remote map[string]objectstore.Object) error {
+func (service *Service) send(ctx context.Context, bucket objectstore.Bucket, courseDir string, file coursefiles.File, remote map[string]objectstore.Object) error {
 	key := ObjectKey(courseDir, file.Path)
 	if existing, found := remote[key]; found && isUpToDate(existing, file) {
 		service.update(func(run *Run) { run.SkippedFiles++ })
@@ -318,7 +325,7 @@ func (service *Service) send(ctx context.Context, bucket objectstore.Bucket, cou
 	return nil
 }
 
-func isUpToDate(object objectstore.Object, file courseFile) bool {
+func isUpToDate(object objectstore.Object, file coursefiles.File) bool {
 	return object.SizeBytes == file.SizeBytes && !object.ModifiedAt.Before(file.ModifiedAt)
 }
 
@@ -332,7 +339,7 @@ func uploadFile(ctx context.Context, bucket objectstore.Bucket, files fs.FS, loc
 	if !ok {
 		return fmt.Errorf("open %s: the file cannot be re-read for signing", localPath)
 	}
-	return bucket.Put(ctx, objectstore.Upload{Key: key, Body: body, SizeBytes: size, ContentType: contentType(localPath)})
+	return bucket.Put(ctx, objectstore.Upload{Key: key, Body: body, SizeBytes: size, ContentType: coursefiles.ContentType(localPath)})
 }
 
 func (service *Service) index(plan Plan, selection Selection) Index {

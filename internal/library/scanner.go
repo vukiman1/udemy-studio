@@ -44,7 +44,7 @@ func scanCourse(downloads fs.FS, courseDir string) (Course, error) {
 		return Course{}, err
 	}
 	entries := manifestLectures(manifest, courseDir)
-	course := Course{ID: shortID("course", courseDir), Title: cmp.Or(manifest.Title, courseDir), Dir: courseDir}
+	course := Course{ID: CourseID(courseDir), Title: cmp.Or(manifest.Title, courseDir), Dir: courseDir}
 	if cover := path.Join(courseDir, CoverFileName); isFile(downloads, cover) {
 		course.CoverPath = cover
 	}

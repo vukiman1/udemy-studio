@@ -1,10 +1,11 @@
-package publish
+package coursefiles
 
 import (
 	"fmt"
 	"io/fs"
 	"mime"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 const fallbackContentType = "application/octet-stream"
 
 var (
-	unfinishedSuffixes = []string{".aria2", ".part", ".partial", ".tmp", ".ytdl"}
+	downloadSuffixes   = []string{".aria2", ".part", ".ytdl"}
+	unfinishedSuffixes = append([]string{".partial", ".tmp"}, downloadSuffixes...)
 	contentTypes       = map[string]string{
 		".mp4":  "video/mp4",
 		".vtt":  "text/vtt; charset=utf-8",
@@ -26,14 +28,22 @@ var (
 	}
 )
 
-type courseFile struct {
+type File struct {
 	Path       string
 	SizeBytes  int64
 	ModifiedAt time.Time
 }
 
-func listCourseFiles(files fs.FS, courseDir string) ([]courseFile, error) {
-	var listed []courseFile
+func List(files fs.FS, courseDir string) ([]File, error) {
+	return list(files, courseDir, isFinished)
+}
+
+func UnfinishedDownloads(files fs.FS, courseDir string) ([]File, error) {
+	return list(files, courseDir, func(name string) bool { return hasAnySuffix(name, downloadSuffixes) })
+}
+
+func list(files fs.FS, courseDir string, isWanted func(name string) bool) ([]File, error) {
+	var listed []File
 	err := fs.WalkDir(files, courseDir, func(walked string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -41,14 +51,14 @@ func listCourseFiles(files fs.FS, courseDir string) ([]courseFile, error) {
 		if entry.IsDir() {
 			return skipHiddenDir(walked, courseDir, entry.Name())
 		}
-		if !isPublishable(entry.Name()) {
+		if !isWanted(entry.Name()) {
 			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
-		listed = append(listed, courseFile{Path: strings.TrimPrefix(walked, courseDir+"/"), SizeBytes: info.Size(), ModifiedAt: info.ModTime()})
+		listed = append(listed, File{Path: strings.TrimPrefix(walked, courseDir+"/"), SizeBytes: info.Size(), ModifiedAt: info.ModTime()})
 		return nil
 	})
 	if err != nil {
@@ -64,22 +74,29 @@ func skipHiddenDir(walked, courseDir, name string) error {
 	return nil
 }
 
-func isPublishable(name string) bool {
+func ChapterOf(filePath string) string {
+	chapter, _, isInFolder := strings.Cut(filePath, "/")
+	if !isInFolder {
+		return ""
+	}
+	return chapter
+}
+
+func isFinished(name string) bool {
 	if name == library.ManifestFile {
 		return true
 	}
 	if strings.HasPrefix(name, ".") {
 		return false
 	}
-	for _, suffix := range unfinishedSuffixes {
-		if strings.HasSuffix(name, suffix) {
-			return false
-		}
-	}
-	return true
+	return !hasAnySuffix(name, unfinishedSuffixes)
 }
 
-func contentType(name string) string {
+func hasAnySuffix(name string, suffixes []string) bool {
+	return slices.ContainsFunc(suffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
+}
+
+func ContentType(name string) string {
 	extension := strings.ToLower(path.Ext(name))
 	if known, found := contentTypes[extension]; found {
 		return known

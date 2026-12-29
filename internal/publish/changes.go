@@ -3,6 +3,8 @@ package publish
 import (
 	"slices"
 	"strings"
+
+	"github.com/vukiman1/udemy-studio/internal/coursefiles"
 )
 
 func (plan Plan) SharedChanged() bool {
@@ -13,10 +15,10 @@ func (plan Plan) SharedChanged() bool {
 	chapters := map[string]bool{}
 	for _, file := range plan.Files {
 		local[ObjectKey(plan.Course.Dir, file.Path)] = true
-		chapters[chapterOf(file.Path)] = true
+		chapters[coursefiles.ChapterOf(file.Path)] = true
 	}
 	for key := range plan.Remote {
-		chapter := chapterOf(strings.TrimPrefix(key, ObjectKey(plan.Course.Dir, "")+"/"))
+		chapter := coursefiles.ChapterOf(strings.TrimPrefix(key, ObjectKey(plan.Course.Dir, "")+"/"))
 		if !local[key] && (chapter == "" || !chapters[chapter]) {
 			return true
 		}
@@ -30,7 +32,7 @@ func (plan Plan) hasChanges(chapter string) bool {
 	}
 	prefix := ObjectKey(plan.Course.Dir, chapter) + "/"
 	for key := range plan.Remote {
-		isLocal := slices.ContainsFunc(plan.Files, func(file courseFile) bool { return ObjectKey(plan.Course.Dir, file.Path) == key })
+		isLocal := slices.ContainsFunc(plan.Files, func(file coursefiles.File) bool { return ObjectKey(plan.Course.Dir, file.Path) == key })
 		if strings.HasPrefix(key, prefix) && !isLocal {
 			return true
 		}
@@ -39,8 +41,8 @@ func (plan Plan) hasChanges(chapter string) bool {
 }
 
 func (plan Plan) hasUnsentFile(chapter string) bool {
-	return slices.ContainsFunc(plan.Files, func(file courseFile) bool {
-		if chapterOf(file.Path) != chapter {
+	return slices.ContainsFunc(plan.Files, func(file coursefiles.File) bool {
+		if coursefiles.ChapterOf(file.Path) != chapter {
 			return false
 		}
 		object, found := plan.Remote[ObjectKey(plan.Course.Dir, file.Path)]

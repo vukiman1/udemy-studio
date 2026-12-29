@@ -1,7 +1,8 @@
+import { isArchiving } from '../../api/archive-queries'
 import { isCompressing } from '../../api/compression-queries'
 import { isPublishing } from '../../api/publish-queries'
 import { isTranslating } from '../../api/translation-queries'
-import type { CourseTools, PublishRun } from '../../api/types'
+import type { ArchivedCourse, ArchiveRun, CourseTools, PublishRun } from '../../api/types'
 
 export enum ToolState {
   Idle = 'idle',
@@ -24,6 +25,9 @@ const TRANSLATE_LABEL = 'Translate'
 const COMPRESS_LABEL = 'Compress'
 const PUBLISH_LABEL = 'Publish'
 const PUBLISHED_LABEL = 'Update R2'
+const ARCHIVE_LABEL = 'Drive'
+const DOWNLOAD_LABEL = 'Download'
+const UPDATE_ARCHIVE_LABEL = 'Update Drive'
 const PERCENT = 100
 
 const NOTHING_RUNNING = 0
@@ -148,4 +152,47 @@ export function publishStatus(run: PublishRun | undefined, isPublished: boolean)
     label: PUBLISH_LABEL,
     detail: 'Publish to R2',
   }
+}
+
+export function archiveStatus(
+  run: ArchiveRun | undefined,
+  archived: ArchivedCourse | undefined,
+): ToolStatus {
+  if (run !== undefined && isArchiving(run)) {
+    const share = run.totalBytes === 0 ? 0 : run.sentBytes / run.totalBytes
+    const isQueued = run.state === 'queued'
+    const verb = run.direction === 'download' ? 'Downloading' : 'Sending'
+    return {
+      state: ToolState.Running,
+      progress: share,
+      label: isQueued ? 'Queued' : `${ARCHIVE_LABEL} ${String(Math.round(share * PERCENT))}%`,
+      detail: isQueued
+        ? 'Waiting for another course'
+        : `${verb} ${String(run.sentFiles + run.skippedFiles)}/${String(run.totalFiles)} files`,
+    }
+  }
+  const label = archived?.changed === true ? UPDATE_ARCHIVE_LABEL : ARCHIVE_LABEL
+  if (run?.state === 'failed')
+    return {
+      state: ToolState.Failed,
+      progress: NOTHING_RUNNING,
+      label,
+      detail: run.direction === 'download' ? 'Last download failed' : 'Last upload failed',
+    }
+  return {
+    state: ToolState.Idle,
+    progress: NOTHING_RUNNING,
+    label,
+    detail:
+      archived === undefined
+        ? 'Send to Google Drive'
+        : `${String(archived.archivedChapters)}/${String(archived.totalChapters)} chapters on Drive`,
+  }
+}
+
+export function onDriveStatus(run: ArchiveRun | undefined): ToolStatus {
+  const status = archiveStatus(run, undefined)
+  if (status.state === ToolState.Running) return status
+  const detail = status.state === ToolState.Failed ? status.detail : 'Download from Google Drive'
+  return { ...status, label: DOWNLOAD_LABEL, detail }
 }

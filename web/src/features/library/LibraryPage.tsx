@@ -1,18 +1,28 @@
 import { Book, Download, WifiOff } from 'lucide-react'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
+import { refreshArchive } from '../../api/archive-queries'
 import { useCourseTools } from '../../api/library-tools-queries'
 import { ApiRequestError, useCourses } from '../../api/queries'
-import { useIsCloudCopy, useIsLibraryCopy } from '../../api/server-queries'
+import { refreshLibrary, useIsCloudCopy, useIsLibraryCopy } from '../../api/server-queries'
 import { DOWNLOADS_PATH } from '../../app/paths'
 import { StaleDataNotice } from '../../app/StaleDataNotice'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { EmptyState } from '../../ui/EmptyState'
+import { ArchiveDialog } from '../archive/ArchiveDialog'
 import { CourseCard } from './CourseCard'
+import { OnDriveExpired } from './OnDriveExpired'
+import { OnDriveSection } from './OnDriveSection'
 import { PublishedCourseBanner } from './PublishedCourseBanner'
 import { RefreshLibraryButton } from './RefreshLibraryButton'
+import { useCourseArchiving } from './use-course-archiving'
 import { useCoursePublishing } from './use-course-publishing'
 
 const SKELETON_ROWS = ['first', 'second', 'third'] as const
+
+interface OpenArchive {
+  readonly courseId: string
+  readonly title: string
+}
 
 export function LibraryPage(): ReactElement {
   const courses = useCourses()
@@ -20,12 +30,15 @@ export function LibraryPage(): ReactElement {
   const isCloudCopy = useIsCloudCopy()
   const tools = useCourseTools(isLibraryCopy)
   const publishing = useCoursePublishing(isLibraryCopy)
+  const archiving = useCourseArchiving(isLibraryCopy)
+  const [openArchive, setOpenArchive] = useState<OpenArchive | undefined>(undefined)
 
   return (
     <main className="grid gap-7 px-5 py-8 md:px-10 md:py-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="m-0 text-[30px] font-semibold">Library</h1>
-        {isCloudCopy && <RefreshLibraryButton />}
+        {isCloudCopy && <RefreshLibraryButton onRefresh={refreshLibrary} />}
+        {archiving.isSignedIn && <RefreshLibraryButton onRefresh={refreshArchive} />}
       </div>
       {publishing.isConfigured && (
         <PublishedCourseBanner published={publishing.published} usage={publishing.usage} />
@@ -44,18 +57,21 @@ export function LibraryPage(): ReactElement {
       ) : (
         <>
           {courses.isError && <StaleDataNotice error={courses.error} />}
-          {courses.data.length === 0 ? (
-            <EmptyState
-              icon={Book}
-              title="No courses yet"
-              body="Download a course to start."
-              action={
-                <Button to={DOWNLOADS_PATH} variant={ButtonVariant.Primary} icon={Download}>
-                  Download a course
-                </Button>
-              }
-            />
-          ) : (
+          {courses.data.length === 0 &&
+            archiving.isSettled &&
+            archiving.onlyOnDrive.length === 0 && (
+              <EmptyState
+                icon={Book}
+                title="No courses yet"
+                body="Download a course to start."
+                action={
+                  <Button to={DOWNLOADS_PATH} variant={ButtonVariant.Primary} icon={Download}>
+                    Download a course
+                  </Button>
+                }
+              />
+            )}
+          {courses.data.length > 0 && (
             <ul className="stagger-children m-0 grid list-none gap-[22px] p-0">
               {courses.data.map((course) => (
                 <li key={course.id}>
@@ -63,12 +79,39 @@ export function LibraryPage(): ReactElement {
                     course={course}
                     tools={tools.data?.find((entry) => entry.courseId === course.id)}
                     publish={publishing.of(course.id)}
+                    archive={archiving.of(course.id)}
+                    onOpenArchive={() => {
+                      setOpenArchive({ courseId: course.id, title: course.title })
+                    }}
                   />
                 </li>
               ))}
             </ul>
           )}
         </>
+      )}
+      {archiving.error !== null && (
+        <p className="m-0 text-[13px] text-danger" role="alert">
+          {archiving.error.message}
+        </p>
+      )}
+      {archiving.isSessionExpired && <OnDriveExpired />}
+      {archiving.onlyOnDrive.length > 0 && (
+        <OnDriveSection
+          courses={archiving.onlyOnDrive}
+          runOf={(courseId) => archiving.of(courseId)?.run}
+          onOpen={setOpenArchive}
+        />
+      )}
+      {openArchive !== undefined && archiving.isSignedIn && (
+        <ArchiveDialog
+          courseId={openArchive.courseId}
+          title={openArchive.title}
+          run={archiving.of(openArchive.courseId)?.run}
+          onClose={() => {
+            setOpenArchive(undefined)
+          }}
+        />
       )}
     </main>
   )
