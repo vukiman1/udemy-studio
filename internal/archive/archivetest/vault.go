@@ -29,6 +29,7 @@ type Vault struct {
 	afterPut  func(path string)
 	beforeGet func(ctx context.Context, path string) error
 	alterGet  func(path, content string) string
+	onOpen    func()
 }
 
 func NewVault() *Vault { return &Vault{catalogs: map[string]string{}} }
@@ -61,6 +62,12 @@ func (vault *Vault) AlterGet(hook func(path, content string) string) {
 	vault.mutex.Lock()
 	defer vault.mutex.Unlock()
 	vault.alterGet = hook
+}
+
+func (vault *Vault) OnOpen(hook func()) {
+	vault.mutex.Lock()
+	defer vault.mutex.Unlock()
+	vault.onOpen = hook
 }
 
 func (vault *Vault) Lose(path string) {
@@ -108,11 +115,26 @@ func (vault *Vault) Content(path string) string {
 	return vault.items[index].Content
 }
 
+func (vault *Vault) Courses(context.Context) ([]string, error) {
+	vault.mutex.Lock()
+	defer vault.mutex.Unlock()
+	var courseIDs []string
+	for courseID, raw := range vault.catalogs {
+		if raw != "" {
+			courseIDs = append(courseIDs, courseID)
+		}
+	}
+	return courseIDs, vault.err
+}
+
 func (vault *Vault) Open(_ context.Context, course archive.CatalogCourse) (archive.Shelf, error) {
 	vault.mutex.Lock()
 	defer vault.mutex.Unlock()
 	if vault.err != nil {
 		return nil, vault.err
+	}
+	if vault.onOpen != nil {
+		vault.onOpen()
 	}
 	opened := &shelf{vault: vault, courseID: course.ID}
 	for _, item := range vault.items {

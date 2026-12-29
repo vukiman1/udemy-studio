@@ -1,6 +1,6 @@
 # Thiết kế: cất khoá học lên Google Drive
 
-Ngày: 2026-12-29 · Trạng thái: đã duyệt 2026-12-29 · Bước 1, 2, 3 đã vào `develop`
+Ngày: 2026-12-29 · Trạng thái: đã duyệt 2026-12-29 · Bước 1 đến 4 đã vào `develop`
 
 ## 1. Mục tiêu
 
@@ -41,9 +41,9 @@ On Drive
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **Drive** mở hộp chọn chương, giống hộp R2 hiện có. Đẩy xong thì hiện nút **Remove from this machine**.
-- **Download** cũng chọn được cả khoá hoặc từng chương. Khoá còn chương trên máy thì tải qua phần `Download` trong hộp thoại Drive; khoá không còn chương nào thì tải từ mục On Drive, làm ở bước 5.
-- Khoá có một phần trên máy nằm ở danh sách trên, kèm nhãn `Drive 15/23`.
+- **Drive** mở hộp chọn chương, giống hộp R2 hiện có. Hộp này có ba mục `Send`, `Download`, `Remove`. Xoá khỏi máy cần bấm hai lần, và chỉ chọn được chương đã cất mà chưa đổi.
+- **Download** cũng chọn được cả khoá hoặc từng chương. Khoá còn chương trên máy thì tải qua phần `Download` trong hộp thoại Drive; khoá không còn chương nào thì tải từ mục On Drive, chọn sẵn mọi chương.
+- Khoá có một phần trên máy nằm ở danh sách trên, kèm nhãn `Drive 15/23` và số chương không có ở máy, như `20 not here`.
 
 ## 3. Các cách đã cân nhắc
 
@@ -71,7 +71,7 @@ Trên Drive: `Udemy Studio/<khoá>/<chương>/<file>`, giữ nguyên tên file �
 
 App gắn một nhãn ẩn riêng (`appProperties`) lên thư mục gốc và từng thư mục khoá, rồi tìm theo nhãn đó chứ không theo tên. Đổi tên hay di chuyển thư mục trên Drive thì app vẫn tìm ra. Nếu chưa có thư mục gốc thì mới tạo.
 
-Mỗi lần đăng nhập, và khi bấm **Refresh**, app đọc các `studio.json` rồi so với máy. Phần này làm ở bước 5; ở bước 3, máy mới đăng nhập chỉ hiện nhãn Drive của một khoá sau khi mở hộp thoại của khoá đó.
+Trong khoảng một phút sau khi đăng nhập hoặc khởi động, và khi bấm **Refresh**, app đọc các `studio.json` rồi so với máy. Mất mạng thì danh sách cũ vẫn còn, app thử lại sau 10 phút. Một `studio.json` hỏng thì khoá đó giữ thông tin cũ, các khoá khác vẫn cập nhật.
 
 | Trạng thái | Khi nào | Nút |
 |---|---|---|
@@ -103,14 +103,17 @@ Với khoá học, app chỉ báo trạng thái, không tự gửi hay tải. C�
 1. Bỏ qua file đã có trên Drive và chưa đổi.
 2. Tính MD5 trước khi gửi và nhớ lại theo dung lượng cùng giờ sửa file. Gửi 4 file cùng lúc theo kiểu nối tiếp được, rồi so với MD5 Drive trả về. File đổi trong lúc gửi thì gửi lại một lần, vẫn khác thì báo lỗi.
 3. Ghi lại `studio.json` sau mỗi chương. File đổi tên thì bản tên cũ vào thùng rác Drive. File không còn trên máy thì vẫn được giữ trên Drive.
-4. Chương còn file tải dở từ Udemy thì không cất. Mất mạng thì app tự thử lại trong khoảng hai tiếng rồi mới báo lỗi.
+4. Trước khi ghi `studio.json`, app đọc lại bản mới nhất trên Drive và chỉ sửa chương vừa gửi, để không mất chương do bản cài khác cất. Nếu bản kia vừa đổi đúng chương đó thì app báo lỗi và không ghi.
+5. Chương còn file tải dở từ Udemy thì không cất. Mất mạng thì app tự thử lại trong khoảng hai tiếng rồi mới báo lỗi.
 
 Mỗi lúc chỉ cất một khoá và tải về một khoá, các khoá bấm sau xếp hàng chờ. Dừng hoặc khởi động lại app giữa chừng thì bấm lại, chương và file đã xong không gửi lại.
 
 **Xoá bản trên máy** (theo chương, sau khi bạn xác nhận)
 1. Hỏi lại Drive: mọi file của chương phải còn đó, đúng dung lượng và MD5.
-2. File trên máy phải chưa đổi từ lúc gửi, và không có file tải dở.
-3. Đổi thư mục chương sang tên ẩn rồi mới xoá, để thư viện không bao giờ thấy nửa chương.
+2. File trên máy phải chưa đổi từ lúc gửi, và không có file tải dở. Có file lạ mà Drive không có thì không xoá và báo tên file; chỉ `.DS_Store` và `._*` của macOS được bỏ qua.
+3. Đổi thư mục chương sang thư mục ẩn `.removing`, kiểm tra lại, rồi chuyển sang `.removed` và mới xoá. Thư viện không bao giờ thấy nửa chương.
+
+App tắt giữa chừng thì lần mở sau tự dọn: chương trong `.removing` trở lại chỗ cũ, chương trong `.removed` được xoá nốt.
 
 `.course.json` và `cover.jpg` luôn ở lại máy. Khi không còn chương nào trên máy, khoá chuyển xuống mục On Drive.
 
@@ -122,9 +125,9 @@ Mỗi lúc chỉ cất một khoá và tải về một khoá, các khoá bấm 
 
 File đã có trên máy không bao giờ bị ghi đè, kể cả `.course.json` và `cover.jpg`. Bản trên Drive vẫn giữ sau khi tải về. Dừng giữa chừng thì file đã tải xong được giữ trong `.from-drive` để lần sau tải tiếp. Một khoá đang cất không làm khoá khác phải chờ tải về.
 
-**Xoá trên Drive:** chuyển vào thùng rác Drive. Nếu đó là bản duy nhất thì app hỏi thêm một lần.
+**Xoá trên Drive:** chưa làm, vì đây là chỗ duy nhất có thể mất hẳn khoá học. Tạm thời xoá tay trên Drive rồi bấm Refresh.
 
-**Chặn va chạm:** không cất hoặc xoá khoá đang nén, đang dịch hoặc đang đẩy lên R2. Khi có lượt tải nào từ Udemy đang chạy thì chặn với mọi khoá, vì lượt tải chỉ lưu link chứ không lưu thư mục khoá. Ở bước 3 chỉ kiểm tra lúc bắt đầu cất, vì cất chỉ đọc file. Chiều ngược lại làm ở bước 5, khi app bắt đầu xoá file.
+**Chặn va chạm:** không cất hoặc xoá khoá đang nén, đang dịch hoặc đang đẩy lên R2. Khi có lượt tải nào từ Udemy đang chạy thì chặn với mọi khoá, vì lượt tải chỉ lưu link chứ không lưu thư mục khoá. Chiều ngược lại cũng vậy: trong lúc app đưa chương ra khỏi thư viện, không việc nào khác bắt đầu được. Nếu một việc khác đang bắt đầu thì app từ chối xoá, bấm lại là được.
 
 ## 6. Thay đổi trong code
 
@@ -149,6 +152,10 @@ Bản `cloud` trên VPS không có tính năng này, nên tiến độ học tr�
 - Google giới hạn đẩy lên 750 GB mỗi ngày.
 - File bị Google đánh dấu độc hại thì app không tải về; phải tự tải trên Drive.
 - Khoá AWS có 1.374 file, phần lớn rất nhỏ. Bước 3 gửi 4 file cùng lúc.
+- Xoá một phần khoá thì số bài và phần trăm trên thẻ chỉ tính các chương còn trên máy. Tiến độ vẫn lưu, tải về là hiện lại.
+- Google đánh dấu một file là độc hại sau khi đã xoá khỏi máy thì phải tải tay trên Drive. App không biết trước điều này.
+- Đừng cất cùng một khoá từ hai máy cùng lúc. Ghi trong cùng một giây vẫn có thể đè mục lục của nhau, và nếu hai máy có hai bản khác nhau của cùng một chương thì file trên Drive cũng bị thay. Máy còn chương đó thì cất lại là đủ.
+- Lệnh `download` và `subtitles` chạy ngoài app không bị chặn. Đừng chạy chúng trong lúc xoá.
 - Nên nén H.265 trước khi cất. Nén sau khi cất thì phải gửi lại các video đã đổi.
 
 ## 8. Thứ tự làm

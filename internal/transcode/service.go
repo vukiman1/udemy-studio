@@ -22,6 +22,8 @@ type Deps struct {
 	Skips   SkipStore
 	Savings SavingStore
 	Logger  *slog.Logger
+
+	StartGate sync.Locker
 }
 
 // Service compresses one course at a time; the others wait in the order they were started.
@@ -38,6 +40,9 @@ type Service struct {
 }
 
 func NewService(deps Deps) *Service {
+	if deps.StartGate == nil {
+		deps.StartGate = &sync.Mutex{}
+	}
 	return &Service{deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, plans: map[string]Plan{}, cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1)}
 }
 
@@ -152,6 +157,8 @@ func (service *Service) Summarize(ctx context.Context, course library.Course) (S
 
 // Start plans the course again, since files may have changed since it was shown, and queues it.
 func (service *Service) Start(ctx context.Context, courseID string, chapters []string) (Run, error) {
+	service.deps.StartGate.Lock()
+	defer service.deps.StartGate.Unlock()
 	if run, ok := service.Status(courseID); ok && run.State.IsActive() {
 		return Run{}, fmt.Errorf("%w: %s", ErrAlreadyQueued, courseID)
 	}

@@ -7,7 +7,7 @@ const INITIALS = 2
 type TileStyle = CSSProperties & Record<'--tile', string>
 
 interface CourseThumbProps {
-  readonly course: CourseSummary
+  readonly course: Pick<CourseSummary, 'id' | 'title' | 'coverUrl'>
   readonly className: string
 }
 

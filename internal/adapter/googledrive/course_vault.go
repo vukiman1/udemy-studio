@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sync"
 
 	"github.com/vukiman1/udemy-studio/internal/archive"
@@ -39,8 +40,24 @@ type courseShelf struct {
 	stored     []archive.StoredFile
 	catalogIDs []string
 
+	writtenCatalogID string
+
 	mutex   sync.Mutex
 	folders map[string]string
+}
+
+func (vault *CourseVault) Courses(ctx context.Context) ([]string, error) {
+	catalogs, err := vault.files.search(ctx, map[string]string{labelKey: catalogLabel})
+	if err != nil {
+		return nil, err
+	}
+	var courseIDs []string
+	for _, catalog := range catalogs {
+		if courseID := catalog.AppProperties[courseKey]; !slices.Contains(courseIDs, courseID) {
+			courseIDs = append(courseIDs, courseID)
+		}
+	}
+	return courseIDs, nil
 }
 
 func (vault *CourseVault) Open(ctx context.Context, course archive.CatalogCourse) (archive.Shelf, error) {
@@ -57,8 +74,6 @@ func (vault *CourseVault) Open(ctx context.Context, course archive.CatalogCourse
 			shelf.folders[entry.AppProperties[pathKey]] = entry.ID
 		case fileLabel:
 			shelf.stored = append(shelf.stored, toStoredFile(entry))
-		case catalogLabel:
-			shelf.catalogIDs = append(shelf.catalogIDs, entry.ID)
 		}
 	}
 	return shelf, nil
@@ -67,6 +82,19 @@ func (vault *CourseVault) Open(ctx context.Context, course archive.CatalogCourse
 func (shelf *courseShelf) Files() []archive.StoredFile { return shelf.stored }
 
 func (shelf *courseShelf) ReadCatalog(ctx context.Context) ([]byte, bool, error) {
+	entries, err := shelf.files.search(ctx, map[string]string{courseKey: shelf.course.ID, labelKey: catalogLabel})
+	if err != nil {
+		return nil, false, err
+	}
+	shelf.catalogIDs = nil
+	if shelf.writtenCatalogID != "" {
+		shelf.catalogIDs = []string{shelf.writtenCatalogID}
+	}
+	for _, entry := range entries {
+		if entry.ID != shelf.writtenCatalogID {
+			shelf.catalogIDs = append(shelf.catalogIDs, entry.ID)
+		}
+	}
 	if len(shelf.catalogIDs) == 0 {
 		return nil, false, nil
 	}
@@ -89,7 +117,7 @@ func (shelf *courseShelf) WriteCatalog(ctx context.Context, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	shelf.catalogIDs = []string{stored.ID}
+	shelf.catalogIDs, shelf.writtenCatalogID = []string{stored.ID}, stored.ID
 	return nil
 }
 

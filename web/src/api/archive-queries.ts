@@ -1,7 +1,13 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { apiClient } from './client'
 import { ApiRequestError, QUERY_KEYS } from './queries'
-import type { ArchivedCourse, ArchiveDirection, ArchivePlan, ArchiveRun } from './types'
+import type {
+  ArchivedCourse,
+  ArchiveDirection,
+  ArchivePlan,
+  ArchiveRemoval,
+  ArchiveRun,
+} from './types'
 
 const ACTIVE_POLL_MS = 2000
 
@@ -91,4 +97,23 @@ export async function cancelArchive(courseId: string): Promise<void> {
   })
   if (!response.ok)
     throw new ApiRequestError('stop the Drive transfer', response.status, error?.detail)
+}
+
+export async function removeFromThisMachine(
+  courseId: string,
+  chapters: readonly string[],
+): Promise<ArchiveRemoval> {
+  const { data, error, response } = await apiClient.POST('/api/courses/{courseId}/archive/remove', {
+    params: { path: { courseId } },
+    body: { chapters: [...chapters] },
+  })
+  if (data === undefined)
+    throw new ApiRequestError(`remove chapters of ${courseId}`, response.status, error.detail)
+  return data
+}
+
+export async function refreshArchive(): Promise<void> {
+  const { error, response } = await apiClient.POST('/api/archive/refresh')
+  if (!response.ok)
+    throw new ApiRequestError('refresh the courses on Drive', response.status, error?.detail)
 }

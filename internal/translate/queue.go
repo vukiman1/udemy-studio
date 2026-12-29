@@ -49,6 +49,7 @@ type QueueDeps struct {
 	// OnTranslated runs after a course gained subtitles, so the library and search pick them up.
 	OnTranslated func(ctx context.Context) error
 	Logger       *slog.Logger
+	StartGate    sync.Locker
 }
 
 type Candidate struct {
@@ -107,6 +108,9 @@ type Queue struct {
 }
 
 func NewQueue(deps QueueDeps) *Queue {
+	if deps.StartGate == nil {
+		deps.StartGate = &sync.Mutex{}
+	}
 	return &Queue{deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, waiting: map[string]Plan{}}
 }
 
@@ -146,6 +150,8 @@ func (queue *Queue) addToPlan(plan *Plan, candidate Candidate) {
 
 // Start plans the course again, since files may have changed since it was shown, and queues it.
 func (queue *Queue) Start(ctx context.Context, courseID string) (Run, error) {
+	queue.deps.StartGate.Lock()
+	defer queue.deps.StartGate.Unlock()
 	plan, err := queue.Plan(ctx, courseID)
 	if err != nil {
 		return Run{}, err

@@ -11,7 +11,6 @@ import type {
 import { coursePath, lecturePath } from '../../app/paths'
 import { ProgressBar } from '../../app/ProgressBar'
 import { Button, ButtonVariant } from '../../ui/Button'
-import { ArchiveDialog } from '../archive/ArchiveDialog'
 import { CompressionDialog } from '../compression/CompressionDialog'
 import { formatBytes } from '../compression/format'
 import { PublishDialog } from '../publish/PublishDialog'
@@ -41,20 +40,26 @@ interface CourseCardProps {
   readonly tools: CourseTools | undefined
   readonly publish: CoursePublish | undefined
   readonly archive: CourseArchive | undefined
+  readonly onOpenArchive: () => void
 }
 
 enum OpenTool {
   Translation = 'translation',
   Compression = 'compression',
   Publish = 'publish',
-  Archive = 'archive',
 }
 
 const PERCENT = 100
 const BADGE =
   'inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-soft'
 
-export function CourseCard({ course, tools, publish, archive }: CourseCardProps): ReactElement {
+export function CourseCard({
+  course,
+  tools,
+  publish,
+  archive,
+  onOpenArchive,
+}: CourseCardProps): ReactElement {
   const [openTool, setOpenTool] = useState<OpenTool | undefined>(undefined)
   const translation = tools === undefined ? undefined : translationStatus(tools.translation)
   const compression = tools === undefined ? undefined : compressionStatus(tools.compression)
@@ -102,6 +107,9 @@ export function CourseCard({ course, tools, publish, archive }: CourseCardProps)
                 {archiveBadge(archive.archived)}
               </span>
             )}
+            {archive?.archived !== undefined && archive.archived.awayChapters > 0 && (
+              <span className={BADGE}>{archive.archived.awayChapters} not here</span>
+            )}
           </span>
         </div>
       </div>
@@ -137,13 +145,7 @@ export function CourseCard({ course, tools, publish, archive }: CourseCardProps)
           />
         )}
         {archiving !== undefined && (
-          <CourseToolButton
-            icon={HardDriveUpload}
-            status={archiving}
-            onOpen={() => {
-              setOpenTool(OpenTool.Archive)
-            }}
-          />
+          <CourseToolButton icon={HardDriveUpload} status={archiving} onOpen={onOpenArchive} />
         )}
       </div>
       {running !== undefined && (
@@ -174,14 +176,6 @@ export function CourseCard({ course, tools, publish, archive }: CourseCardProps)
           courseId={course.id}
           title={course.title}
           run={publish.run}
-          onClose={close}
-        />
-      )}
-      {openTool === OpenTool.Archive && archive !== undefined && (
-        <ArchiveDialog
-          courseId={course.id}
-          title={course.title}
-          run={archive.run}
           onClose={close}
         />
       )}

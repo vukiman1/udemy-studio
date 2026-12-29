@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5" //nolint:gosec // reason: Drive reports MD5, it is not used for security
 	"encoding/hex"
@@ -57,15 +58,9 @@ func (service *Service) survey(ctx context.Context, courseID string) (survey, er
 	if err != nil {
 		return survey{}, err
 	}
-	raw, isFound, err := shelf.ReadCatalog(ctx)
+	catalog, isFound, err := readCatalog(ctx, shelf)
 	if err != nil {
 		return survey{}, err
-	}
-	catalog := Catalog{Format: CatalogFormat}
-	if isFound {
-		if catalog, err = DecodeCatalog(raw); err != nil {
-			return survey{}, err
-		}
 	}
 	found := survey{shelf: shelf, catalog: catalog, stored: shelf.Files()}
 	switch {
@@ -129,7 +124,7 @@ func (service *Service) archive(ctx context.Context, running *job) error {
 		}
 	})
 	for _, chapter := range groups {
-		if err := service.checkAccount(ctx, running); err != nil {
+		if err := service.checkAccount(ctx, running.email); err != nil {
 			return err
 		}
 		if err := service.archiveChapter(ctx, running, &found, chapter); err != nil {
@@ -167,15 +162,37 @@ func (service *Service) sendChapter(ctx context.Context, running *job, found *su
 	if slices.Equal(chapterFiles(found.catalog, chapter), chapterFiles(updated, chapter)) {
 		return nil
 	}
-	raw, err := updated.Encode()
+	latest, isFound, err := readCatalog(ctx, found.shelf)
+	if err != nil {
+		return err
+	}
+	if !isFound && len(found.catalog.Files) > 0 {
+		return fmt.Errorf("%w: studio.json is missing", ErrCatalogChanged)
+	}
+	latest.Course = found.catalog.Course
+	merged := latest.WithChapter(chapter, recorded, updated.ArchivedAt)
+	theirs, ours := chapterFiles(latest, chapter), chapterFiles(merged, chapter)
+	if !slices.Equal(theirs, chapterFiles(found.catalog, chapter)) && !slices.Equal(theirs, ours) {
+		return fmt.Errorf("%w: %s", ErrCatalogChanged, cmp.Or(chapter, latest.Course.Title))
+	}
+	raw, err := merged.Encode()
 	if err != nil {
 		return err
 	}
 	if err := found.shelf.WriteCatalog(ctx, raw); err != nil {
 		return err
 	}
-	found.catalog = updated
+	found.catalog = merged
 	return nil
+}
+
+func readCatalog(ctx context.Context, shelf Shelf) (catalog Catalog, isFound bool, err error) {
+	raw, isFound, err := shelf.ReadCatalog(ctx)
+	if err != nil || !isFound {
+		return Catalog{Format: CatalogFormat}, false, err
+	}
+	catalog, err = DecodeCatalog(raw)
+	return catalog, true, err
 }
 
 func (service *Service) trashReplaced(ctx context.Context, found survey, previous []CatalogFile) {

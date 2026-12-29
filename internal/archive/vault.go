@@ -12,6 +12,7 @@ var (
 )
 
 type Vault interface {
+	Courses(ctx context.Context) ([]string, error)
 	Open(ctx context.Context, course CatalogCourse) (Shelf, error)
 }
 

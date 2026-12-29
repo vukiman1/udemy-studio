@@ -27,7 +27,7 @@ type courseWork struct {
 	publishing  *publish.Service
 }
 
-func newArchive(google *googleaccount.Service, drive *googledrive.Files, database *sql.DB, media *os.Root, refresher libraryRefresher, work courseWork, logger *slog.Logger) *archive.Service {
+func newArchive(google *googleaccount.Service, drive *googledrive.Files, database *sql.DB, media *os.Root, refresher libraryRefresher, work courseWork, fileGate archive.FileGate, logger *slog.Logger) *archive.Service {
 	return archive.NewService(archive.Deps{
 		Catalog:     refresher.catalog,
 		Files:       media.FS(),
@@ -36,13 +36,14 @@ func newArchive(google *googleaccount.Service, drive *googledrive.Files, databas
 		Store:       sqlite.NewArchiveStore(database),
 		Account:     google,
 		BusyWith:    work.busyWith,
+		FileGate:    fileGate,
 		RetryDelays: archiveRetryDelays,
 		Now:         time.Now,
 		Logger:      logger,
 
-		LocalFreeBytes: func() (int64, error) { return diskspace.Free(media.Name()) },
-		AfterChapter:   refresher.afterChapterDownloaded,
-		AfterDownload:  refresher.afterLibraryChanged,
+		LocalFreeBytes:     func() (int64, error) { return diskspace.Free(media.Name()) },
+		AfterChapter:       refresher.afterChapterDownloaded,
+		AfterLibraryChange: refresher.afterLibraryChanged,
 	})
 }
 

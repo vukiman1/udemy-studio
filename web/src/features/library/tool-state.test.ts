@@ -107,7 +107,16 @@ describe('archiveStatus', () => {
     totalBytes: 1000,
     sentBytes: 420,
   }
-  const archived = { courseId: 'course', archivedChapters: 15, totalChapters: 23, changed: true }
+  const archived = {
+    courseId: 'course',
+    title: 'Course',
+    sizeBytes: 1_000,
+    archivedChapters: 15,
+    totalChapters: 23,
+    awayChapters: 0,
+    changed: true,
+    isHere: true,
+  }
 
   it('tells a waiting course from one being sent', () => {
     expect(archiveStatus(run, undefined).label).toBe('Drive 42%')

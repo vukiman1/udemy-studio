@@ -1,24 +1,27 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Pause } from 'lucide-react'
+import { CircleCheck, Pause } from 'lucide-react'
 import { useState, type ReactElement, type ReactNode } from 'react'
 import {
   cancelArchive,
   isArchiving,
+  removeFromThisMachine,
   startTransfer,
   useArchivePlan,
 } from '../../api/archive-queries'
 import { QUERY_KEYS } from '../../api/queries'
-import type { ArchiveDirection, ArchivePlan, ArchiveRun } from '../../api/types'
+import type { ArchiveDirection, ArchivePlan, ArchiveRemoval, ArchiveRun } from '../../api/types'
 import { Dialog, DialogBody, DialogFooter } from '../../app/Dialog'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
 import { TransferProgress } from '../../app/TransferProgress'
 import { TransferResult } from '../../app/TransferResult'
 import { Button, ButtonVariant } from '../../ui/Button'
+import { formatBytes } from '../compression/format'
 import { useHasWatchedRun } from '../publish/use-has-watched-run'
+import { ArchiveModeSwitch } from './ArchiveModeSwitch'
 import { ArchivePlanForm } from './ArchivePlanForm'
-import { initialDirection } from './archive-selection'
-import { DirectionSwitch } from './DirectionSwitch'
+import { ArchiveMode, availableModes, chapterCount, initialMode } from './archive-selection'
 import { DownloadPlanForm } from './DownloadPlanForm'
+import { RemoveChaptersForm } from './RemoveChaptersForm'
 
 interface TransferRequest {
   readonly direction: ArchiveDirection
@@ -42,10 +45,23 @@ export function ArchiveDialog({ courseId, title, run, onClose }: ArchiveDialogPr
     onSuccess: refresh,
   })
   const cancel = useMutation({ mutationFn: () => cancelArchive(courseId), onSuccess: refresh })
+  const remove = useMutation({
+    mutationFn: (chapters: readonly string[]) => removeFromThisMachine(courseId, chapters),
+    onSettled: () =>
+      Promise.all(
+        [
+          QUERY_KEYS.courses,
+          QUERY_KEYS.course(courseId),
+          QUERY_KEYS.courseTools,
+          QUERY_KEYS.archivedCourses,
+          QUERY_KEYS.archivePlan(courseId),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
+  })
   const isActive = run !== undefined && isArchiving(run)
   const hasWatchedRun = useHasWatchedRun(isActive, start.isSuccess)
   const shownRun = run !== undefined && (hasWatchedRun || run.state === 'failed') ? run : undefined
-  const error = start.error ?? cancel.error
+  const error = start.error ?? cancel.error ?? remove.error
 
   return (
     <Dialog label={`Drive: ${title}`} onClose={onClose}>
@@ -78,10 +94,22 @@ export function ArchiveDialog({ courseId, title, run, onClose }: ArchiveDialogPr
           courseId={courseId}
           lastDirection={shownRun?.direction}
           isStarting={start.isPending}
-          onStart={start.mutate}
+          isRemoving={remove.isPending}
+          onStart={(request) => {
+            remove.reset()
+            start.mutate(request)
+          }}
+          onRemove={(chapters) => {
+            start.reset()
+            remove.mutate(chapters)
+          }}
           onDismiss={onClose}
         >
-          <RunResult run={shownRun} />
+          {remove.data === undefined ? (
+            <RunResult run={shownRun} />
+          ) : (
+            <RemovalResult removal={remove.data} />
+          )}
           {error !== null && <ErrorNote message={error.message} />}
         </ArchivePlanSection>
       )}
@@ -98,11 +126,29 @@ function RunResult({ run }: RunResultProps): ReactElement | null {
   return <TransferResult run={run} state={run.state} />
 }
 
+interface RemovalResultProps {
+  readonly removal: ArchiveRemoval
+}
+
+function RemovalResult({ removal }: RemovalResultProps): ReactElement {
+  return (
+    <p
+      className="flex items-center gap-3 rounded-xl bg-success-soft px-4 py-3.5 text-[13px] font-semibold text-success"
+      role="status"
+    >
+      <CircleCheck className="size-[18px] shrink-0" aria-hidden="true" />
+      {`Removed ${chapterCount(removal.chapters)} · ${formatBytes(removal.freedBytes)}`}
+    </p>
+  )
+}
+
 interface ArchivePlanSectionProps {
   readonly courseId: string
   readonly lastDirection: ArchiveDirection | undefined
   readonly isStarting: boolean
+  readonly isRemoving: boolean
   readonly onStart: (request: TransferRequest) => void
+  readonly onRemove: (chapters: readonly string[]) => void
   readonly onDismiss: () => void
   readonly children: ReactNode
 }
@@ -143,24 +189,44 @@ interface TransferFormProps extends Omit<ArchivePlanSectionProps, 'courseId'> {
 function TransferForm({
   plan,
   lastDirection,
+  isStarting,
+  isRemoving,
   onStart,
+  onRemove,
+  onDismiss,
   children,
-  ...form
 }: TransferFormProps): ReactElement {
-  const [direction, setDirection] = useState(() => initialDirection(plan, lastDirection))
-  const Form = direction === 'upload' ? ArchivePlanForm : DownloadPlanForm
+  const [mode, setMode] = useState(() => initialMode(plan, lastDirection))
+  const modes = availableModes(plan)
+  const header = (
+    <>
+      {children}
+      {modes.length > 1 && <ArchiveModeSwitch modes={modes} mode={mode} onChange={setMode} />}
+    </>
+  )
+  if (mode === ArchiveMode.Remove)
+    return (
+      <RemoveChaptersForm
+        plan={plan}
+        isRemoving={isRemoving}
+        onRemove={onRemove}
+        onDismiss={onDismiss}
+      >
+        {header}
+      </RemoveChaptersForm>
+    )
+  const isSending = mode === ArchiveMode.Send
+  const Form = isSending ? ArchivePlanForm : DownloadPlanForm
   return (
     <Form
       plan={plan}
+      isStarting={isStarting || isRemoving}
       onStart={(chapters) => {
-        onStart({ direction, chapters })
+        onStart({ direction: isSending ? 'upload' : 'download', chapters })
       }}
-      {...form}
+      onDismiss={onDismiss}
     >
-      {children}
-      {plan.downloads.length > 0 && (
-        <DirectionSwitch direction={direction} onChange={setDirection} />
-      )}
+      {header}
     </Form>
   )
 }

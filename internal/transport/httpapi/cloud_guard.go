@@ -24,6 +24,7 @@ var libraryOnlyRoutes = []string{
 	"/api/courses/{courseId}/archive",
 	"/api/courses/{courseId}/archive/download",
 	"/api/courses/{courseId}/archive/plan",
+	"/api/courses/{courseId}/archive/remove",
 	"/api/courses/{courseId}/publish",
 	"/api/courses/{courseId}/publish/plan",
 }

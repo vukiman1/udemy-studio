@@ -6,7 +6,7 @@ import { Button, ButtonVariant } from '../../ui/Button'
 import { ChapterPicker } from '../../ui/ChapterPicker'
 import { StatTile } from '../../ui/StatTile'
 import { formatBytes } from '../compression/format'
-import { canDownload, selectedDownloadBytes } from './archive-selection'
+import { canDownload, initialDownloads, selectedDownloadBytes } from './archive-selection'
 
 interface DownloadPlanFormProps {
   readonly plan: ArchivePlan
@@ -23,7 +23,7 @@ export function DownloadPlanForm({
   onDismiss,
   children,
 }: DownloadPlanFormProps): ReactElement {
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [selected, setSelected] = useState(() => initialDownloads(plan))
   const downloadBytes = selectedDownloadBytes(plan, selected)
   const fits = downloadBytes <= plan.localFreeBytes
 
