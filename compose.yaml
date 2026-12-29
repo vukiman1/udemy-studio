@@ -18,6 +18,8 @@ services:
     environment:
       # The tunnel's hostname, such as studio.example.com; the app refuses hostnames it was not told about.
       UDEMY_STUDIO_PUBLIC_HOST: ${PUBLIC_HOST:-}
+      UDEMY_STUDIO_GOOGLE_CLIENT_ID: ${UDEMY_STUDIO_GOOGLE_CLIENT_ID:-}
+      UDEMY_STUDIO_GOOGLE_CLIENT_SECRET: ${UDEMY_STUDIO_GOOGLE_CLIENT_SECRET:-}
     restart: unless-stopped
 
   # Runs only with COMPOSE_PROFILES=tunnel. Point the tunnel's public hostname at http://udemy-studio:8765 and put a

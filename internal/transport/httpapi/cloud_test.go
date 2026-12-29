@@ -42,7 +42,7 @@ func TestCloudVideosRedirectToASignedLink(t *testing.T) {
 
 func TestTheCloudCopyRefusesLibraryOnlyRoutesButServesTheCourse(t *testing.T) {
 	app := newCloudTestApp(t)
-	for _, path := range []string{"/api/library/tools", "/api/publish", "/api/courses/" + app.library.Courses[0].ID + "/translation/plan"} {
+	for _, path := range []string{"/api/library/tools", "/api/publish", "/api/google", "/api/courses/" + app.library.Courses[0].ID + "/translation/plan"} {
 		assertProblem(t, app.do(t, http.MethodGet, path, nil), http.StatusForbidden)
 	}
 	if result := app.do(t, http.MethodGet, "/api/courses", nil); result.status != http.StatusOK {

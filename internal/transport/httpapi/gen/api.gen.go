@@ -59,6 +59,33 @@ func (e CompressionRunState) Valid() bool {
 	}
 }
 
+// Defines values for GoogleAccountState.
+const (
+	GoogleExpired     GoogleAccountState = "expired"
+	GoogleSignedIn    GoogleAccountState = "signed_in"
+	GoogleSignedOut   GoogleAccountState = "signed_out"
+	GoogleUnavailable GoogleAccountState = "unavailable"
+	GoogleWaiting     GoogleAccountState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the GoogleAccountState enum.
+func (e GoogleAccountState) Valid() bool {
+	switch e {
+	case GoogleExpired:
+		return true
+	case GoogleSignedIn:
+		return true
+	case GoogleSignedOut:
+		return true
+	case GoogleUnavailable:
+		return true
+	case GoogleWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthRole.
 const (
 	Cloud   HealthRole = "cloud"
@@ -476,6 +503,25 @@ type Cue struct {
 type CueLine struct {
 	Language string `json:"language"`
 	Text     string `json:"text"`
+}
+
+// GoogleAccount defines model for GoogleAccount.
+type GoogleAccount struct {
+	Email           *string            `json:"email,omitempty"`
+	Failure         *string            `json:"failure,omitempty"`
+	State           GoogleAccountState `json:"state"`
+	UserCode        *string            `json:"userCode,omitempty"`
+	VerificationUrl *string            `json:"verificationUrl,omitempty"`
+}
+
+// GoogleAccountState defines model for GoogleAccount.State.
+type GoogleAccountState string
+
+// GoogleUsage defines model for GoogleUsage.
+type GoogleUsage struct {
+	// QuotaBytes Left out when the account has no limit
+	QuotaBytes *int64 `json:"quotaBytes,omitempty"`
+	UsedBytes  int64  `json:"usedBytes"`
 }
 
 // Health defines model for Health.
@@ -1063,6 +1109,21 @@ type ServerInterface interface {
 	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
 	// (POST /api/downloads/tokens/{host}/check)
 	CheckPastedLogin(w http.ResponseWriter, r *http.Request, host string)
+	// SignOutOfGoogle Forget the Google sign-in on this server
+	// (DELETE /api/google)
+	SignOutOfGoogle(w http.ResponseWriter, r *http.Request)
+	// GetGoogleAccount Who is signed in to Google, or the code to type while signing in
+	// (GET /api/google)
+	GetGoogleAccount(w http.ResponseWriter, r *http.Request)
+	// CancelGoogleSignIn Stop waiting for approval
+	// (DELETE /api/google/sign-in)
+	CancelGoogleSignIn(w http.ResponseWriter, r *http.Request)
+	// StartGoogleSignIn Ask Google for a code to type on its page; a sign-in already waiting keeps its code
+	// (POST /api/google/sign-in)
+	StartGoogleSignIn(w http.ResponseWriter, r *http.Request)
+	// GetGoogleUsage Bytes the signed-in Google account uses, against its limit
+	// (GET /api/google/usage)
+	GetGoogleUsage(w http.ResponseWriter, r *http.Request)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(w http.ResponseWriter, r *http.Request)
@@ -1713,6 +1774,76 @@ func (siw *ServerInterfaceWrapper) CheckPastedLogin(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CheckPastedLogin(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignOutOfGoogle operation middleware
+func (siw *ServerInterfaceWrapper) SignOutOfGoogle(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignOutOfGoogle(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGoogleAccount operation middleware
+func (siw *ServerInterfaceWrapper) GetGoogleAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGoogleAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelGoogleSignIn operation middleware
+func (siw *ServerInterfaceWrapper) CancelGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelGoogleSignIn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartGoogleSignIn operation middleware
+func (siw *ServerInterfaceWrapper) StartGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartGoogleSignIn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGoogleUsage operation middleware
+func (siw *ServerInterfaceWrapper) GetGoogleUsage(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGoogleUsage(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2487,6 +2618,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/storage", wrapper.GetStorageSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/storage", wrapper.SaveStorageSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/storage/usage", wrapper.GetStorageUsage)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/google", wrapper.SignOutOfGoogle)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/google", wrapper.GetGoogleAccount)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/google/sign-in", wrapper.CancelGoogleSignIn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/google/sign-in", wrapper.StartGoogleSignIn)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/google/usage", wrapper.GetGoogleUsage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/storage/check", wrapper.CheckStorage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/courses/{courseId}/publish/plan", wrapper.PlanCoursePublish)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/publish", wrapper.StartCoursePublish)
@@ -3799,6 +3935,171 @@ func (response CheckPastedLogin503ApplicationProblemPlusJSONResponse) VisitCheck
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignOutOfGoogleRequestObject struct {
+}
+
+type SignOutOfGoogleResponseObject interface {
+	VisitSignOutOfGoogleResponse(w http.ResponseWriter) error
+}
+
+type SignOutOfGoogle204Response struct {
+}
+
+func (response SignOutOfGoogle204Response) VisitSignOutOfGoogleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetGoogleAccountRequestObject struct {
+}
+
+type GetGoogleAccountResponseObject interface {
+	VisitGetGoogleAccountResponse(w http.ResponseWriter) error
+}
+
+type GetGoogleAccount200JSONResponse GoogleAccount
+
+func (response GetGoogleAccount200JSONResponse) VisitGetGoogleAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelGoogleSignInRequestObject struct {
+}
+
+type CancelGoogleSignInResponseObject interface {
+	VisitCancelGoogleSignInResponse(w http.ResponseWriter) error
+}
+
+type CancelGoogleSignIn204Response struct {
+}
+
+func (response CancelGoogleSignIn204Response) VisitCancelGoogleSignInResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StartGoogleSignInRequestObject struct {
+}
+
+type StartGoogleSignInResponseObject interface {
+	VisitStartGoogleSignInResponse(w http.ResponseWriter) error
+}
+
+type StartGoogleSignIn202JSONResponse GoogleAccount
+
+func (response StartGoogleSignIn202JSONResponse) VisitStartGoogleSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartGoogleSignIn409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response StartGoogleSignIn409ApplicationProblemPlusJSONResponse) VisitStartGoogleSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartGoogleSignIn502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response StartGoogleSignIn502ApplicationProblemPlusJSONResponse) VisitStartGoogleSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGoogleUsageRequestObject struct {
+}
+
+type GetGoogleUsageResponseObject interface {
+	VisitGetGoogleUsageResponse(w http.ResponseWriter) error
+}
+
+type GetGoogleUsage200JSONResponse GoogleUsage
+
+func (response GetGoogleUsage200JSONResponse) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGoogleUsage204Response struct {
+}
+
+func (response GetGoogleUsage204Response) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetGoogleUsage409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response GetGoogleUsage409ApplicationProblemPlusJSONResponse) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGoogleUsage502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response GetGoogleUsage502ApplicationProblemPlusJSONResponse) VisitGetGoogleUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5231,6 +5532,21 @@ type StrictServerInterface interface {
 	// CheckPastedLogin Ask the portal whether the token saved for it is still accepted
 	// (POST /api/downloads/tokens/{host}/check)
 	CheckPastedLogin(ctx context.Context, request CheckPastedLoginRequestObject) (CheckPastedLoginResponseObject, error)
+	// SignOutOfGoogle Forget the Google sign-in on this server
+	// (DELETE /api/google)
+	SignOutOfGoogle(ctx context.Context, request SignOutOfGoogleRequestObject) (SignOutOfGoogleResponseObject, error)
+	// GetGoogleAccount Who is signed in to Google, or the code to type while signing in
+	// (GET /api/google)
+	GetGoogleAccount(ctx context.Context, request GetGoogleAccountRequestObject) (GetGoogleAccountResponseObject, error)
+	// CancelGoogleSignIn Stop waiting for approval
+	// (DELETE /api/google/sign-in)
+	CancelGoogleSignIn(ctx context.Context, request CancelGoogleSignInRequestObject) (CancelGoogleSignInResponseObject, error)
+	// StartGoogleSignIn Ask Google for a code to type on its page; a sign-in already waiting keeps its code
+	// (POST /api/google/sign-in)
+	StartGoogleSignIn(ctx context.Context, request StartGoogleSignInRequestObject) (StartGoogleSignInResponseObject, error)
+	// GetGoogleUsage Bytes the signed-in Google account uses, against its limit
+	// (GET /api/google/usage)
+	GetGoogleUsage(ctx context.Context, request GetGoogleUsageRequestObject) (GetGoogleUsageResponseObject, error)
 	// ListHistory The lectures most recently watched, newest first
 	// (GET /api/history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
@@ -6085,6 +6401,126 @@ func (sh *strictHandler) CheckPastedLogin(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CheckPastedLoginResponseObject); ok {
 		if err := validResponse.VisitCheckPastedLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignOutOfGoogle operation middleware
+func (sh *strictHandler) SignOutOfGoogle(w http.ResponseWriter, r *http.Request) {
+	var request SignOutOfGoogleRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignOutOfGoogle(ctx, request.(SignOutOfGoogleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignOutOfGoogle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignOutOfGoogleResponseObject); ok {
+		if err := validResponse.VisitSignOutOfGoogleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGoogleAccount operation middleware
+func (sh *strictHandler) GetGoogleAccount(w http.ResponseWriter, r *http.Request) {
+	var request GetGoogleAccountRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetGoogleAccount(ctx, request.(GetGoogleAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGoogleAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGoogleAccountResponseObject); ok {
+		if err := validResponse.VisitGetGoogleAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelGoogleSignIn operation middleware
+func (sh *strictHandler) CancelGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+	var request CancelGoogleSignInRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CancelGoogleSignIn(ctx, request.(CancelGoogleSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelGoogleSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelGoogleSignInResponseObject); ok {
+		if err := validResponse.VisitCancelGoogleSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartGoogleSignIn operation middleware
+func (sh *strictHandler) StartGoogleSignIn(w http.ResponseWriter, r *http.Request) {
+	var request StartGoogleSignInRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartGoogleSignIn(ctx, request.(StartGoogleSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartGoogleSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartGoogleSignInResponseObject); ok {
+		if err := validResponse.VisitStartGoogleSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGoogleUsage operation middleware
+func (sh *strictHandler) GetGoogleUsage(w http.ResponseWriter, r *http.Request) {
+	var request GetGoogleUsageRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetGoogleUsage(ctx, request.(GetGoogleUsageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGoogleUsage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGoogleUsageResponseObject); ok {
+		if err := validResponse.VisitGetGoogleUsageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

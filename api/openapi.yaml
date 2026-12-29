@@ -507,6 +507,64 @@ paths:
         "502":
           $ref: "#/components/responses/ProviderUnreachable"
 
+  /api/google:
+    get:
+      operationId: getGoogleAccount
+      summary: Who is signed in to Google, or the code to type while signing in
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleAccount"
+    delete:
+      operationId: signOutOfGoogle
+      summary: Forget the Google sign-in on this server
+      responses:
+        "204":
+          description: Signed out
+
+  /api/google/sign-in:
+    post:
+      operationId: startGoogleSignIn
+      summary: Ask Google for a code to type on its page; a sign-in already waiting keeps its code
+      responses:
+        "202":
+          description: Waiting for approval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleAccount"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+    delete:
+      operationId: cancelGoogleSignIn
+      summary: Stop waiting for approval
+      responses:
+        "204":
+          description: Nothing is waiting
+
+  /api/google/usage:
+    get:
+      operationId: getGoogleUsage
+      summary: Bytes the signed-in Google account uses, against its limit
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleUsage"
+        "204":
+          description: Nobody is signed in
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
   /api/storage/check:
     post:
       operationId: checkStorage
@@ -1630,6 +1688,35 @@ components:
         quotaBytes:
           type: integer
           format: int64
+
+    GoogleAccount:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [unavailable, signed_out, waiting, signed_in, expired]
+          x-enum-varnames: [GoogleUnavailable, GoogleSignedOut, GoogleWaiting, GoogleSignedIn, GoogleExpired]
+        email:
+          type: string
+        userCode:
+          type: string
+        verificationUrl:
+          type: string
+        failure:
+          type: string
+
+    GoogleUsage:
+      type: object
+      required: [usedBytes]
+      properties:
+        usedBytes:
+          type: integer
+          format: int64
+        quotaBytes:
+          type: integer
+          format: int64
+          description: Left out when the account has no limit
 
     StorageDraft:
       type: object

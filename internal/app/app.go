@@ -12,7 +12,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/vukiman1/udemy-studio/internal/adapter/googledrive"
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
+	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/notes"
 	"github.com/vukiman1/udemy-studio/internal/progress"
@@ -41,6 +43,7 @@ type Options struct {
 	PublicHosts []string
 	Downloads   DownloadOptions
 	Compression CompressionOptions
+	Google      googledrive.Client
 }
 
 func Run(ctx context.Context, options Options, logger *slog.Logger) error {
@@ -83,8 +86,10 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 		return fmt.Errorf("load embedded frontend: %w", err)
 	}
 
+	var google *googleaccount.Service
 	var compression *transcode.Service
 	if options.Role != RoleCloud {
+		google = newGoogleAccount(options.Google, box, database, logger)
 		compression = newCompression(options.Compression, options.LibraryDir, media, database, catalog, logger)
 	}
 	refresher := libraryRefresher{
@@ -121,6 +126,7 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 		Translation:  translation,
 		AI:           ai,
 		Storage:      storage,
+		Google:       google,
 		Publish:      publishing,
 		Login:        downloads.login,
 		Jobs:         downloads.jobs,
@@ -149,6 +155,9 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	logger.Info("http server listening", "addr", listener.Addr().String(), "version", options.Version)
 	workers := append(downloads.workers(), refresher.indexSubtitles, translation.Run, publishing.Run)
 	workers = append(workers, source.workers(refresher.afterLibraryChanged)...)
+	if google != nil {
+		workers = append(workers, google.Run)
+	}
 	if compression != nil {
 		workers = append(workers, compression.Run, compression.Survey)
 	}

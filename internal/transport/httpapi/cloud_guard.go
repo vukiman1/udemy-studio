@@ -11,6 +11,8 @@ var libraryOnlyRoutes = []string{
 	"/api/jobs/",
 	"/api/events",
 	"/api/ai/",
+	"/api/google",
+	"/api/google/",
 	"/api/publish",
 	"/api/publish/",
 	"/api/courses/{courseId}/compression",

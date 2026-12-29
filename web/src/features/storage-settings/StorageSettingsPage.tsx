@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { useIsLibraryCopy } from '../../api/server-queries'
 import { useStorageSettings, useStorageUsage } from '../../api/storage-queries'
 import type { StorageSettings } from '../../api/types'
 import { PageStatus } from '../../app/PageStatus'
@@ -6,6 +7,7 @@ import { StorageUsageMeter } from '../../app/StorageUsageMeter'
 import { SettingsCard } from '../../ui/SettingsCard'
 import { SETTINGS_LABEL, SETTINGS_ROW } from '../../ui/settings-row'
 import { TEXT_FIELD } from '../../ui/text-field'
+import { GoogleDriveCard } from './GoogleDriveCard'
 import { StorageCheckField } from './StorageCheckField'
 import { StorageFooter } from './StorageFooter'
 import { StorageKeysField } from './StorageKeysField'
@@ -15,6 +17,7 @@ const URL_PLACEHOLDER = 'https://<account-id>.r2.cloudflarestorage.com/<bucket>'
 
 export function StorageSettingsPage(): ReactElement {
   const settings = useStorageSettings()
+  const isLibraryCopy = useIsLibraryCopy()
 
   return (
     <main className="grid max-w-[1160px] content-start gap-7 px-5 py-8 md:px-10 md:py-10">
@@ -23,6 +26,7 @@ export function StorageSettingsPage(): ReactElement {
       {settings.data !== undefined && (
         <StorageEditor key={settingsVersion(settings.data)} saved={settings.data} />
       )}
+      {isLibraryCopy && <GoogleDriveCard />}
     </main>
   )
 }

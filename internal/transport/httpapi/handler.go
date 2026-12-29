@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/vukiman1/udemy-studio/internal/download"
+	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/jobs"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/llm"
@@ -46,6 +47,7 @@ type Deps struct {
 	Translation *translate.Queue
 	AI          *llm.Service
 	Storage     *objectstore.Service
+	Google      *googleaccount.Service
 	Publish     *publish.Service
 	Login       *login.Service
 	Jobs        *jobs.Manager
