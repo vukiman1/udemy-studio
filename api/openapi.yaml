@@ -565,6 +565,62 @@ paths:
         "502":
           $ref: "#/components/responses/ProviderUnreachable"
 
+  /api/google/backup-status:
+    get:
+      operationId: getLearningBackupStatus
+      summary: When progress and notes last reached Google Drive, and why the last attempt failed
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearningBackupStatus"
+
+  /api/google/backups:
+    get:
+      operationId: listLearningBackups
+      summary: Backups of progress and notes on Google Drive, newest first
+      responses:
+        "200":
+          description: Backups
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LearningBackup"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/google/backups/{backupId}/restore:
+    post:
+      operationId: restoreLearningBackup
+      summary: Merge a backup into this server; newer progress and notes here are kept
+      parameters:
+        - name: backupId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What changed here
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoredLearning"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableBackup"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
   /api/storage/check:
     post:
       operationId: checkStorage
@@ -1186,6 +1242,12 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    UnreadableBackup:
+      description: The backup is damaged or was made by a newer version of the app
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     Conflict:
       description: The request conflicts with the current state
       content:
@@ -1717,6 +1779,43 @@ components:
           type: integer
           format: int64
           description: Left out when the account has no limit
+
+    LearningBackupStatus:
+      type: object
+      properties:
+        lastBackupAt:
+          type: string
+          format: date-time
+        failure:
+          type: string
+
+    LearningBackup:
+      type: object
+      required: [id, modifiedAt, lectures, notes, isThisInstallation, isSuggested]
+      properties:
+        id:
+          type: string
+        modifiedAt:
+          type: string
+          format: date-time
+        lectures:
+          type: integer
+        notes:
+          type: integer
+        isThisInstallation:
+          type: boolean
+        isSuggested:
+          type: boolean
+          description: Holds progress this server does not have
+
+    RestoredLearning:
+      type: object
+      required: [lectures, notes]
+      properties:
+        lectures:
+          type: integer
+        notes:
+          type: integer
 
     StorageDraft:
       type: object

@@ -455,6 +455,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/google/backup-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When progress and notes last reached Google Drive, and why the last attempt failed */
+        get: operations["getLearningBackupStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backups of progress and notes on Google Drive, newest first */
+        get: operations["listLearningBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/backups/{backupId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge a backup into this server; newer progress and notes here are kept */
+        post: operations["restoreLearningBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/storage/check": {
         parameters: {
             query?: never;
@@ -1132,6 +1183,25 @@ export interface components {
              */
             quotaBytes?: number;
         };
+        LearningBackupStatus: {
+            /** Format: date-time */
+            lastBackupAt?: string;
+            failure?: string;
+        };
+        LearningBackup: {
+            id: string;
+            /** Format: date-time */
+            modifiedAt: string;
+            lectures: number;
+            notes: number;
+            isThisInstallation: boolean;
+            /** @description Holds progress this server does not have */
+            isSuggested: boolean;
+        };
+        RestoredLearning: {
+            lectures: number;
+            notes: number;
+        };
         StorageDraft: {
             /** @description The S3 API URL, such as https://<account-id>.r2.cloudflarestorage.com/<bucket> */
             url: string;
@@ -1417,6 +1487,15 @@ export interface components {
         };
         /** @description An outside service, such as the AI provider or Udemy, could not be reached */
         ProviderUnreachable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The backup is damaged or was made by a newer version of the app */
+        UnreadableBackup: {
             headers: {
                 [name: string]: unknown;
             };
@@ -2280,6 +2359,74 @@ export interface operations {
                 content?: never;
             };
             409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    getLearningBackupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningBackupStatus"];
+                };
+            };
+        };
+    };
+    listLearningBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningBackup"][];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    restoreLearningBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What changed here */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredLearning"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableBackup"];
             502: components["responses"]["ProviderUnreachable"];
         };
     };

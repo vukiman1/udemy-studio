@@ -9,6 +9,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/download"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/jobs"
+	"github.com/vukiman1/udemy-studio/internal/learningbackup"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/llm"
 	"github.com/vukiman1/udemy-studio/internal/login"
@@ -43,14 +44,15 @@ type Deps struct {
 	Search      *search.Service
 	Notes       *notes.Service
 	// Compression is nil when ffmpeg or ffprobe is missing.
-	Compression *transcode.Service
-	Translation *translate.Queue
-	AI          *llm.Service
-	Storage     *objectstore.Service
-	Google      *googleaccount.Service
-	Publish     *publish.Service
-	Login       *login.Service
-	Jobs        *jobs.Manager
+	Compression    *transcode.Service
+	Translation    *translate.Queue
+	AI             *llm.Service
+	Storage        *objectstore.Service
+	Google         *googleaccount.Service
+	LearningBackup *learningbackup.Service
+	Publish        *publish.Service
+	Login          *login.Service
+	Jobs           *jobs.Manager
 	// Previewer and SavedCourses are nil with Jobs, when downloads cannot run.
 	Previewer    CoursePreviewer
 	SavedCourses *savedcourse.Service

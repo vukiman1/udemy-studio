@@ -61,6 +61,7 @@ func (server apiServer) GetGoogleUsage(ctx context.Context, _ gen.GetGoogleUsage
 func isGoogleConflict(err error) bool {
 	return errors.Is(err, googleaccount.ErrUnavailable) ||
 		errors.Is(err, googleaccount.ErrAlreadySignedIn) ||
+		errors.Is(err, googleaccount.ErrNotSignedIn) ||
 		errors.Is(err, googleaccount.ErrSignInExpired)
 }
 
@@ -69,6 +70,7 @@ func isGoogleFailure(err error) bool {
 		errors.Is(err, googleaccount.ErrRefused) ||
 		errors.Is(err, googleaccount.ErrClientRejected) ||
 		errors.Is(err, googleaccount.ErrDriveDisabled) ||
+		errors.Is(err, googleaccount.ErrDriveFull) ||
 		errors.Is(err, googleaccount.ErrTokenRejected)
 }
 
