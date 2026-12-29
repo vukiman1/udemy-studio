@@ -402,6 +402,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is signed in to Google, or the code to type while signing in */
+        get: operations["getGoogleAccount"];
+        put?: never;
+        post?: never;
+        /** Forget the Google sign-in on this server */
+        delete: operations["signOutOfGoogle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Google for a code to type on its page; a sign-in already waiting keeps its code */
+        post: operations["startGoogleSignIn"];
+        /** Stop waiting for approval */
+        delete: operations["cancelGoogleSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bytes the signed-in Google account uses, against its limit */
+        get: operations["getGoogleUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/storage/check": {
         parameters: {
             query?: never;
@@ -1061,6 +1114,23 @@ export interface components {
             usedBytes: number;
             /** Format: int64 */
             quotaBytes: number;
+        };
+        GoogleAccount: {
+            /** @enum {string} */
+            state: "unavailable" | "signed_out" | "waiting" | "signed_in" | "expired";
+            email?: string;
+            userCode?: string;
+            verificationUrl?: string;
+            failure?: string;
+        };
+        GoogleUsage: {
+            /** Format: int64 */
+            usedBytes: number;
+            /**
+             * Format: int64
+             * @description Left out when the account has no limit
+             */
+            quotaBytes?: number;
         };
         StorageDraft: {
             /** @description The S3 API URL, such as https://<account-id>.r2.cloudflarestorage.com/<bucket> */
@@ -2103,6 +2173,113 @@ export interface operations {
                 };
                 content?: never;
             };
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    getGoogleAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleAccount"];
+                };
+            };
+        };
+    };
+    signOutOfGoogle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Waiting for approval */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleAccount"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    cancelGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nothing is waiting */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getGoogleUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleUsage"];
+                };
+            };
+            /** @description Nobody is signed in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
             502: components["responses"]["ProviderUnreachable"];
         };
     };

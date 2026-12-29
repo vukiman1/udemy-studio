@@ -11,17 +11,24 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/vukiman1/udemy-studio/internal/adapter/googledrive"
 	"github.com/vukiman1/udemy-studio/internal/app"
+	"github.com/vukiman1/udemy-studio/internal/platform/secret"
 )
 
 // ErrInvalidPublicHost is a --public-host given as a URL or with a port instead of a bare hostname.
 var ErrInvalidPublicHost = errors.New("--public-host takes a hostname such as studio.example.com, without scheme, port or path")
+
+var ErrIncompleteGoogleClient = errors.New("set both " + googleClientIDEnv + " and " + googleClientSecretEnv + ", or neither")
 
 const (
 	defaultListenAddress = "127.0.0.1:8765"
 	libraryDirEnv        = "UDEMY_STUDIO_LIBRARY"
 	publicHostEnv        = "UDEMY_STUDIO_PUBLIC_HOST"
 	roleEnv              = "UDEMY_STUDIO_ROLE"
+
+	googleClientIDEnv     = "UDEMY_STUDIO_GOOGLE_CLIENT_ID"
+	googleClientSecretEnv = "UDEMY_STUDIO_GOOGLE_CLIENT_SECRET" //nolint:gosec // reason: the name of the variable, not its value
 )
 
 func newServeCommand(version string) *cobra.Command {
@@ -46,6 +53,9 @@ func newServeCommand(version string) *cobra.Command {
 				return err
 			}
 			if options.Role, err = app.ParseRole(role); err != nil {
+				return err
+			}
+			if options.Google, err = googleClient(os.Getenv(googleClientIDEnv), os.Getenv(googleClientSecretEnv)); err != nil {
 				return err
 			}
 			logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -105,6 +115,13 @@ func publicHosts(values []string) ([]string, error) {
 		hosts = append(hosts, host)
 	}
 	return hosts, nil
+}
+
+func googleClient(id, clientSecret string) (googledrive.Client, error) {
+	if (id == "") != (clientSecret == "") {
+		return googledrive.Client{}, ErrIncompleteGoogleClient
+	}
+	return googledrive.Client{ID: id, Secret: secret.New(clientSecret)}, nil
 }
 
 func splitList(value string) []string {
