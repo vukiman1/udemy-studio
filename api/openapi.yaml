@@ -644,6 +644,96 @@ paths:
           $ref: "#/components/responses/ProviderUnreachable"
 
 
+  /api/archive:
+    get:
+      operationId: listArchivedCourses
+      summary: Courses of this library that are on Google Drive, as last seen; Google is not asked
+      responses:
+        "200":
+          description: Courses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ArchivedCourse"
+
+  /api/archive/runs:
+    get:
+      operationId: listArchiveRuns
+      summary: The latest upload of each course since the server started
+      responses:
+        "200":
+          description: Uploads
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ArchiveRun"
+
+  /api/courses/{courseId}/archive/plan:
+    get:
+      operationId: planCourseArchive
+      summary: Which chapters are on Google Drive and what sending the others would take
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200":
+          description: Plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchivePlan"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+
+  /api/courses/{courseId}/archive:
+    post:
+      operationId: startCourseArchive
+      summary: Queue chosen chapters to be sent to Google Drive; chapters already there stay
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveRequest"
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveRun"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
+    delete:
+      operationId: cancelCourseArchive
+      summary: Stop sending a course; chapters already sent stay on Google Drive
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "204":
+          description: Stopping
+        "409":
+          $ref: "#/components/responses/Conflict"
+
   /api/courses/{courseId}/publish/plan:
     get:
       operationId: planCoursePublish
@@ -1238,6 +1328,12 @@ components:
             $ref: "#/components/schemas/Problem"
     ProviderUnreachable:
       description: An outside service, such as the AI provider or Udemy, could not be reached
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnreadableCatalog:
+      description: The course list on Google Drive is damaged or was made by a newer version of the app
       content:
         application/problem+json:
           schema:
@@ -1868,6 +1964,90 @@ components:
         publishedAt:
           type: string
           format: date-time
+
+    ArchivedCourse:
+      type: object
+      required: [courseId, archivedChapters, totalChapters, changed]
+      properties:
+        courseId:
+          type: string
+        archivedChapters:
+          type: integer
+        totalChapters:
+          type: integer
+        changed:
+          type: boolean
+          description: Whether an archived chapter differs from the files here
+
+    ArchiveChapter:
+      type: object
+      required: [dir, sizeBytes, pendingBytes, archived, changed]
+      properties:
+        dir:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        pendingBytes:
+          type: integer
+          format: int64
+        archived:
+          type: boolean
+        changed:
+          type: boolean
+
+    ArchivePlan:
+      type: object
+      required: [chapters, sharedPendingBytes]
+      properties:
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArchiveChapter"
+        sharedPendingBytes:
+          type: integer
+          format: int64
+          description: Bytes of files outside chapters that are sent along with any chapter
+        freeBytes:
+          type: integer
+          format: int64
+          description: Left out when the account has no limit
+
+    ArchiveRequest:
+      type: object
+      required: [chapters]
+      properties:
+        chapters:
+          type: array
+          items:
+            type: string
+
+    ArchiveRun:
+      type: object
+      required: [courseId, state, totalFiles, sentFiles, skippedFiles, totalBytes, sentBytes]
+      properties:
+        courseId:
+          type: string
+        state:
+          type: string
+          enum: [queued, running, done, failed, cancelled]
+        totalFiles:
+          type: integer
+        sentFiles:
+          type: integer
+        skippedFiles:
+          type: integer
+          description: Files already on Google Drive, unchanged
+        totalBytes:
+          type: integer
+          format: int64
+        sentBytes:
+          type: integer
+          format: int64
+        currentFile:
+          type: string
+        failure:
+          type: string
 
     PublishRequest:
       type: object

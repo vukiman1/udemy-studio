@@ -14,6 +14,7 @@ import (
 
 	"github.com/vukiman1/udemy-studio/internal/adapter/googledrive"
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
+	"github.com/vukiman1/udemy-studio/internal/archive"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/learningbackup"
 	"github.com/vukiman1/udemy-studio/internal/library"
@@ -88,11 +89,12 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	}
 
 	var google *googleaccount.Service
+	var drive *googledrive.Files
 	var learningBackup *learningbackup.Service
 	var compression *transcode.Service
 	if options.Role != RoleCloud {
 		google = newGoogleAccount(options.Google, box, database, logger)
-		drive := googledrive.NewFiles(googledrive.GoogleEndpoints, google)
+		drive = googledrive.NewFiles(googledrive.GoogleEndpoints, google)
 		learningBackup = newLearningBackup(google, drive, database, catalog, logger)
 		compression = newCompression(options.Compression, options.LibraryDir, media, database, catalog, logger)
 	}
@@ -115,6 +117,11 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	ai := newAISettings(box, database, logger)
 	publishing := newPublish(storage, catalog, media.FS(), logger)
 	translation := newTranslationQueue(media, refresher, ai, logger)
+	var archiving *archive.Service
+	if options.Role != RoleCloud {
+		work := courseWork{downloads: downloads.jobs, compression: compression, translation: translation, publishing: publishing}
+		archiving = newArchive(google, drive, database, catalog, media.FS(), work, logger)
+	}
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Version:        options.Version,
 		Frontend:       frontend,
@@ -132,6 +139,7 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 		Storage:        storage,
 		Google:         google,
 		LearningBackup: learningBackup,
+		Archive:        archiving,
 		Publish:        publishing,
 		Login:          downloads.login,
 		Jobs:           downloads.jobs,
@@ -161,7 +169,7 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	workers := append(downloads.workers(), refresher.indexSubtitles, translation.Run, publishing.Run)
 	workers = append(workers, source.workers(refresher.afterLibraryChanged)...)
 	if google != nil {
-		workers = append(workers, google.Run, learningBackup.Run)
+		workers = append(workers, google.Run, learningBackup.Run, archiving.Run)
 	}
 	if compression != nil {
 		workers = append(workers, compression.Run, compression.Survey)

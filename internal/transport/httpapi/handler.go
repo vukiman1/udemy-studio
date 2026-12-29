@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/vukiman1/udemy-studio/internal/archive"
 	"github.com/vukiman1/udemy-studio/internal/download"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/jobs"
@@ -50,6 +51,7 @@ type Deps struct {
 	Storage        *objectstore.Service
 	Google         *googleaccount.Service
 	LearningBackup *learningbackup.Service
+	Archive        *archive.Service
 	Publish        *publish.Service
 	Login          *login.Service
 	Jobs           *jobs.Manager

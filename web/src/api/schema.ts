@@ -523,6 +523,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Courses of this library that are on Google Drive, as last seen; Google is not asked */
+        get: operations["listArchivedCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archive/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest upload of each course since the server started */
+        get: operations["listArchiveRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which chapters are on Google Drive and what sending the others would take */
+        get: operations["planCourseArchive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue chosen chapters to be sent to Google Drive; chapters already there stay */
+        post: operations["startCourseArchive"];
+        /** Stop sending a course; chapters already sent stay on Google Drive */
+        delete: operations["cancelCourseArchive"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/{courseId}/publish/plan": {
         parameters: {
             query?: never;
@@ -1230,6 +1299,53 @@ export interface components {
             /** Format: date-time */
             publishedAt: string;
         };
+        ArchivedCourse: {
+            courseId: string;
+            archivedChapters: number;
+            totalChapters: number;
+            /** @description Whether an archived chapter differs from the files here */
+            changed: boolean;
+        };
+        ArchiveChapter: {
+            dir: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: int64 */
+            pendingBytes: number;
+            archived: boolean;
+            changed: boolean;
+        };
+        ArchivePlan: {
+            chapters: components["schemas"]["ArchiveChapter"][];
+            /**
+             * Format: int64
+             * @description Bytes of files outside chapters that are sent along with any chapter
+             */
+            sharedPendingBytes: number;
+            /**
+             * Format: int64
+             * @description Left out when the account has no limit
+             */
+            freeBytes?: number;
+        };
+        ArchiveRequest: {
+            chapters: string[];
+        };
+        ArchiveRun: {
+            courseId: string;
+            /** @enum {string} */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+            totalFiles: number;
+            sentFiles: number;
+            /** @description Files already on Google Drive, unchanged */
+            skippedFiles: number;
+            /** Format: int64 */
+            totalBytes: number;
+            /** Format: int64 */
+            sentBytes: number;
+            currentFile?: string;
+            failure?: string;
+        };
         PublishRequest: {
             /** @description Chapter folders to publish; anything else of the course in the bucket is removed */
             chapters: string[];
@@ -1487,6 +1603,15 @@ export interface components {
         };
         /** @description An outside service, such as the AI provider or Udemy, could not be reached */
         ProviderUnreachable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The course list on Google Drive is damaged or was made by a newer version of the app */
+        UnreadableCatalog: {
             headers: {
                 [name: string]: unknown;
             };
@@ -2454,6 +2579,124 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    listArchivedCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Courses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedCourse"][];
+                };
+            };
+        };
+    };
+    listArchiveRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Uploads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRun"][];
+                };
+            };
+        };
+    };
+    planCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivePlan"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    startCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
+        };
+    };
+    cancelCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopping */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
         };
     };
     planCoursePublish: {
