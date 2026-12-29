@@ -547,7 +547,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The latest upload of each course since the server started */
+        /** The latest transfer of each course to or from Google Drive since the server started */
         get: operations["listArchiveRuns"];
         put?: never;
         post?: never;
@@ -564,7 +564,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Which chapters are on Google Drive and what sending the others would take */
+        /** Which chapters are on Google Drive, what sending the others would take, and which can come back */
         get: operations["planCourseArchive"];
         put?: never;
         post?: never;
@@ -585,8 +585,25 @@ export interface paths {
         put?: never;
         /** Queue chosen chapters to be sent to Google Drive; chapters already there stay */
         post: operations["startCourseArchive"];
-        /** Stop sending a course; chapters already sent stay on Google Drive */
+        /** Stop sending or downloading a course; finished chapters stay where they are */
         delete: operations["cancelCourseArchive"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/{courseId}/archive/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue chosen chapters to come back from Google Drive; files already here are never replaced */
+        post: operations["downloadCourseArchive"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1315,7 +1332,26 @@ export interface components {
             archived: boolean;
             changed: boolean;
         };
+        ArchiveDownload: {
+            dir: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /**
+             * Format: int64
+             * @description Bytes left to download; an earlier run may have fetched some files
+             */
+            pendingBytes: number;
+            /** @description Files no longer intact on Google Drive; the chapter can only be downloaded when it is zero */
+            missingFiles: number;
+        };
         ArchivePlan: {
+            /** @description Chapters on Google Drive that this machine does not have */
+            downloads: components["schemas"]["ArchiveDownload"][];
+            /**
+             * Format: int64
+             * @description What a download may use here, after a reserve for the system
+             */
+            localFreeBytes: number;
             chapters: components["schemas"]["ArchiveChapter"][];
             /**
              * Format: int64
@@ -1334,10 +1370,14 @@ export interface components {
         ArchiveRun: {
             courseId: string;
             /** @enum {string} */
+            direction: "upload" | "download";
+            /** @description Downloaded chapters that are already in the library */
+            finishedChapters: number;
+            /** @enum {string} */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
             totalFiles: number;
             sentFiles: number;
-            /** @description Files already on Google Drive, unchanged */
+            /** @description Files that were already in place, unchanged */
             skippedFiles: number;
             /** Format: int64 */
             totalBytes: number;
@@ -2610,7 +2650,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Uploads */
+            /** @description Transfers */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2697,6 +2737,37 @@ export interface operations {
                 content?: never;
             };
             409: components["responses"]["Conflict"];
+        };
+    };
+    downloadCourseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnreadableCatalog"];
+            502: components["responses"]["ProviderUnreachable"];
         };
     };
     planCoursePublish: {

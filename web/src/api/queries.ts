@@ -24,6 +24,7 @@ export class ApiRequestError extends Error {
 
 export const QUERY_KEYS = {
   courses: ['courses'],
+  courseDetails: ['course'],
   course: (courseId: string) => ['course', courseId],
   cues: (lectureId: string, languages: readonly string[]) => [
     'cues',

@@ -35,6 +35,24 @@ func (e AIProviderId) Valid() bool {
 	}
 }
 
+// Defines values for ArchiveRunDirection.
+const (
+	Download ArchiveRunDirection = "download"
+	Upload   ArchiveRunDirection = "upload"
+)
+
+// Valid indicates whether the value is a known member of the ArchiveRunDirection enum.
+func (e ArchiveRunDirection) Valid() bool {
+	switch e {
+	case Download:
+		return true
+	case Upload:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ArchiveRunState.
 const (
 	ArchiveRunStateCancelled ArchiveRunState = "cancelled"
@@ -365,12 +383,30 @@ type ArchiveChapter struct {
 	SizeBytes    int64  `json:"sizeBytes"`
 }
 
+// ArchiveDownload defines model for ArchiveDownload.
+type ArchiveDownload struct {
+	Dir string `json:"dir"`
+
+	// MissingFiles Files no longer intact on Google Drive; the chapter can only be downloaded when it is zero
+	MissingFiles int `json:"missingFiles"`
+
+	// PendingBytes Bytes left to download; an earlier run may have fetched some files
+	PendingBytes int64 `json:"pendingBytes"`
+	SizeBytes    int64 `json:"sizeBytes"`
+}
+
 // ArchivePlan defines model for ArchivePlan.
 type ArchivePlan struct {
 	Chapters []ArchiveChapter `json:"chapters"`
 
+	// Downloads Chapters on Google Drive that this machine does not have
+	Downloads []ArchiveDownload `json:"downloads"`
+
 	// FreeBytes Left out when the account has no limit
 	FreeBytes *int64 `json:"freeBytes,omitempty"`
+
+	// LocalFreeBytes What a download may use here, after a reserve for the system
+	LocalFreeBytes int64 `json:"localFreeBytes"`
 
 	// SharedPendingBytes Bytes of files outside chapters that are sent along with any chapter
 	SharedPendingBytes int64 `json:"sharedPendingBytes"`
@@ -383,18 +419,25 @@ type ArchiveRequest struct {
 
 // ArchiveRun defines model for ArchiveRun.
 type ArchiveRun struct {
-	CourseId    string  `json:"courseId"`
-	CurrentFile *string `json:"currentFile,omitempty"`
-	Failure     *string `json:"failure,omitempty"`
-	SentBytes   int64   `json:"sentBytes"`
-	SentFiles   int     `json:"sentFiles"`
+	CourseId    string              `json:"courseId"`
+	CurrentFile *string             `json:"currentFile,omitempty"`
+	Direction   ArchiveRunDirection `json:"direction"`
+	Failure     *string             `json:"failure,omitempty"`
 
-	// SkippedFiles Files already on Google Drive, unchanged
+	// FinishedChapters Downloaded chapters that are already in the library
+	FinishedChapters int   `json:"finishedChapters"`
+	SentBytes        int64 `json:"sentBytes"`
+	SentFiles        int   `json:"sentFiles"`
+
+	// SkippedFiles Files that were already in place, unchanged
 	SkippedFiles int             `json:"skippedFiles"`
 	State        ArchiveRunState `json:"state"`
 	TotalBytes   int64           `json:"totalBytes"`
 	TotalFiles   int             `json:"totalFiles"`
 }
+
+// ArchiveRunDirection defines model for ArchiveRun.Direction.
+type ArchiveRunDirection string
 
 // ArchiveRunState defines model for ArchiveRun.State.
 type ArchiveRunState string
@@ -1103,6 +1146,9 @@ type SetAIEnabledJSONRequestBody = AIEnabled
 // StartCourseArchiveJSONRequestBody defines body for StartCourseArchive for application/json ContentType.
 type StartCourseArchiveJSONRequestBody = ArchiveRequest
 
+// DownloadCourseArchiveJSONRequestBody defines body for DownloadCourseArchive for application/json ContentType.
+type DownloadCourseArchiveJSONRequestBody = ArchiveRequest
+
 // StartCourseCompressionJSONRequestBody defines body for StartCourseCompression for application/json ContentType.
 type StartCourseCompressionJSONRequestBody = CompressionRequest
 
@@ -1162,7 +1208,7 @@ type ServerInterface interface {
 	// ListArchivedCourses Courses of this library that are on Google Drive, as last seen; Google is not asked
 	// (GET /api/archive)
 	ListArchivedCourses(w http.ResponseWriter, r *http.Request)
-	// ListArchiveRuns The latest upload of each course since the server started
+	// ListArchiveRuns The latest transfer of each course to or from Google Drive since the server started
 	// (GET /api/archive/runs)
 	ListArchiveRuns(w http.ResponseWriter, r *http.Request)
 	// GetContinue The lecture to open for "continue learning"
@@ -1174,13 +1220,16 @@ type ServerInterface interface {
 	// GetCourse Chapter and lecture tree with per-lecture progress
 	// (GET /api/courses/{courseId})
 	GetCourse(w http.ResponseWriter, r *http.Request, courseId CourseId)
-	// CancelCourseArchive Stop sending a course; chapters already sent stay on Google Drive
+	// CancelCourseArchive Stop sending or downloading a course; finished chapters stay where they are
 	// (DELETE /api/courses/{courseId}/archive)
 	CancelCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
 	// StartCourseArchive Queue chosen chapters to be sent to Google Drive; chapters already there stay
 	// (POST /api/courses/{courseId}/archive)
 	StartCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
-	// PlanCourseArchive Which chapters are on Google Drive and what sending the others would take
+	// DownloadCourseArchive Queue chosen chapters to come back from Google Drive; files already here are never replaced
+	// (POST /api/courses/{courseId}/archive/download)
+	DownloadCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// PlanCourseArchive Which chapters are on Google Drive, what sending the others would take, and which can come back
 	// (GET /api/courses/{courseId}/archive/plan)
 	PlanCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId)
 	// CancelCourseCompression Stop compressing a course; videos already compressed stay compressed
@@ -1583,6 +1632,32 @@ func (siw *ServerInterfaceWrapper) StartCourseArchive(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartCourseArchive(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadCourseArchive operation middleware
+func (siw *ServerInterfaceWrapper) DownloadCourseArchive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadCourseArchive(w, r, courseId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2929,6 +3004,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/courses/{courseId}/archive/plan", wrapper.PlanCourseArchive)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/courses/{courseId}/archive", wrapper.CancelCourseArchive)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/archive", wrapper.StartCourseArchive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/archive/download", wrapper.DownloadCourseArchive)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/courses/{courseId}/publish/plan", wrapper.PlanCoursePublish)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/courses/{courseId}/publish", wrapper.StartCoursePublish)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/publish", wrapper.CancelPublish)
@@ -3433,6 +3509,109 @@ type StartCourseArchive502ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response StartCourseArchive502ApplicationProblemPlusJSONResponse) VisitStartCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchiveRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+	Body     *DownloadCourseArchiveJSONRequestBody
+}
+
+type DownloadCourseArchiveResponseObject interface {
+	VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error
+}
+
+type DownloadCourseArchive202JSONResponse ArchiveRun
+
+func (response DownloadCourseArchive202JSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive400ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive404ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive409ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive422ApplicationProblemPlusJSONResponse struct {
+	UnreadableCatalogApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive422ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnreadableCatalogApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadCourseArchive502ApplicationProblemPlusJSONResponse struct {
+	ProviderUnreachableApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadCourseArchive502ApplicationProblemPlusJSONResponse) VisitDownloadCourseArchiveResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ProviderUnreachableApplicationProblemPlusJSONResponse); err != nil {
@@ -6204,7 +6383,7 @@ type StrictServerInterface interface {
 	// ListArchivedCourses Courses of this library that are on Google Drive, as last seen; Google is not asked
 	// (GET /api/archive)
 	ListArchivedCourses(ctx context.Context, request ListArchivedCoursesRequestObject) (ListArchivedCoursesResponseObject, error)
-	// ListArchiveRuns The latest upload of each course since the server started
+	// ListArchiveRuns The latest transfer of each course to or from Google Drive since the server started
 	// (GET /api/archive/runs)
 	ListArchiveRuns(ctx context.Context, request ListArchiveRunsRequestObject) (ListArchiveRunsResponseObject, error)
 	// GetContinue The lecture to open for "continue learning"
@@ -6216,13 +6395,16 @@ type StrictServerInterface interface {
 	// GetCourse Chapter and lecture tree with per-lecture progress
 	// (GET /api/courses/{courseId})
 	GetCourse(ctx context.Context, request GetCourseRequestObject) (GetCourseResponseObject, error)
-	// CancelCourseArchive Stop sending a course; chapters already sent stay on Google Drive
+	// CancelCourseArchive Stop sending or downloading a course; finished chapters stay where they are
 	// (DELETE /api/courses/{courseId}/archive)
 	CancelCourseArchive(ctx context.Context, request CancelCourseArchiveRequestObject) (CancelCourseArchiveResponseObject, error)
 	// StartCourseArchive Queue chosen chapters to be sent to Google Drive; chapters already there stay
 	// (POST /api/courses/{courseId}/archive)
 	StartCourseArchive(ctx context.Context, request StartCourseArchiveRequestObject) (StartCourseArchiveResponseObject, error)
-	// PlanCourseArchive Which chapters are on Google Drive and what sending the others would take
+	// DownloadCourseArchive Queue chosen chapters to come back from Google Drive; files already here are never replaced
+	// (POST /api/courses/{courseId}/archive/download)
+	DownloadCourseArchive(ctx context.Context, request DownloadCourseArchiveRequestObject) (DownloadCourseArchiveResponseObject, error)
+	// PlanCourseArchive Which chapters are on Google Drive, what sending the others would take, and which can come back
 	// (GET /api/courses/{courseId}/archive/plan)
 	PlanCourseArchive(ctx context.Context, request PlanCourseArchiveRequestObject) (PlanCourseArchiveResponseObject, error)
 	// CancelCourseCompression Stop compressing a course; videos already compressed stay compressed
@@ -6778,6 +6960,39 @@ func (sh *strictHandler) StartCourseArchive(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartCourseArchiveResponseObject); ok {
 		if err := validResponse.VisitStartCourseArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadCourseArchive operation middleware
+func (sh *strictHandler) DownloadCourseArchive(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request DownloadCourseArchiveRequestObject
+
+	request.CourseId = courseId
+
+	var body DownloadCourseArchiveJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadCourseArchive(ctx, request.(DownloadCourseArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadCourseArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadCourseArchiveResponseObject); ok {
+		if err := validResponse.VisitDownloadCourseArchiveResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

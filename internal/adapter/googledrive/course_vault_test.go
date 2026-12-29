@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -133,6 +135,56 @@ func TestEmptyFileIsStored(t *testing.T) {
 	}
 }
 
+func TestLargeFileIsReadInChunksAndSurvivesADrop(t *testing.T) {
+	t.Parallel()
+	drive := newTestDrive(t)
+	content := largeContent()
+	put(t, drive.open(t), "01 A/001.mp4", content)
+	drive.interruptRead = func(read int) *reply {
+		if read == 2 {
+			return &reply{isCut: true}
+		}
+		return nil
+	}
+	shelf := drive.open(t)
+	var into bytes.Buffer
+	var received int64
+	err := shelf.Get(t.Context(), archive.Download{
+		FileID: shelf.Files()[0].ID, SizeBytes: int64(len(content)), Into: &into,
+		OnReceived: func(delta int64) { received += delta },
+	})
+	if err != nil || !bytes.Equal(into.Bytes(), content) || received != int64(len(content)) {
+		t.Fatalf("Get = %v with %d bytes, reported %d; want the %d bytes sent", err, into.Len(), received, len(content))
+	}
+	want := []string{"bytes=0-8388607", "bytes=8388608-16777215", "bytes=8388608-16777215", "bytes=16777216-20971519"}
+	if diff := cmp.Diff(want, drive.readRanges); diff != "" {
+		t.Errorf("ranges asked for (-want +got):\n%s", diff)
+	}
+}
+
+func TestFileThatCannotBeReadIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, testCase := range map[string]struct {
+		refusal reply
+		want    error
+	}{
+		"gone":    {reply{status: http.StatusNotFound, body: `{}`}, archive.ErrGoneFromDrive},
+		"flagged": {reply{status: http.StatusForbidden, body: `{"error":{"errors":[{"reason":"cannotDownloadAbusiveFile"}]}}`}, archive.ErrFlaggedByDrive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			drive := newTestDrive(t)
+			put(t, drive.open(t), "01 A/001.mp4", []byte("video"))
+			drive.interruptRead = func(int) *reply { return &testCase.refusal }
+			shelf := drive.open(t)
+			err := shelf.Get(t.Context(), archive.Download{FileID: shelf.Files()[0].ID, SizeBytes: 5, Into: io.Discard, OnReceived: func(int64) {}})
+			if !errors.Is(err, testCase.want) || len(drive.waits) != 0 {
+				t.Errorf("Get = %v after %d waits, want %v at once", err, len(drive.waits), testCase.want)
+			}
+		})
+	}
+}
+
 func TestCourseIsFoundAfterItsFolderIsRenamedAndMoved(t *testing.T) {
 	t.Parallel()
 	drive := newTestDrive(t)
@@ -184,6 +236,15 @@ func TestBackupAndCourseShareOneRootFolder(t *testing.T) {
 	senders.Wait()
 	if roots := drive.named("Udemy Studio"); len(roots) != 1 {
 		t.Errorf("%d root folders, want 1", len(roots))
+	}
+}
+
+func TestCourseIDCannotWidenTheSearch(t *testing.T) {
+	t.Parallel()
+	drive := newTestDrive(t)
+	_, _ = NewCourseVault(drive.client).Open(t.Context(), archive.CatalogCourse{ID: "x' } or name != '"})
+	if want := `value='x\' } or name != \''`; !strings.Contains(drive.lastQuery, want) {
+		t.Errorf("query = %s, want it to contain %s", drive.lastQuery, want)
 	}
 }
 

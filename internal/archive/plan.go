@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	ErrNoChapters     = errors.New("choose at least one chapter to send")
+	ErrNoChapters     = errors.New("choose at least one chapter")
 	ErrUnknownChapter = errors.New("no such chapter in the course")
 )
 
@@ -29,6 +29,9 @@ type Plan struct {
 	SharedBytes   int64
 	SharedPending int64
 	FreeBytes     *int64
+
+	Downloads      []DownloadChapter
+	LocalFreeBytes int64
 }
 
 type ChapterPlan struct {

@@ -160,13 +160,14 @@ export function archiveStatus(
   if (run !== undefined && isArchiving(run)) {
     const share = run.totalBytes === 0 ? 0 : run.sentBytes / run.totalBytes
     const isQueued = run.state === 'queued'
+    const verb = run.direction === 'download' ? 'Downloading' : 'Sending'
     return {
       state: ToolState.Running,
       progress: share,
       label: isQueued ? 'Queued' : `${ARCHIVE_LABEL} ${String(Math.round(share * PERCENT))}%`,
       detail: isQueued
-        ? 'Waiting to be sent to Drive'
-        : `Sending ${String(run.sentFiles + run.skippedFiles)}/${String(run.totalFiles)} files`,
+        ? 'Waiting for another course'
+        : `${verb} ${String(run.sentFiles + run.skippedFiles)}/${String(run.totalFiles)} files`,
     }
   }
   const label = archived?.changed === true ? UPDATE_ARCHIVE_LABEL : ARCHIVE_LABEL
@@ -175,7 +176,7 @@ export function archiveStatus(
       state: ToolState.Failed,
       progress: NOTHING_RUNNING,
       label,
-      detail: 'Last upload failed',
+      detail: run.direction === 'download' ? 'Last download failed' : 'Last upload failed',
     }
   return {
     state: ToolState.Idle,

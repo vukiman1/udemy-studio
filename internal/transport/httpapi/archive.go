@@ -74,6 +74,26 @@ func (server apiServer) StartCourseArchive(ctx context.Context, request gen.Star
 	}
 }
 
+func (server apiServer) DownloadCourseArchive(ctx context.Context, request gen.DownloadCourseArchiveRequestObject) (gen.DownloadCourseArchiveResponseObject, error) {
+	run, err := server.deps.Archive.StartDownload(ctx, request.CourseId, request.Body.Chapters)
+	switch {
+	case err == nil:
+		return gen.DownloadCourseArchive202JSONResponse(toArchiveRun(run)), nil
+	case errors.Is(err, archive.ErrCourseNotFound):
+		return gen.DownloadCourseArchive404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+	case errors.Is(err, archive.ErrNoChapters), errors.Is(err, archive.ErrUnknownChapter):
+		return gen.DownloadCourseArchive400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
+	case isUnreadableCatalog(err):
+		return gen.DownloadCourseArchive422ApplicationProblemPlusJSONResponse{UnreadableCatalogApplicationProblemPlusJSONResponse: unreadableCatalog(err)}, nil
+	case isArchiveConflict(err), isGoogleConflict(err):
+		return gen.DownloadCourseArchive409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
+	case isGoogleFailure(err):
+		return gen.DownloadCourseArchive502ApplicationProblemPlusJSONResponse{ProviderUnreachableApplicationProblemPlusJSONResponse: providerUnreachable(err)}, nil
+	default:
+		return nil, err
+	}
+}
+
 func (server apiServer) CancelCourseArchive(_ context.Context, request gen.CancelCourseArchiveRequestObject) (gen.CancelCourseArchiveResponseObject, error) {
 	err := server.deps.Archive.Cancel(request.CourseId)
 	if errors.Is(err, archive.ErrNotQueued) {
@@ -93,6 +113,8 @@ func isArchiveConflict(err error) bool {
 	return errors.Is(err, archive.ErrCourseBusy) ||
 		errors.Is(err, archive.ErrAlreadyQueued) ||
 		errors.Is(err, archive.ErrUnfinishedDownload) ||
+		errors.Is(err, archive.ErrIncompleteOnDrive) ||
+		errors.Is(err, archive.ErrLocalDiskFull) ||
 		errors.Is(err, googleaccount.ErrDriveFull)
 }
 
@@ -111,18 +133,30 @@ func toArchivePlan(plan archive.Plan) gen.ArchivePlan {
 			Changed:      chapter.HasChanges,
 		}
 	}
-	return gen.ArchivePlan{Chapters: chapters, SharedPendingBytes: plan.SharedPending, FreeBytes: plan.FreeBytes}
+	downloads := make([]gen.ArchiveDownload, len(plan.Downloads))
+	for position, chapter := range plan.Downloads {
+		downloads[position] = gen.ArchiveDownload{Dir: chapter.Dir, SizeBytes: chapter.SizeBytes, PendingBytes: chapter.PendingBytes, MissingFiles: chapter.MissingFiles}
+	}
+	return gen.ArchivePlan{
+		Chapters:           chapters,
+		SharedPendingBytes: plan.SharedPending,
+		FreeBytes:          plan.FreeBytes,
+		Downloads:          downloads,
+		LocalFreeBytes:     plan.LocalFreeBytes,
+	}
 }
 
 func toArchiveRun(run archive.Run) gen.ArchiveRun {
 	converted := gen.ArchiveRun{
-		CourseId:     run.CourseID,
-		State:        gen.ArchiveRunState(run.State),
-		TotalFiles:   run.TotalFiles,
-		SentFiles:    run.SentFiles,
-		SkippedFiles: run.SkippedFiles,
-		TotalBytes:   run.TotalBytes,
-		SentBytes:    run.SentBytes,
+		CourseId:         run.CourseID,
+		Direction:        gen.ArchiveRunDirection(run.Direction),
+		FinishedChapters: run.FinishedChapters,
+		State:            gen.ArchiveRunState(run.State),
+		TotalFiles:       run.TotalFiles,
+		SentFiles:        run.SentFiles,
+		SkippedFiles:     run.SkippedFiles,
+		TotalBytes:       run.TotalBytes,
+		SentBytes:        run.SentBytes,
 	}
 	if run.CurrentFile != "" {
 		converted.CurrentFile = &run.CurrentFile

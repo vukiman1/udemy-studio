@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vukiman1/udemy-studio/internal/coursefiles"
@@ -79,7 +80,7 @@ func DecodeCatalog(raw []byte) (Catalog, error) {
 		return Catalog{}, fmt.Errorf("%w: %w", ErrUnreadableCatalog, err)
 	}
 	for _, file := range catalog.Files {
-		if !fs.ValidPath(file.Path) {
+		if !fs.ValidPath(file.Path) || strings.HasPrefix(coursefiles.ChapterOf(file.Path), ".") {
 			return Catalog{}, fmt.Errorf("%w: invalid path %q", ErrUnreadableCatalog, file.Path)
 		}
 	}
@@ -98,8 +99,7 @@ func (catalog Catalog) Verified(stored []StoredFile) Catalog {
 	onDrive := catalog.locate(stored)
 	broken := map[string]bool{}
 	for _, file := range catalog.Files {
-		found, isStored := onDrive[PathKey(file.Path)]
-		if !isStored || found.SizeBytes != file.SizeBytes || found.MD5 != file.MD5 {
+		if !file.isIntactIn(onDrive) {
 			broken[coursefiles.ChapterOf(file.Path)] = true
 		}
 	}

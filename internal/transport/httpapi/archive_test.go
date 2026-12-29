@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -14,6 +16,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/archive"
 	"github.com/vukiman1/udemy-studio/internal/archive/archivetest"
 	"github.com/vukiman1/udemy-studio/internal/googleaccount"
+	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/transport/httpapi/gen"
 )
 
@@ -29,25 +32,43 @@ type archiveTestApp struct {
 	account  *archivetest.Account
 	busyWith string
 	courseID string
+	dir      string
+	catalog  *library.Catalog
 }
 
 func newArchiveTestApp(t *testing.T) *archiveTestApp {
 	t.Helper()
 	app := &archiveTestApp{vault: archivetest.NewVault(), account: archivetest.NewAccount("learner@example.com", archiveFreeBytes)}
-	media := fstest.MapFS{}
+	app.dir = t.TempDir()
 	for path, content := range libraryFixture {
-		media[path] = &fstest.MapFile{Data: []byte(content)}
+		writeFile(t, filepath.Join(app.dir, path), content)
 	}
+	media, err := os.OpenRoot(app.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = media.Close() })
+	app.catalog, err = library.NewCatalog(media.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rescan := func(context.Context) error { return app.catalog.Rescan() }
 	app.testApp = newTestAppWithDeps(t, libraryFixture, func(deps *Deps) {
+		deps.Catalog, deps.Media = app.catalog, media.FS()
 		deps.Archive = archive.NewService(archive.Deps{
 			Catalog:  deps.Catalog,
-			Files:    media,
+			Files:    media.FS(),
+			Local:    media,
 			Vault:    app.vault,
 			Store:    archivetest.NewStore(),
 			Account:  app.account,
 			BusyWith: func(string) string { return app.busyWith },
 			Now:      time.Now,
 			Logger:   slog.New(slog.DiscardHandler),
+
+			LocalFreeBytes: func() (int64, error) { return 1 << 40, nil },
+			AfterChapter:   rescan,
+			AfterDownload:  rescan,
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		stopped := make(chan struct{})
@@ -74,6 +95,54 @@ func (app *archiveTestApp) start(t *testing.T, chapters ...string) response {
 	return app.do(t, http.MethodPost, "/api/courses/"+app.courseID+"/archive", gen.ArchiveRequest{Chapters: chapters})
 }
 
+func (app *archiveTestApp) download(t *testing.T, chapters ...string) response {
+	t.Helper()
+	return app.do(t, http.MethodPost, "/api/courses/"+app.courseID+"/archive/download", gen.ArchiveRequest{Chapters: chapters})
+}
+
+func (app *archiveTestApp) await(t *testing.T) gen.ArchiveRun {
+	t.Helper()
+	var run gen.ArchiveRun
+	for deadline := time.Now().Add(archiveWaitLimit); time.Now().Before(deadline); time.Sleep(archiveWaitStep) {
+		run = decoded[[]gen.ArchiveRun](t, app.do(t, http.MethodGet, "/api/archive/runs", nil))[0]
+		if run.State != gen.ArchiveRunStateQueued && run.State != gen.ArchiveRunStateRunning {
+			break
+		}
+	}
+	return run
+}
+
+func (app *archiveTestApp) removeChapter(t *testing.T, chapter string) {
+	t.Helper()
+	path := filepath.Join(app.dir, app.catalog.Current().Courses[0].Dir, chapter)
+	if err := errors.Join(os.RemoveAll(path), app.catalog.Rescan()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDownloadingAChapterBringsItBack(t *testing.T) {
+	t.Parallel()
+	app := newArchiveTestApp(t)
+	chapters := decoded[gen.ArchivePlan](t, app.plan(t, app.courseID)).Chapters
+	chapter := chapters[0].Dir
+	app.start(t, chapter)
+	app.await(t)
+	app.removeChapter(t, chapter)
+	plan := decoded[gen.ArchivePlan](t, app.plan(t, app.courseID))
+	if len(plan.Downloads) != 1 || plan.Downloads[0].Dir != chapter || plan.Downloads[0].SizeBytes != chapters[0].SizeBytes {
+		t.Fatalf("downloads = %+v, want only %s", plan.Downloads, chapter)
+	}
+	if started := app.download(t, chapter); started.status != http.StatusAccepted {
+		t.Fatalf("download = %d %s", started.status, started.body)
+	}
+	if run := app.await(t); run.State != gen.ArchiveRunStateDone || run.Direction != gen.Download {
+		t.Fatalf("run = %+v, want a finished download", run)
+	}
+	if found := len(app.catalog.Current().Courses[0].Chapters); found != len(chapters) {
+		t.Errorf("the course has %d chapters, want %d", found, len(chapters))
+	}
+}
+
 func TestArchivingACourseShowsItOnDrive(t *testing.T) {
 	t.Parallel()
 	app := newArchiveTestApp(t)
@@ -84,13 +153,7 @@ func TestArchivingACourseShowsItOnDrive(t *testing.T) {
 	if started := app.start(t, before.Chapters[0].Dir); started.status != http.StatusAccepted {
 		t.Fatalf("start = %d %s", started.status, started.body)
 	}
-	var run gen.ArchiveRun
-	for deadline := time.Now().Add(archiveWaitLimit); time.Now().Before(deadline); time.Sleep(archiveWaitStep) {
-		run = decoded[[]gen.ArchiveRun](t, app.do(t, http.MethodGet, "/api/archive/runs", nil))[0]
-		if run.State != gen.ArchiveRunStateQueued && run.State != gen.ArchiveRunStateRunning {
-			break
-		}
-	}
+	run := app.await(t)
 	if run.State != gen.ArchiveRunStateDone || run.SentFiles != run.TotalFiles {
 		t.Fatalf("run = %+v, want every file sent", run)
 	}
@@ -108,6 +171,9 @@ func TestArchiveErrorsHaveTheirOwnStatus(t *testing.T) {
 	assertProblem(t, app.plan(t, "no-such-course"), http.StatusNotFound)
 	assertProblem(t, app.start(t, "99 - Nope"), http.StatusBadRequest)
 	assertProblem(t, app.do(t, http.MethodDelete, "/api/courses/"+app.courseID+"/archive", nil), http.StatusConflict)
+	assertProblem(t, app.download(t, chapter), http.StatusBadRequest)
+	app.vault.SetCatalog(app.courseID, `{"format":1,"files":[{"path":"77 - Lost/001.mp4","sizeBytes":5,"md5":"gone"}]}`)
+	assertProblem(t, app.download(t, "77 - Lost"), http.StatusConflict)
 	app.busyWith = "it is being compressed"
 	assertProblem(t, app.start(t, chapter), http.StatusConflict)
 	app.busyWith = ""

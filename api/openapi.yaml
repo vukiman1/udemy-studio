@@ -661,10 +661,10 @@ paths:
   /api/archive/runs:
     get:
       operationId: listArchiveRuns
-      summary: The latest upload of each course since the server started
+      summary: The latest transfer of each course to or from Google Drive since the server started
       responses:
         "200":
-          description: Uploads
+          description: Transfers
           content:
             application/json:
               schema:
@@ -675,7 +675,7 @@ paths:
   /api/courses/{courseId}/archive/plan:
     get:
       operationId: planCourseArchive
-      summary: Which chapters are on Google Drive and what sending the others would take
+      summary: Which chapters are on Google Drive, what sending the others would take, and which can come back
       parameters:
         - $ref: "#/components/parameters/CourseId"
       responses:
@@ -725,7 +725,7 @@ paths:
           $ref: "#/components/responses/ProviderUnreachable"
     delete:
       operationId: cancelCourseArchive
-      summary: Stop sending a course; chapters already sent stay on Google Drive
+      summary: Stop sending or downloading a course; finished chapters stay where they are
       parameters:
         - $ref: "#/components/parameters/CourseId"
       responses:
@@ -733,6 +733,36 @@ paths:
           description: Stopping
         "409":
           $ref: "#/components/responses/Conflict"
+
+  /api/courses/{courseId}/archive/download:
+    post:
+      operationId: downloadCourseArchive
+      summary: Queue chosen chapters to come back from Google Drive; files already here are never replaced
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveRequest"
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveRun"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnreadableCatalog"
+        "502":
+          $ref: "#/components/responses/ProviderUnreachable"
 
   /api/courses/{courseId}/publish/plan:
     get:
@@ -1996,10 +2026,36 @@ components:
         changed:
           type: boolean
 
+    ArchiveDownload:
+      type: object
+      required: [dir, sizeBytes, pendingBytes, missingFiles]
+      properties:
+        dir:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        pendingBytes:
+          type: integer
+          format: int64
+          description: Bytes left to download; an earlier run may have fetched some files
+        missingFiles:
+          type: integer
+          description: Files no longer intact on Google Drive; the chapter can only be downloaded when it is zero
+
     ArchivePlan:
       type: object
-      required: [chapters, sharedPendingBytes]
+      required: [chapters, sharedPendingBytes, downloads, localFreeBytes]
       properties:
+        downloads:
+          type: array
+          description: Chapters on Google Drive that this machine does not have
+          items:
+            $ref: "#/components/schemas/ArchiveDownload"
+        localFreeBytes:
+          type: integer
+          format: int64
+          description: What a download may use here, after a reserve for the system
         chapters:
           type: array
           items:
@@ -2024,10 +2080,16 @@ components:
 
     ArchiveRun:
       type: object
-      required: [courseId, state, totalFiles, sentFiles, skippedFiles, totalBytes, sentBytes]
+      required: [courseId, direction, state, totalFiles, sentFiles, skippedFiles, totalBytes, sentBytes, finishedChapters]
       properties:
         courseId:
           type: string
+        direction:
+          type: string
+          enum: [upload, download]
+        finishedChapters:
+          type: integer
+          description: Downloaded chapters that are already in the library
         state:
           type: string
           enum: [queued, running, done, failed, cancelled]
@@ -2037,7 +2099,7 @@ components:
           type: integer
         skippedFiles:
           type: integer
-          description: Files already on Google Drive, unchanged
+          description: Files that were already in place, unchanged
         totalBytes:
           type: integer
           format: int64

@@ -27,6 +27,8 @@ type Vault struct {
 	err       error
 	beforePut func(ctx context.Context, path string) error
 	afterPut  func(path string)
+	beforeGet func(ctx context.Context, path string) error
+	alterGet  func(path, content string) string
 }
 
 func NewVault() *Vault { return &Vault{catalogs: map[string]string{}} }
@@ -47,6 +49,26 @@ func (vault *Vault) AfterPut(hook func(path string)) {
 	vault.mutex.Lock()
 	defer vault.mutex.Unlock()
 	vault.afterPut = hook
+}
+
+func (vault *Vault) BeforeGet(hook func(ctx context.Context, path string) error) {
+	vault.mutex.Lock()
+	defer vault.mutex.Unlock()
+	vault.beforeGet = hook
+}
+
+func (vault *Vault) AlterGet(hook func(path, content string) string) {
+	vault.mutex.Lock()
+	defer vault.mutex.Unlock()
+	vault.alterGet = hook
+}
+
+func (vault *Vault) Lose(path string) {
+	vault.mutex.Lock()
+	defer vault.mutex.Unlock()
+	for index := range vault.items {
+		vault.items[index].IsTrashed = vault.items[index].IsTrashed || vault.items[index].Path == path
+	}
 }
 
 func (vault *Vault) SetCatalog(courseID, raw string) {
@@ -165,6 +187,33 @@ func (opened *shelf) Put(ctx context.Context, upload archive.Upload) (archive.St
 	opened.vault.mutex.Lock()
 	defer opened.vault.mutex.Unlock()
 	return opened.vault.keep(upload.ReplacesID, opened.courseID, upload.Path, string(content)), nil
+}
+
+func (opened *shelf) Get(ctx context.Context, download archive.Download) error {
+	opened.vault.mutex.Lock()
+	hook, alter := opened.vault.beforeGet, opened.vault.alterGet
+	index := slices.IndexFunc(opened.vault.items, func(item Item) bool { return item.ID == download.FileID && !item.IsTrashed })
+	var wanted Item
+	if index >= 0 {
+		wanted = opened.vault.items[index]
+	}
+	opened.vault.mutex.Unlock()
+	if index < 0 {
+		return archive.ErrGoneFromDrive
+	}
+	if hook != nil {
+		if err := hook(ctx, wanted.Path); err != nil {
+			return err
+		}
+	}
+	if alter != nil {
+		wanted.Content = alter(wanted.Path, wanted.Content)
+	}
+	if _, err := io.WriteString(download.Into, wanted.Content); err != nil {
+		return err
+	}
+	download.OnReceived(int64(len(wanted.Content)))
+	return nil
 }
 
 func (opened *shelf) Trash(_ context.Context, fileID string) error {
