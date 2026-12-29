@@ -23,6 +23,7 @@ var (
 	ErrAccountChanged     = errors.New("the Google account changed on the way")
 	ErrFileChanged        = errors.New("a file kept changing while it was being sent")
 	ErrUnfinishedDownload = errors.New("a file is not fully downloaded")
+	ErrCatalogChanged     = errors.New("the course was changed on Drive on the way; try again")
 	errNotReadable        = errors.New("the file cannot be read from any position")
 )
 
@@ -61,9 +62,13 @@ type Run struct {
 
 type Summary struct {
 	CourseID         string
+	Title            string
+	SizeBytes        int64
 	ArchivedChapters int
 	TotalChapters    int
+	AwayChapters     int
 	HasChanges       bool
+	IsHere           bool
 }
 
 type Store interface {
@@ -79,6 +84,11 @@ type Account interface {
 	Usage(ctx context.Context) (googleaccount.Account, error)
 }
 
+type FileGate interface {
+	TryLock() bool
+	Unlock()
+}
+
 type Deps struct {
 	Catalog     *library.Catalog
 	Files       fs.FS
@@ -87,13 +97,14 @@ type Deps struct {
 	Store       Store
 	Account     Account
 	BusyWith    func(courseID string) string
+	FileGate    FileGate
 	RetryDelays []time.Duration
 	Now         func() time.Time
 	Logger      *slog.Logger
 
-	LocalFreeBytes func() (int64, error)
-	AfterChapter   func(ctx context.Context) error
-	AfterDownload  func(ctx context.Context) error
+	LocalFreeBytes     func() (int64, error)
+	AfterChapter       func(ctx context.Context) error
+	AfterLibraryChange func(ctx context.Context) error
 }
 
 type job struct {
@@ -111,10 +122,15 @@ type Service struct {
 	wake  map[Direction]chan struct{}
 	mutex sync.Mutex
 	jobs  []*job
+
+	removing map[string]bool
 }
 
 func NewService(deps Deps) *Service {
-	return &Service{deps: deps, wake: map[Direction]chan struct{}{
+	if deps.FileGate == nil {
+		deps.FileGate = &sync.RWMutex{}
+	}
+	return &Service{deps: deps, removing: map[string]bool{}, wake: map[Direction]chan struct{}{
 		DirectionUpload:   make(chan struct{}, 1),
 		DirectionDownload: make(chan struct{}, 1),
 	}}
@@ -224,14 +240,11 @@ func (service *Service) Archived(ctx context.Context) ([]Summary, error) {
 	var summaries []Summary
 	for _, catalog := range catalogs {
 		course, err := service.course(catalog.Course.ID)
-		if errors.Is(err, ErrCourseNotFound) {
-			continue
+		summary := catalog.summary()
+		if err == nil {
+			err = service.compareWithLocal(ctx, course, catalog, &summary)
 		}
-		if err != nil {
-			return nil, err
-		}
-		summary, err := service.summarize(ctx, course, catalog)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrCourseNotFound) {
 			return nil, err
 		}
 		if summary.ArchivedChapters > 0 {
@@ -245,6 +258,7 @@ func (service *Service) Run(ctx context.Context) error {
 	var lanes sync.WaitGroup
 	lanes.Go(func() { service.work(ctx, DirectionUpload, service.archive) })
 	lanes.Go(func() { service.work(ctx, DirectionDownload, service.download) })
+	lanes.Go(func() { service.refreshAfterSignIn(ctx) })
 	lanes.Wait()
 	return nil
 }
@@ -254,7 +268,7 @@ func (service *Service) work(ctx context.Context, direction Direction, transfer 
 		if next, runCtx, found := service.next(ctx, direction); found {
 			err := service.throughOutages(runCtx, next, transfer)
 			if len(next.restored) > 0 && ctx.Err() == nil {
-				err = errors.Join(err, service.refreshLibrary(ctx, next))
+				err = errors.Join(err, service.refreshLibrary(ctx, next.run.CourseID))
 			}
 			service.finish(runCtx, next, err)
 			next.cancel()
@@ -267,10 +281,10 @@ func (service *Service) work(ctx context.Context, direction Direction, transfer 
 	}
 }
 
-func (service *Service) refreshLibrary(ctx context.Context, finished *job) error {
-	err := service.deps.AfterDownload(ctx)
+func (service *Service) refreshLibrary(ctx context.Context, courseID string) error {
+	err := service.deps.AfterLibraryChange(ctx)
 	if err != nil {
-		service.deps.Logger.Error("the library was not refreshed after a download", "course", finished.run.CourseID, "err", err)
+		service.deps.Logger.Error("the library was not refreshed", "course", courseID, "err", err)
 	}
 	return err
 }
@@ -299,12 +313,12 @@ func (service *Service) email(ctx context.Context) (string, error) {
 	return view.Email, nil
 }
 
-func (service *Service) checkAccount(ctx context.Context, running *job) error {
+func (service *Service) checkAccount(ctx context.Context, expected string) error {
 	email, err := service.email(ctx)
 	if err != nil {
 		return err
 	}
-	if email != running.email {
+	if email != expected {
 		return ErrAccountChanged
 	}
 	return nil
@@ -333,6 +347,9 @@ func (service *Service) checkDownloaded(course library.Course, chapters []string
 func (service *Service) enqueue(added *job) (Run, error) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
+	if service.removing[added.run.CourseID] {
+		return Run{}, fmt.Errorf("%w: chapters are being removed", ErrCourseBusy)
+	}
 	isSameCourse := func(known *job) bool { return known.run.CourseID == added.run.CourseID }
 	if index := slices.IndexFunc(service.jobs, isSameCourse); index >= 0 && service.jobs[index].run.State.IsActive() {
 		return Run{}, ErrAlreadyQueued
@@ -379,25 +396,44 @@ func (service *Service) update(running *job, change func(run *Run)) {
 	change(&running.run)
 }
 
-func (service *Service) summarize(ctx context.Context, course library.Course, catalog Catalog) (Summary, error) {
+func (catalog Catalog) summary() Summary {
+	chapters := len(catalog.Chapters())
+	summary := Summary{CourseID: catalog.Course.ID, Title: catalog.Course.Title, ArchivedChapters: chapters, TotalChapters: chapters, AwayChapters: chapters}
+	for _, file := range catalog.Files {
+		if coursefiles.ChapterOf(file.Path) != "" {
+			summary.SizeBytes += file.SizeBytes
+		}
+	}
+	return summary
+}
+
+func (service *Service) compareWithLocal(ctx context.Context, course library.Course, catalog Catalog, summary *Summary) error {
 	files, checksums, err := service.local(ctx, course)
 	if err != nil {
-		return Summary{}, err
+		return err
+	}
+	here, err := chaptersHere(service.deps.Files, course.Dir)
+	if err != nil {
+		return err
 	}
 	stored := make([]StoredFile, len(catalog.Files))
 	for position, file := range catalog.Files {
 		stored[position] = StoredFile{PathKey: PathKey(file.Path), SizeBytes: file.SizeBytes, MD5: file.MD5}
 	}
 	plan := Compare(files, checksums, catalog, stored)
-	archived := catalog.Chapters()
-	summary := Summary{CourseID: course.ID, ArchivedChapters: len(archived), TotalChapters: len(archived)}
+	summary.IsHere = true
+	for _, chapter := range catalog.Chapters() {
+		if here[chapter] {
+			summary.AwayChapters--
+		}
+	}
 	for _, chapter := range plan.Chapters {
 		summary.HasChanges = summary.HasChanges || chapter.HasChanges
 		if !chapter.IsArchived {
 			summary.TotalChapters++
 		}
 	}
-	return summary, nil
+	return nil
 }
 
 func (service *Service) local(ctx context.Context, course library.Course) ([]coursefiles.File, map[string]Checksum, error) {

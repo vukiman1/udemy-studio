@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -34,6 +36,7 @@ type bench struct {
 	account *archivetest.Account
 	service *archive.Service
 	busy    string
+	gate    sync.RWMutex
 
 	localFree int64
 	refreshed []string
@@ -71,6 +74,7 @@ func (bench *bench) serve(t *testing.T, files fs.FS, local archive.Local) {
 		Store:          archivetest.NewStore(),
 		Account:        bench.account,
 		BusyWith:       func(string) string { return bench.busy },
+		FileGate:       &bench.gate,
 		RetryDelays:    []time.Duration{time.Millisecond, time.Millisecond},
 		Now:            func() time.Time { return time.Date(2026, 12, 29, 7, 0, 0, 0, time.UTC) },
 		Logger:         slog.New(slog.DiscardHandler),
@@ -79,7 +83,7 @@ func (bench *bench) serve(t *testing.T, files fs.FS, local archive.Local) {
 			bench.refreshed = append(bench.refreshed, "chapter")
 			return catalog.Rescan()
 		},
-		AfterDownload: func(context.Context) error {
+		AfterLibraryChange: func(context.Context) error {
 			bench.refreshed = append(bench.refreshed, "download")
 			return catalog.Rescan()
 		},
@@ -177,7 +181,7 @@ func TestSecondRunSendsOnlyWhatChanged(t *testing.T) {
 		t.Errorf("Drive holds %q in %v", content, bench.vault.Paths())
 	}
 	summaries, err := bench.service.Archived(t.Context())
-	want := []archive.Summary{{CourseID: first.CourseID, ArchivedChapters: 2, TotalChapters: 2}}
+	want := []archive.Summary{{CourseID: first.CourseID, Title: "go", SizeBytes: 21, ArchivedChapters: 2, TotalChapters: 2, IsHere: true}}
 	if diff := cmp.Diff(want, summaries); diff != "" || err != nil {
 		t.Errorf("Archived: %v (-want +got):\n%s", err, diff)
 	}
@@ -508,5 +512,81 @@ func TestCourseThatGotBusyWhileWaitingIsNotSent(t *testing.T) {
 	close(release)
 	if run := bench.await(t, waiting); run.State != archive.StateFailed || !strings.Contains(run.Failure, bench.busy) {
 		t.Errorf("run = %+v, want it refused as busy", run)
+	}
+}
+
+func (bench *bench) editCatalog(t *testing.T, courseID string, change func(catalog archive.Catalog) archive.Catalog) {
+	t.Helper()
+	catalog := archive.Catalog{Format: archive.CatalogFormat}
+	if raw := bench.vault.Catalog(courseID); raw != "" {
+		var err error
+		if catalog, err = archive.DecodeCatalog([]byte(raw)); err != nil {
+			t.Errorf("DecodeCatalog: %v", err)
+		}
+	}
+	raw, err := change(catalog).Encode()
+	if err != nil {
+		t.Errorf("Encode: %v", err)
+	}
+	bench.vault.SetCatalog(courseID, string(raw))
+}
+
+func TestChaptersSentByAnotherAppStayInTheCatalog(t *testing.T) {
+	t.Parallel()
+	for name, testCase := range map[string]struct {
+		chapter      string
+		wantState    archive.State
+		wantChapters []string
+	}{
+		"another chapter":  {deep, archive.StateDone, []string{intro, deep}},
+		"the same chapter": {intro, archive.StateFailed, []string{intro}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bench := newBench(t)
+			courseID := bench.courseID(t, "go")
+			theirs := bench.vault.Add(courseID, testCase.chapter+"/009 - Theirs.mp4", "sent by the other app")
+			bench.vault.AfterPut(func(path string) {
+				if path != intro+"/001 - A.mp4" {
+					return
+				}
+				bench.editCatalog(t, courseID, func(catalog archive.Catalog) archive.Catalog {
+					return catalog.WithChapter(testCase.chapter, []archive.CatalogFile{theirs}, time.Time{})
+				})
+			})
+			bench.work(t)
+			run := bench.send(t, "go", intro)
+			if run.State != testCase.wantState {
+				t.Fatalf("run = %+v, want %s", run, testCase.wantState)
+			}
+			if run.State == archive.StateFailed && !strings.Contains(run.Failure, archive.ErrCatalogChanged.Error()) {
+				t.Errorf("failure = %q, want %q", run.Failure, archive.ErrCatalogChanged)
+			}
+			catalog, err := archive.DecodeCatalog([]byte(bench.vault.Catalog(courseID)))
+			if err != nil {
+				t.Fatalf("DecodeCatalog: %v", err)
+			}
+			if diff := cmp.Diff(testCase.wantChapters, catalog.Chapters()); diff != "" {
+				t.Errorf("chapters in the catalog (-want +got):\n%s", diff)
+			}
+			if !slices.Contains(catalog.Files, theirs) {
+				t.Errorf("the catalog lost the file of the other app: %+v", catalog.Files)
+			}
+		})
+	}
+}
+
+func TestCatalogMissingDuringASendIsNotReplaced(t *testing.T) {
+	t.Parallel()
+	bench := newDownloadBench(t)
+	bench.work(t)
+	bench.send(t, "go", deep)
+	bench.vault.AfterPut(func(string) { bench.vault.SetCatalog(bench.courseID, "") })
+	run := bench.send(t, "go", intro)
+	if run.State != archive.StateFailed || !strings.Contains(run.Failure, archive.ErrCatalogChanged.Error()) {
+		t.Errorf("run = %+v, want %q", run, archive.ErrCatalogChanged)
+	}
+	if written := bench.vault.Catalog(bench.courseID); written != "" {
+		t.Errorf("a catalog without the other chapters was written: %s", written)
 	}
 }

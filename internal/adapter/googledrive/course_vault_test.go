@@ -265,3 +265,39 @@ func TestTwoCatalogsOfOneCourseAreRefused(t *testing.T) {
 		t.Errorf("ReadCatalog = %v, want %v", err, archive.ErrSeveralCatalogs)
 	}
 }
+
+func TestCatalogMadeByAnotherAppMeanwhileIsFound(t *testing.T) {
+	t.Parallel()
+	drive := newTestDrive(t)
+	mine, theirs := drive.open(t), drive.open(t)
+	if err := theirs.WriteCatalog(t.Context(), []byte("theirs")); err != nil {
+		t.Fatalf("WriteCatalog: %v", err)
+	}
+	if raw, found, err := mine.ReadCatalog(t.Context()); string(raw) != "theirs" || !found || err != nil {
+		t.Fatalf("ReadCatalog = %q, %t, %v; want the other app's catalog", raw, found, err)
+	}
+	if err := mine.WriteCatalog(t.Context(), []byte("both")); err != nil {
+		t.Fatalf("WriteCatalog: %v", err)
+	}
+	if stored := drive.named("studio.json"); len(stored) != 1 || string(stored[0].content) != "both" {
+		t.Errorf("Drive holds %d catalogs, want the one file rewritten", len(stored))
+	}
+}
+
+func TestCoursesAreListedByTheirCatalog(t *testing.T) {
+	t.Parallel()
+	drive := newTestDrive(t)
+	put(t, drive.open(t), "01 A/001.mp4", []byte("never finished"))
+	vault := NewCourseVault(drive.client)
+	want := []string{"course1", "course2", "course3"}
+	for _, courseID := range append(want, "course2") {
+		shelf := &courseShelf{files: drive.client, course: archive.CatalogCourse{ID: courseID, Dir: courseID}, folders: map[string]string{}}
+		if err := shelf.WriteCatalog(t.Context(), []byte("{}")); err != nil {
+			t.Fatalf("WriteCatalog: %v", err)
+		}
+	}
+	listed, err := vault.Courses(t.Context())
+	if diff := cmp.Diff(want, listed); err != nil || diff != "" {
+		t.Errorf("Courses: %v (-want +got):\n%s", err, diff)
+	}
+}

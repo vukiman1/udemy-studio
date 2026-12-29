@@ -33,7 +33,15 @@ type downloadBench struct {
 
 type flakyDisk struct {
 	*os.Root
-	openError func(name string) error
+	openError    func(name string) error
+	beforeRename func(oldName, newName string)
+}
+
+func (disk *flakyDisk) Rename(oldName, newName string) error {
+	if disk.beforeRename != nil {
+		disk.beforeRename(oldName, newName)
+	}
+	return disk.Root.Rename(oldName, newName)
 }
 
 func (disk *flakyDisk) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {

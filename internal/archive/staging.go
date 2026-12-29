@@ -107,7 +107,7 @@ func (staged staging) checkComplete(chapter string, wanted []CatalogFile) error 
 
 func (staged staging) install(chapter string) error {
 	target := path.Join(staged.courseDir, chapter)
-	isTaken, err := staged.isTaken(target)
+	isTaken, err := isTaken(staged.files, staged.local, target)
 	if err != nil {
 		return err
 	}
@@ -173,8 +173,8 @@ func (staged staging) list(chapter string) ([]coursefiles.File, error) {
 	return present, err
 }
 
-func (staged staging) isTaken(target string) (bool, error) {
-	info, err := staged.local.Lstat(target)
+func isTaken(files fs.FS, local Local, target string) (bool, error) {
+	info, err := local.Lstat(target)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -184,7 +184,7 @@ func (staged staging) isTaken(target string) (bool, error) {
 	if !info.IsDir() {
 		return true, nil
 	}
-	return hasEntries(staged.files, target)
+	return hasEntries(files, target)
 }
 
 func hasEntries(files fs.FS, dir string) (bool, error) {

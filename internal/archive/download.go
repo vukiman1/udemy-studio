@@ -56,7 +56,7 @@ func (service *Service) localFreeBytes() (int64, error) {
 }
 
 func (service *Service) checkMayDownload(ctx context.Context, running *job) error {
-	return errors.Join(service.checkAccount(ctx, running), service.checkIdle(running.run.CourseID))
+	return errors.Join(service.checkAccount(ctx, running.email), service.checkIdle(running.run.CourseID))
 }
 
 func (service *Service) stagingOf(catalog Catalog) staging {

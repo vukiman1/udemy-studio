@@ -2,20 +2,27 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
 	"github.com/vukiman1/udemy-studio/internal/archive"
 	"github.com/vukiman1/udemy-studio/internal/archive/archivetest"
+	"github.com/vukiman1/udemy-studio/internal/jobs"
 	"github.com/vukiman1/udemy-studio/internal/library"
 	"github.com/vukiman1/udemy-studio/internal/notes"
 	"github.com/vukiman1/udemy-studio/internal/progress"
+	"github.com/vukiman1/udemy-studio/internal/publish"
 	"github.com/vukiman1/udemy-studio/internal/search"
+	"github.com/vukiman1/udemy-studio/internal/transcode"
+	"github.com/vukiman1/udemy-studio/internal/translate"
 )
 
 const (
@@ -38,6 +45,68 @@ func awaitTransfer(t *testing.T, service *archive.Service, courseID string) {
 		return
 	}
 	t.Fatal("the transfer did not end")
+}
+
+var errJobRefused = errors.New("the job reached the store")
+
+type refusingJobStore struct{}
+
+func (refusingJobStore) Save(context.Context, jobs.Job) error { return errJobRefused }
+
+func (refusingJobStore) List(context.Context) ([]jobs.Job, error) { return nil, nil }
+
+func TestWorkCannotStartInTheMiddleOfARemoval(t *testing.T) {
+	t.Parallel()
+	const video = "go/" + archivedChapter + "/001 Start.mp4"
+	files := fstest.MapFS{"go/" + library.ManifestFile: {Data: []byte(archivedManifest)}, video: {Data: []byte("video")}}
+	catalog, err := library.NewCatalog(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	courseID, logger := catalog.Current().Courses[0].ID, slog.New(slog.DiscardHandler)
+	var gate sync.RWMutex
+	compression := transcode.NewService(transcode.Deps{Catalog: catalog, Logger: logger, StartGate: gate.RLocker()})
+	translation := translate.NewQueue(translate.QueueDeps{Catalog: catalog, Media: files, Logger: logger, StartGate: gate.RLocker()})
+	publishing := publish.NewService(publish.Deps{Catalog: catalog, Files: files, Logger: logger, StartGate: gate.RLocker()})
+	downloads := jobs.NewManager(jobs.Deps{Store: refusingJobStore{}, Logger: logger, Now: time.Now, StartGate: gate.RLocker()})
+	starts := map[string]struct {
+		start func() error
+		want  error
+	}{
+		"compression": {func() error {
+			_, err := compression.Start(t.Context(), courseID, []string{archivedChapter})
+			return err
+		}, transcode.ErrCourseNotFound},
+		"translation": {func() error { _, err := translation.Start(t.Context(), courseID); return err }, translate.ErrCourseNotFound},
+		"publishing":  {func() error { _, err := publishing.Start(t.Context(), courseID, []string{archivedChapter}); return err }, publish.ErrCourseNotFound},
+		"download": {func() error {
+			_, err := downloads.Submit(t.Context(), jobs.Request{CourseURL: "https://www.udemy.com/course/go/"})
+			return err
+		}, errJobRefused},
+	}
+	gate.Lock()
+	results := map[string]chan error{}
+	for name, work := range starts {
+		result := make(chan error, 1)
+		results[name] = result
+		go func() { result <- work.start() }()
+	}
+	time.Sleep(20 * transferStep)
+	for name, result := range results {
+		if len(result) != 0 {
+			t.Errorf("%s started while files were being removed: %v", name, <-result)
+		}
+	}
+	delete(files, video)
+	if err := catalog.Rescan(); err != nil {
+		t.Fatal(err)
+	}
+	gate.Unlock()
+	for name, work := range starts {
+		if err := <-results[name]; !errors.Is(err, work.want) {
+			t.Errorf("%s after the removal = %v, want %v", name, err, work.want)
+		}
+	}
 }
 
 func TestProgressSurvivesArchiveAndDownload(t *testing.T) {
@@ -77,18 +146,18 @@ func TestProgressSurvivesArchiveAndDownload(t *testing.T) {
 		logger:   logger,
 	}
 	service := archive.NewService(archive.Deps{
-		Catalog:        catalog,
-		Files:          media.FS(),
-		Local:          media,
-		Vault:          archivetest.NewVault(),
-		Store:          sqlite.NewArchiveStore(database),
-		Account:        archivetest.NewAccount("learner@example.com", 1<<30),
-		BusyWith:       func(string) string { return "" },
-		Now:            time.Now,
-		Logger:         logger,
-		LocalFreeBytes: func() (int64, error) { return 1 << 40, nil },
-		AfterChapter:   refresher.afterChapterDownloaded,
-		AfterDownload:  refresher.afterLibraryChanged,
+		Catalog:            catalog,
+		Files:              media.FS(),
+		Local:              media,
+		Vault:              archivetest.NewVault(),
+		Store:              sqlite.NewArchiveStore(database),
+		Account:            archivetest.NewAccount("learner@example.com", 1<<30),
+		BusyWith:           func(string) string { return "" },
+		Now:                time.Now,
+		Logger:             logger,
+		LocalFreeBytes:     func() (int64, error) { return 1 << 40, nil },
+		AfterChapter:       refresher.afterChapterDownloaded,
+		AfterLibraryChange: refresher.afterLibraryChanged,
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
