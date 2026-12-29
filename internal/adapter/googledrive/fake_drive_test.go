@@ -1,6 +1,7 @@
 package googledrive
 
 import (
+	"bytes"
 	"crypto/md5" //nolint:gosec // reason: Drive reports MD5, it is not used for security
 	"encoding/hex"
 	"encoding/json"
@@ -48,6 +49,9 @@ type fakeDrive struct {
 	contentPuts   int
 	receivedBytes int
 	interrupt     func(put int, content []byte) (kept int, instead *reply)
+	readRanges    []string
+	lastQuery     string
+	interruptRead func(read int) *reply
 }
 
 func (drive *fakeDrive) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -87,9 +91,28 @@ func (drive *fakeDrive) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 			http.Error(writer, `{"error":{"errors":[{"reason":"notFound"}]}}`, http.StatusNotFound)
 			return
 		}
-		_, _ = writer.Write(drive.files[index].content)
+		drive.serve(writer, request, drive.files[index].content)
 	default:
 		drive.search(writer, request)
+	}
+}
+
+func (drive *fakeDrive) serve(writer http.ResponseWriter, request *http.Request, content []byte) {
+	drive.readRanges = append(drive.readRanges, request.Header.Get("Range"))
+	var instead *reply
+	if drive.interruptRead != nil {
+		instead = drive.interruptRead(len(drive.readRanges))
+	}
+	switch {
+	case instead == nil:
+		http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(content))
+	case instead.isCut:
+		writer.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		_, _ = writer.Write(content[:len(content)/3])
+		panic(http.ErrAbortHandler)
+	default:
+		writer.WriteHeader(instead.status)
+		_, _ = io.WriteString(writer, instead.body)
 	}
 }
 
@@ -172,6 +195,7 @@ func (drive *fakeDrive) newID() string {
 
 func (drive *fakeDrive) search(writer http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
+	drive.lastQuery = query.Get("q")
 	if !strings.Contains(query.Get("q"), "trashed = false") {
 		http.Error(writer, "trashed files were not left out", http.StatusTeapot)
 		return

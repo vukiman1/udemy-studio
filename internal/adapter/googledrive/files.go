@@ -33,10 +33,13 @@ const (
 
 var (
 	errFileNotFound         = errors.New("no such file on Google Drive")
+	errFlaggedFile          = errors.New("the file is marked as harmful by Google Drive")
 	errIDInUse              = errors.New("a file with this id is already on Google Drive")
 	errNoFileID             = errors.New("no file id was given by Google Drive")
 	errForeignUploadAddress = errors.New("the upload address is not on the expected host")
 )
+
+var queryEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
 
 type AccessTokens interface {
 	WithAccessToken(ctx context.Context, call func(context.Context, secret.Secret) error) error
@@ -89,7 +92,7 @@ func NewFiles(endpoints Endpoints, access AccessTokens) *Files {
 func (files *Files) search(ctx context.Context, properties map[string]string) ([]file, error) {
 	terms := []string{"trashed = false"}
 	for key, value := range properties {
-		terms = append(terms, fmt.Sprintf("appProperties has { key='%s' and value='%s' }", key, value))
+		terms = append(terms, fmt.Sprintf("appProperties has { key='%s' and value='%s' }", key, queryEscaper.Replace(value)))
 	}
 	query := url.Values{"q": {strings.Join(terms, " and ")}, "fields": {listFields}, "orderBy": {"createdTime"}, "pageSize": {searchPageSize}}
 	var found []file

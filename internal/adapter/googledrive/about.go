@@ -17,7 +17,8 @@ const (
 	aboutFields    = "user(emailAddress),storageQuota(limit,usage)"
 	maxAnswerBytes = 1 << 20
 
-	reasonDriveFull = "storageQuotaExceeded"
+	reasonDriveFull   = "storageQuotaExceeded"
+	reasonFlaggedFile = "cannotDownloadAbusiveFile"
 )
 
 var (
@@ -86,6 +87,9 @@ func nameDriveError(status int, body []byte) error {
 	}
 	if slices.Contains(reasons, reasonDriveFull) {
 		return googleaccount.ErrDriveFull
+	}
+	if slices.Contains(reasons, reasonFlaggedFile) {
+		return errFlaggedFile
 	}
 	if containsAny(reasons, rateLimitReasons) {
 		return refusedRequest(http.StatusTooManyRequests, reasons[0])
