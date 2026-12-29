@@ -25,6 +25,7 @@ linters:
             - "**/internal/library/**"
             - "**/internal/googleaccount/**"
             - "**/internal/learning/**"
+            - "**/internal/learningbackup/**"
             - "**/internal/login/**"
             - "**/internal/jobs/**"
             - "**/internal/progress/**"

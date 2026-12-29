@@ -31,6 +31,17 @@ type Note struct {
 	UpdatedAt  time.Time
 }
 
+func (note Note) Validate() error {
+	if note.LectureKey == "" {
+		return fmt.Errorf("%w: empty lecture key", ErrInvalidNote)
+	}
+	if err := validateMoment(note.AtSeconds); err != nil {
+		return err
+	}
+	_, err := validBody(note.Body)
+	return err
+}
+
 type Store interface {
 	Create(ctx context.Context, note Note) (Note, error)
 	// UpdateBody returns ErrNotFound when no note has the id.
@@ -56,8 +67,8 @@ func (service *Service) Add(ctx context.Context, lectureKey string, atSeconds fl
 	if err != nil {
 		return Note{}, err
 	}
-	if math.IsNaN(atSeconds) || math.IsInf(atSeconds, 0) || atSeconds < 0 {
-		return Note{}, fmt.Errorf("%w: moment %v must be a finite number of seconds from the start", ErrInvalidNote, atSeconds)
+	if err := validateMoment(atSeconds); err != nil {
+		return Note{}, err
 	}
 	now := service.now().UTC()
 	note, err := service.store.Create(ctx, Note{LectureKey: lectureKey, AtSeconds: atSeconds, Body: body, CreatedAt: now, UpdatedAt: now})
@@ -112,6 +123,13 @@ func (service *Service) AdoptKeys(ctx context.Context, renames map[string]string
 		if err := service.store.RenameKey(ctx, from, renames[from]); err != nil {
 			return fmt.Errorf("move notes of %q to %q: %w", from, renames[from], err)
 		}
+	}
+	return nil
+}
+
+func validateMoment(atSeconds float64) error {
+	if math.IsNaN(atSeconds) || math.IsInf(atSeconds, 0) || atSeconds < 0 {
+		return fmt.Errorf("%w: moment %v must be a finite number of seconds from the start", ErrInvalidNote, atSeconds)
 	}
 	return nil
 }
