@@ -27,7 +27,7 @@ func newTestVault(t *testing.T) (*BackupVault, *fakeDrive) {
 	server := httptest.NewServer(drive)
 	t.Cleanup(server.Close)
 	drive.uploadAddress = server.URL
-	return NewBackupVault(Endpoints{Drive: server.URL + "/drive", Upload: server.URL + "/upload"}, fixedToken{}), drive
+	return NewBackupVault(NewFiles(Endpoints{Drive: server.URL + "/drive", Upload: server.URL + "/upload"}, fixedToken{})), drive
 }
 
 func draftOf(installationID, content string) learningbackup.Draft {

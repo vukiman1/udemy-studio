@@ -92,7 +92,8 @@ func Run(ctx context.Context, options Options, logger *slog.Logger) error {
 	var compression *transcode.Service
 	if options.Role != RoleCloud {
 		google = newGoogleAccount(options.Google, box, database, logger)
-		learningBackup = newLearningBackup(google, database, catalog, logger)
+		drive := googledrive.NewFiles(googledrive.GoogleEndpoints, google)
+		learningBackup = newLearningBackup(google, drive, database, catalog, logger)
 		compression = newCompression(options.Compression, options.LibraryDir, media, database, catalog, logger)
 	}
 	refresher := libraryRefresher{

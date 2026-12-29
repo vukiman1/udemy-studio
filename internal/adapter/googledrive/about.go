@@ -20,7 +20,10 @@ const (
 	reasonDriveFull = "storageQuotaExceeded"
 )
 
-var driveDisabledReasons = []string{"accessNotConfigured", "SERVICE_DISABLED"}
+var (
+	driveDisabledReasons = []string{"accessNotConfigured", "SERVICE_DISABLED"}
+	rateLimitReasons     = []string{"rateLimitExceeded", "userRateLimitExceeded"}
+)
 
 type aboutAnswer struct {
 	User struct {
@@ -78,11 +81,14 @@ func nameDriveError(status int, body []byte) error {
 		return googleaccount.ErrTokenRejected
 	}
 	reasons := driveFailureReasons(body)
-	if status == http.StatusForbidden && slices.ContainsFunc(reasons, isDriveDisabled) {
+	if status == http.StatusForbidden && containsAny(reasons, driveDisabledReasons) {
 		return googleaccount.ErrDriveDisabled
 	}
 	if slices.Contains(reasons, reasonDriveFull) {
 		return googleaccount.ErrDriveFull
+	}
+	if containsAny(reasons, rateLimitReasons) {
+		return refusedRequest(http.StatusTooManyRequests, reasons[0])
 	}
 	if len(reasons) == 0 {
 		return refusedRequest(status, "")
@@ -104,6 +110,6 @@ func driveFailureReasons(body []byte) []string {
 	return reasons
 }
 
-func isDriveDisabled(reason string) bool {
-	return slices.Contains(driveDisabledReasons, reason)
+func containsAny(reasons, wanted []string) bool {
+	return slices.ContainsFunc(reasons, func(reason string) bool { return slices.Contains(wanted, reason) })
 }
