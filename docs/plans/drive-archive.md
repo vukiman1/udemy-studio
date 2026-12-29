@@ -1,6 +1,6 @@
 # Thiết kế: cất khoá học lên Google Drive
 
-Ngày: 2026-12-29 · Trạng thái: đã duyệt 2026-12-29 · Bước 1 đã vào `develop`
+Ngày: 2026-12-29 · Trạng thái: đã duyệt 2026-12-29 · Bước 1, 2, 3 đã vào `develop`
 
 ## 1. Mục tiêu
 
@@ -42,7 +42,7 @@ On Drive
 ```
 
 - **Drive** mở hộp chọn chương, giống hộp R2 hiện có. Đẩy xong thì hiện nút **Remove from this machine**.
-- **Download** cũng chọn được cả khoá hoặc từng chương.
+- **Download** cũng chọn được cả khoá hoặc từng chương. Khoá còn chương trên máy thì tải qua phần `Download` trong hộp thoại Drive; khoá không còn chương nào thì tải từ mục On Drive, làm ở bước 5.
 - Khoá có một phần trên máy nằm ở danh sách trên, kèm nhãn `Drive 15/23`.
 
 ## 3. Các cách đã cân nhắc
@@ -105,7 +105,7 @@ Với khoá học, app chỉ báo trạng thái, không tự gửi hay tải. C�
 3. Ghi lại `studio.json` sau mỗi chương. File đổi tên thì bản tên cũ vào thùng rác Drive. File không còn trên máy thì vẫn được giữ trên Drive.
 4. Chương còn file tải dở từ Udemy thì không cất. Mất mạng thì app tự thử lại trong khoảng hai tiếng rồi mới báo lỗi.
 
-Mỗi lúc chỉ cất một khoá, các khoá bấm sau xếp hàng chờ. Dừng hoặc khởi động lại app giữa chừng thì bấm lại, chương và file đã xong không gửi lại.
+Mỗi lúc chỉ cất một khoá và tải về một khoá, các khoá bấm sau xếp hàng chờ. Dừng hoặc khởi động lại app giữa chừng thì bấm lại, chương và file đã xong không gửi lại.
 
 **Xoá bản trên máy** (theo chương, sau khi bạn xác nhận)
 1. Hỏi lại Drive: mọi file của chương phải còn đó, đúng dung lượng và MD5.
@@ -115,11 +115,12 @@ Mỗi lúc chỉ cất một khoá, các khoá bấm sau xếp hàng chờ. Dừ
 `.course.json` và `cover.jpg` luôn ở lại máy. Khi không còn chương nào trên máy, khoá chuyển xuống mục On Drive.
 
 **Tải về**
-1. Kiểm tra ổ đĩa còn đủ chỗ.
-2. Tải vào thư mục ẩn, so MD5 từng file.
-3. Đủ cả chương mới đổi sang tên thật, nên chương xong là học được ngay.
+1. Chỉ tải nguyên chương mà máy không có thư mục. Chương thiếu file trên Drive thì hiện ra nhưng không tải được.
+2. Kiểm tra ổ đĩa còn đủ chỗ, chừa lại 1 GiB.
+3. Tải vào thư mục ẩn `.from-drive` trong khoá, so MD5 từng file.
+4. Đủ cả chương mới đổi sang tên thật, nên chương xong là học được ngay.
 
-File gốc trên máy đã có thì không ghi đè. Bản trên Drive vẫn giữ sau khi tải về.
+File đã có trên máy không bao giờ bị ghi đè, kể cả `.course.json` và `cover.jpg`. Bản trên Drive vẫn giữ sau khi tải về. Dừng giữa chừng thì file đã tải xong được giữ trong `.from-drive` để lần sau tải tiếp. Một khoá đang cất không làm khoá khác phải chờ tải về.
 
 **Xoá trên Drive:** chuyển vào thùng rác Drive. Nếu đó là bản duy nhất thì app hỏi thêm một lần.
 
@@ -146,6 +147,7 @@ Bản `cloud` trên VPS không có tính năng này, nên tiến độ học tr�
 - Nếu bấm tải khoá đó từ Udemy, app sẽ tải lại các chương thiếu từ Udemy, không lấy từ Drive.
 - Sao lưu không phải đồng bộ: học trên hai máy thì tiến độ chỉ gộp lại khi bấm Restore.
 - Google giới hạn đẩy lên 750 GB mỗi ngày.
+- File bị Google đánh dấu độc hại thì app không tải về; phải tự tải trên Drive.
 - Khoá AWS có 1.374 file, phần lớn rất nhỏ. Bước 3 gửi 4 file cùng lúc.
 - Nên nén H.265 trước khi cất. Nén sau khi cất thì phải gửi lại các video đã đổi.
 
