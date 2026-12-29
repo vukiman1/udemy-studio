@@ -22,6 +22,10 @@ func (server apiServer) ListArchivedCourses(ctx context.Context, _ gen.ListArchi
 			ArchivedChapters: summary.ArchivedChapters,
 			TotalChapters:    summary.TotalChapters,
 			Changed:          summary.HasChanges,
+			Title:            summary.Title,
+			SizeBytes:        summary.SizeBytes,
+			AwayChapters:     summary.AwayChapters,
+			IsHere:           summary.IsHere,
 		}
 	}
 	return courses, nil
@@ -94,6 +98,40 @@ func (server apiServer) DownloadCourseArchive(ctx context.Context, request gen.D
 	}
 }
 
+func (server apiServer) RemoveArchivedChapters(ctx context.Context, request gen.RemoveArchivedChaptersRequestObject) (gen.RemoveArchivedChaptersResponseObject, error) {
+	removal, err := server.deps.Archive.Remove(ctx, request.CourseId, request.Body.Chapters)
+	switch {
+	case err == nil:
+		return gen.RemoveArchivedChapters200JSONResponse{Chapters: removal.Chapters, FreedBytes: removal.FreedBytes}, nil
+	case errors.Is(err, archive.ErrCourseNotFound):
+		return gen.RemoveArchivedChapters404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+	case errors.Is(err, archive.ErrNoChapters), errors.Is(err, archive.ErrUnknownChapter):
+		return gen.RemoveArchivedChapters400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
+	case isUnreadableCatalog(err):
+		return gen.RemoveArchivedChapters422ApplicationProblemPlusJSONResponse{UnreadableCatalogApplicationProblemPlusJSONResponse: unreadableCatalog(err)}, nil
+	case isArchiveConflict(err), isGoogleConflict(err):
+		return gen.RemoveArchivedChapters409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
+	case isGoogleFailure(err):
+		return gen.RemoveArchivedChapters502ApplicationProblemPlusJSONResponse{ProviderUnreachableApplicationProblemPlusJSONResponse: providerUnreachable(err)}, nil
+	default:
+		return nil, err
+	}
+}
+
+func (server apiServer) RefreshArchive(ctx context.Context, _ gen.RefreshArchiveRequestObject) (gen.RefreshArchiveResponseObject, error) {
+	err := server.deps.Archive.Refresh(ctx)
+	switch {
+	case err == nil:
+		return gen.RefreshArchive204Response{}, nil
+	case isArchiveConflict(err), isGoogleConflict(err):
+		return gen.RefreshArchive409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
+	case isGoogleFailure(err):
+		return gen.RefreshArchive502ApplicationProblemPlusJSONResponse{ProviderUnreachableApplicationProblemPlusJSONResponse: providerUnreachable(err)}, nil
+	default:
+		return nil, err
+	}
+}
+
 func (server apiServer) CancelCourseArchive(_ context.Context, request gen.CancelCourseArchiveRequestObject) (gen.CancelCourseArchiveResponseObject, error) {
 	err := server.deps.Archive.Cancel(request.CourseId)
 	if errors.Is(err, archive.ErrNotQueued) {
@@ -115,6 +153,8 @@ func isArchiveConflict(err error) bool {
 		errors.Is(err, archive.ErrUnfinishedDownload) ||
 		errors.Is(err, archive.ErrIncompleteOnDrive) ||
 		errors.Is(err, archive.ErrLocalDiskFull) ||
+		errors.Is(err, archive.ErrNotSafeToRemove) ||
+		errors.Is(err, archive.ErrAccountChanged) ||
 		errors.Is(err, googleaccount.ErrDriveFull)
 }
 

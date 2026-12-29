@@ -100,6 +100,11 @@ func (app *archiveTestApp) download(t *testing.T, chapters ...string) response {
 	return app.do(t, http.MethodPost, "/api/courses/"+app.courseID+"/archive/download", gen.ArchiveRequest{Chapters: chapters})
 }
 
+func (app *archiveTestApp) remove(t *testing.T, chapters ...string) response {
+	t.Helper()
+	return app.do(t, http.MethodPost, "/api/courses/"+app.courseID+"/archive/remove", gen.ArchiveRequest{Chapters: chapters})
+}
+
 func (app *archiveTestApp) await(t *testing.T) gen.ArchiveRun {
 	t.Helper()
 	var run gen.ArchiveRun
@@ -117,6 +122,35 @@ func (app *archiveTestApp) removeChapter(t *testing.T, chapter string) {
 	path := filepath.Join(app.dir, app.catalog.Current().Courses[0].Dir, chapter)
 	if err := errors.Join(os.RemoveAll(path), app.catalog.Rescan()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemovingAChapterFreesItAndKeepsItOnDrive(t *testing.T) {
+	t.Parallel()
+	app := newArchiveTestApp(t)
+	chapter := decoded[gen.ArchivePlan](t, app.plan(t, app.courseID)).Chapters[0]
+	app.start(t, chapter.Dir)
+	app.await(t)
+	removed := app.remove(t, chapter.Dir)
+	if removed.status != http.StatusOK {
+		t.Fatalf("remove = %d %s", removed.status, removed.body)
+	}
+	if diff := cmp.Diff(gen.ArchiveRemoval{Chapters: 1, FreedBytes: chapter.SizeBytes}, decoded[gen.ArchiveRemoval](t, removed)); diff != "" {
+		t.Errorf("removal (-want +got):\n%s", diff)
+	}
+	plan := decoded[gen.ArchivePlan](t, app.plan(t, app.courseID))
+	if len(plan.Downloads) != 1 || plan.Downloads[0].Dir != chapter.Dir || plan.Downloads[0].MissingFiles != 0 {
+		t.Errorf("downloads = %+v, want %s ready to come back", plan.Downloads, chapter.Dir)
+	}
+	if archived := decoded[[]gen.ArchivedCourse](t, app.do(t, http.MethodGet, "/api/archive", nil)); len(archived) != 1 || archived[0].AwayChapters != 1 || archived[0].IsHere {
+		t.Errorf("archived = %+v, want its only chapter away", archived)
+	}
+	app.vault.SetCatalog(app.courseID, "")
+	if refreshed := app.do(t, http.MethodPost, "/api/archive/refresh", nil); refreshed.status != http.StatusNoContent {
+		t.Fatalf("refresh = %d %s", refreshed.status, refreshed.body)
+	}
+	if archived := decoded[[]gen.ArchivedCourse](t, app.do(t, http.MethodGet, "/api/archive", nil)); len(archived) != 0 {
+		t.Errorf("archived = %+v after it left Drive, want none", archived)
 	}
 }
 
@@ -158,7 +192,14 @@ func TestArchivingACourseShowsItOnDrive(t *testing.T) {
 		t.Fatalf("run = %+v, want every file sent", run)
 	}
 	archived := decoded[[]gen.ArchivedCourse](t, app.do(t, http.MethodGet, "/api/archive", nil))
-	want := []gen.ArchivedCourse{{CourseId: app.courseID, ArchivedChapters: 1, TotalChapters: len(before.Chapters)}}
+	want := []gen.ArchivedCourse{{
+		CourseId:         app.courseID,
+		Title:            app.library.Courses[0].Title,
+		SizeBytes:        before.Chapters[0].SizeBytes,
+		ArchivedChapters: 1,
+		TotalChapters:    len(before.Chapters),
+		IsHere:           true,
+	}}
 	if diff := cmp.Diff(want, archived); diff != "" {
 		t.Errorf("archived courses (-want +got):\n%s", diff)
 	}
@@ -172,6 +213,8 @@ func TestArchiveErrorsHaveTheirOwnStatus(t *testing.T) {
 	assertProblem(t, app.start(t, "99 - Nope"), http.StatusBadRequest)
 	assertProblem(t, app.do(t, http.MethodDelete, "/api/courses/"+app.courseID+"/archive", nil), http.StatusConflict)
 	assertProblem(t, app.download(t, chapter), http.StatusBadRequest)
+	assertProblem(t, app.remove(t, "99 - Nope"), http.StatusBadRequest)
+	assertProblem(t, app.remove(t, chapter), http.StatusConflict)
 	app.vault.SetCatalog(app.courseID, `{"format":1,"files":[{"path":"77 - Lost/001.mp4","sizeBytes":5,"md5":"gone"}]}`)
 	assertProblem(t, app.download(t, "77 - Lost"), http.StatusConflict)
 	app.busyWith = "it is being compressed"
@@ -180,9 +223,13 @@ func TestArchiveErrorsHaveTheirOwnStatus(t *testing.T) {
 	app.vault.SetCatalog(app.courseID, "{")
 	assertProblem(t, app.plan(t, app.courseID), http.StatusUnprocessableEntity)
 	assertProblem(t, app.start(t, chapter), http.StatusUnprocessableEntity)
+	assertProblem(t, app.remove(t, chapter), http.StatusUnprocessableEntity)
 	app.vault.Fail(googleaccount.ErrUnreachable)
 	assertProblem(t, app.plan(t, app.courseID), http.StatusBadGateway)
+	assertProblem(t, app.remove(t, chapter), http.StatusBadGateway)
+	assertProblem(t, app.do(t, http.MethodPost, "/api/archive/refresh", nil), http.StatusBadGateway)
 	app.account.Switch("")
+	assertProblem(t, app.do(t, http.MethodPost, "/api/archive/refresh", nil), http.StatusConflict)
 	assertProblem(t, app.plan(t, app.courseID), http.StatusConflict)
 	if archived := decoded[[]gen.ArchivedCourse](t, app.do(t, http.MethodGet, "/api/archive", nil)); len(archived) != 0 {
 		t.Errorf("archived = %+v while signed out, want none", archived)
