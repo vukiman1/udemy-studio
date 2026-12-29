@@ -107,14 +107,15 @@ func (videos *fakeVideos) Rename(oldPath, newPath string) error {
 	return nil
 }
 
-// Create takes an upload; once closed, the file probes as the original's encode at the size written.
-func (videos *fakeVideos) Create(path string) (io.WriteCloser, error) {
-	return &fakeUpload{videos: videos, path: path}, nil
+// WriteFrom takes an upload; once closed, the file probes as the original's encode at the size written.
+func (videos *fakeVideos) WriteFrom(path string, offset int64) (io.WriteCloser, error) {
+	return &fakeUpload{videos: videos, path: path, offset: offset}, nil
 }
 
 type fakeUpload struct {
 	videos *fakeVideos
 	path   string
+	offset int64
 	bytes.Buffer
 }
 
@@ -123,7 +124,7 @@ func (upload *fakeUpload) Close() error {
 	defer upload.videos.mutex.Unlock()
 	original := path.Join(path.Dir(upload.path), strings.TrimSuffix(strings.TrimPrefix(path.Base(upload.path), "."), remoteSuffix))
 	encoded := upload.videos.encodeAs[original]
-	encoded.SizeBytes = int64(upload.Len())
+	encoded.SizeBytes = upload.offset + int64(upload.Len())
 	upload.videos.media[upload.path] = encoded
 	return nil
 }

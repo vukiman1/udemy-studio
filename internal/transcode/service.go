@@ -55,6 +55,8 @@ type Service struct {
 	retryEvery time.Duration
 	// workers are the machines that asked for work, by name.
 	workers map[string]*workerEntry
+	// uploads are the encodes machines are sending, or sent and may ask about again.
+	uploads map[uploadKey]*remoteUpload
 }
 
 // courseWork is a queued or running course's plan and what has become of its videos.
@@ -74,6 +76,7 @@ func NewService(deps Deps) *Service {
 		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
 		cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), remoteDone: make(chan struct{}, 1),
 		renewEvery: leaseRenewal, retryEvery: leaseRetry, workers: map[string]*workerEntry{},
+		uploads: map[uploadKey]*remoteUpload{},
 	}
 }
 

@@ -42,7 +42,8 @@ type Encoder interface {
 // Files changes the library; *os.Root satisfies it.
 type Files interface {
 	Stat(path string) (fs.FileInfo, error)
-	Create(path string) (io.WriteCloser, error)
+	// WriteFrom opens a file for writing at offset, dropping whatever it held from there on; it creates a missing one.
+	WriteFrom(path string, offset int64) (io.WriteCloser, error)
 	Rename(oldPath, newPath string) error
 	Remove(path string) error
 }

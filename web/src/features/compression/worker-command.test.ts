@@ -5,7 +5,7 @@ describe('reachableOrigin', () => {
   it.each([
     ['http://100.99.0.1:8765', 'http://100.99.0.1:8765'],
     ['http://localhost:8765', ''],
-    ['https://studio.example.com', ''],
+    ['https://studio.example.com', 'https://studio.example.com'],
   ])('reads %s as %j', (url, expected) => {
     expect(reachableOrigin(new URL(url) as unknown as Location)).toBe(expected)
   })

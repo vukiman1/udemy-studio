@@ -67,7 +67,7 @@ function RunCommand({ token }: RunCommandProps): ReactElement {
 
   return (
     <div className="grid gap-2">
-      <LabeledField label="Server address on Tailscale or the LAN">
+      <LabeledField label="Server address">
         <input
           className={`${TEXT_FIELD} font-mono`}
           type="url"

@@ -28,7 +28,7 @@ Thư viện hiện có 981 video, 67 GB. Ước lượng thô: server nén một
 
 **Không làm** trong plan này:
 
-- Không mở ra Internet, không đi qua Cloudflare, không sửa cấu hình mạng trong `homeserver-infra`. Ngoại lệ duy nhất: tăng tag image lên bản mới khi phát hành.
+- (Bỏ ngày 2026-12-29: trước đây plan không cho máy nén đi qua Cloudflare. Chủ máy chọn dùng thẳng domain cho tiện, xem mục 2.)
 - Không tự nén cả thư viện. Chỉ nén các khoá đã bấm "Nén".
 - Không dùng AI để kiểm tra video. Không có thùng rác. Video hỏng thì xoá đi rồi tải lại khoá, vì bước tải đã tự bỏ qua video có sẵn và chỉ tải video còn thiếu.
 - Không hỗ trợ Windows. Máy nén là macOS hoặc Linux.
@@ -38,7 +38,7 @@ Thư viện hiện có 981 video, 67 GB. Ước lượng thô: server nén một
 - **Máy nén không bao giờ ghi vào bản gốc.** Nó chỉ tải về một bản sao. Server nhận kết quả vào file tạm ẩn (`.<tên>.h265.remote.tmp`, đã bị lệnh quét thư viện bỏ qua), kiểm tra đạt mới `rename` đè lên bản gốc. Đây là cách `compressFile` đang làm cho bước nén trên server.
 - **Không bao giờ nén trùng.** Mỗi video phải có khoá trong SQLite thì mới được nén, kể cả bước nén trên server.
 - **Lỗi ở đâu cũng không mất bản gốc.** Mac tắt, mất mạng, ffmpeg lỗi hay gửi file hỏng: khoá hết hạn, video quay lại hàng chờ, bản gốc giữ nguyên.
-- **API máy nén chỉ nhận qua Tailscale hoặc LAN.** Request có header `Cf-Ray`, tức là đi qua Cloudflare Tunnel `studio.kimanlab.online`, bị trả 404. Cách chặn này chỉ dùng để từ chối, nên dù header bị giả cũng không mở thêm quyền gì.
+- **API máy nén chỉ được bảo vệ bằng token.** Từ 2026-12-29 máy nén đi được qua domain. Cloudflare Access bỏ qua đăng nhập cho đúng `/api/compression/claims` và `/api/compression/worker.sh`; trang web và route tạo token vẫn phải đăng nhập. Ai có token thì tải được video đang giữ khoá và gửi kết quả lên, nên lộ token thì tạo token mới.
 - **Tắt mặc định.** Chưa tạo token thì toàn bộ API máy nén trả 404.
 
 ## 3. Thiết kế
@@ -77,7 +77,7 @@ Migration `00011_create_compression_history.sql` ghi lại ai nén video nào: `
 
 ### 3.3 API máy nén
 
-Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims` cần `Authorization: Bearer <token>`: sai token trả 401; chưa tạo token, hoặc request đi qua Cloudflare, trả 404. Ở chế độ `--lan`, các route này không cần mã LAN vì đã có token.
+Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims` cần `Authorization: Bearer <token>`: sai token trả 401; chưa tạo token trả 404. Ở chế độ `--lan`, các route này không cần mã LAN vì đã có token.
 
 | Route | Việc |
 |---|---|
@@ -86,7 +86,7 @@ Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims
 | `POST /api/compression/claims` | Body `{worker: {name, os, cores}, maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
 | `GET /api/compression/claims/{claimId}/videos/{videoId}/source` | Tải bản gốc qua `http.ServeContent`, hỗ trợ `Range` để tải tiếp khi đứt mạng. |
 | `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn mọi khoá của claim; trả 409 khi claim không còn giữ video nào. Phase 4 dùng phần tiến độ để hiện trên trang Nén. |
-| `PUT /api/compression/claims/{claimId}/videos/{videoId}/result` | Body là file mp4, header `X-Content-SHA256`. Server ghi ra file tạm, kiểm tra, rồi trả `{outcome: compressed/notWorthIt/failed, reason}` và bỏ khoá. Sai hash trả 400 và giữ khoá để gửi lại. Khoá đã mất trả 409. |
+| `PUT /api/compression/claims/{claimId}/videos/{videoId}/result` | Body là file mp4, header `X-Content-SHA256`. Server ghi ra file tạm, kiểm tra, rồi trả `{outcome: compressed/notWorthIt/failed, reason}` và bỏ khoá. Gửi theo từng phần 48 MB (header `X-Upload-Offset`, `X-Upload-Length`; phần chưa cuối trả 202) vì Cloudflare chỉ nhận tối đa 100 MB mỗi request. Gửi lại phần cuối thì nhận lại đúng kết quả cũ. Sai hash trả 400 và giữ khoá để gửi lại. Khoá đã mất trả 409. |
 | `POST /api/compression/claims/{claimId}/videos/{videoId}/failure` | Máy nén báo nén lỗi. Video được trả về hàng chờ. |
 | `DELETE /api/compression/claims/{claimId}` | Trả lại các video chưa làm, khi bấm Ctrl+C. |
 
@@ -168,7 +168,7 @@ Mục **"Helping machines"** nằm trong hộp thoại Compress khi khoá đang 
 | `adapter/sqlite` | 2 migration, `LeaseStore`, `HistoryStore`, lưu token và công tắc duyệt vào settings |
 | `adapter/ffmpeg` | Tách tham số x265 dùng chung; `Probe` đọc thêm width và height; `SampledSSIM(a, b, n)` |
 | `transcode` | Khoá trong `compressFile`; `Claim`/`Heartbeat`/`AcceptResult`/`Release`; run chờ các khoá của máy nén; kiểm tra 3.4 |
-| `transport/httpapi` | Các route ở 3.3, kiểm tra token, chặn `Cf-Ray`, phục vụ `worker.sh` từ template nhúng trong binary |
+| `transport/httpapi` | Các route ở 3.3, kiểm tra token, phục vụ `worker.sh` từ template nhúng trong binary |
 | `web/src/features/compression` | Mục "Máy nén phụ", nhãn máy trong tiến độ, danh sách chờ duyệt |
 | `transport/httpapi/worker.sh` | Script máy nén, nhúng bằng `embed` (đặt cạnh `lan_login.html` vì `embed` chỉ đọc được file trong thư mục của gói) |
 

@@ -795,7 +795,7 @@ export interface paths {
         };
         /**
          * The bash script a machine runs to help with compression, pointed at the address it was fetched from
-         * @description Needs no token, since it holds none; a request through Cloudflare answers 404.
+         * @description Needs no token, since it holds none.
          */
         get: operations["getCompressionWorkerScript"];
         put?: never;
@@ -817,7 +817,7 @@ export interface paths {
         put?: never;
         /**
          * Lease a helping machine videos to encode, from the last chapter of the compression queue
-         * @description For machines on Tailscale or the LAN only: a request that came through Cloudflare answers 404, as do all these routes until a worker token is made.
+         * @description These routes answer 404 until a worker token is made, and then need that token.
          */
         post: operations["claimCompressionVideos"];
         delete?: never;
@@ -3556,8 +3556,12 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Hex SHA-256 of the body, to catch an upload damaged on the way */
+                /** @description Hex SHA-256 of the whole encode, to catch an upload damaged on the way */
                 "X-Content-SHA256": string;
+                /** @description Where the body starts in the encode, when it is sent in parts; the first part's is 0 */
+                "X-Upload-Offset"?: number;
+                /** @description Size of the whole encode, when it is sent in parts; without it the body is all of it */
+                "X-Upload-Length"?: number;
             };
             path: {
                 claimId: components["parameters"]["ClaimId"];
@@ -3572,7 +3576,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description What the server made of the encode; the lease is released either way */
+            /** @description What the server made of the encode; the lease is released either way. Sending the last part again gives the same answer. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3580,6 +3584,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CompressionResult"];
                 };
+            };
+            /** @description The part arrived; send the next */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
