@@ -6,21 +6,12 @@ import type {
 } from '../../api/types'
 
 export enum ArchiveMode {
-  Send = 'send',
+  Local = 'local',
   Download = 'download',
-  Remove = 'remove',
 }
 
-function needsSending(chapter: ArchiveChapter): boolean {
+export function needsSending(chapter: ArchiveChapter): boolean {
   return !chapter.archived || chapter.changed
-}
-
-export function initialSelection(plan: ArchivePlan): ReadonlySet<string> {
-  return new Set(plan.chapters.filter(needsSending).map((chapter) => chapter.dir))
-}
-
-export function isUpToDate(plan: ArchivePlan): boolean {
-  return plan.sharedPendingBytes === 0 && !plan.chapters.some(needsSending)
 }
 
 export function selectedPendingBytes(plan: ArchivePlan, selected: ReadonlySet<string>): number {
@@ -44,9 +35,8 @@ export function canRemove(chapter: ArchiveChapter): boolean {
 
 export function availableModes(plan: ArchivePlan): readonly ArchiveMode[] {
   const modes: ArchiveMode[] = []
-  if (plan.chapters.length > 0) modes.push(ArchiveMode.Send)
+  if (plan.chapters.length > 0) modes.push(ArchiveMode.Local)
   if (plan.downloads.length > 0) modes.push(ArchiveMode.Download)
-  if (plan.chapters.some((chapter) => chapter.archived)) modes.push(ArchiveMode.Remove)
   return modes
 }
 
@@ -55,10 +45,10 @@ export function initialMode(
   lastDirection: ArchiveDirection | undefined,
 ): ArchiveMode {
   if (plan.chapters.length === 0) return ArchiveMode.Download
-  const prefersDownload = lastDirection === 'download' || isUpToDate(plan)
+  const prefersDownload = lastDirection === 'download' || !plan.chapters.some(needsSending)
   return prefersDownload && plan.downloads.some(canDownload)
     ? ArchiveMode.Download
-    : ArchiveMode.Send
+    : ArchiveMode.Local
 }
 
 export function initialDownloads(plan: ArchivePlan): ReadonlySet<string> {

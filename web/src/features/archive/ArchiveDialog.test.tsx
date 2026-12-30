@@ -101,26 +101,34 @@ afterEach(() => {
 })
 
 describe('ArchiveDialog', () => {
-  it('starts with the chapters that are missing or changed on Drive', async () => {
+  it('picks all the chapters that are missing or changed on Drive', async () => {
     renderDialog({ chapters: [MISSING, ARCHIVED, CHANGED] })
-    expect(await screen.findByRole('checkbox', { name: /01 Introduction/ })).toBeChecked()
+    expect(await screen.findByRole('button', { name: 'Send to Drive' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByRole('checkbox', { name: /01 Introduction/ })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: /02 Protocols/ })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: /03 HTTP/ })).toBeChecked()
     expect(screen.getByText('132 MB')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Send to Drive' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'None' }))
+    expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
   })
 
   it('cannot send more than the free space on Drive', async () => {
     renderDialog({ chapters: [MISSING, CHANGED], freeBytes: 100_000_000 })
     const send = await screen.findByRole('button', { name: 'Send to Drive' })
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(send).toBeDisabled()
     fireEvent.click(screen.getByRole('checkbox', { name: /01 Introduction/ }))
     expect(send).toBeEnabled()
   })
 
-  it('frees the space of a course that is all on Drive, after asking', async () => {
+  it('frees only the picked chapters of a course that is all on Drive, after asking', async () => {
     renderDialog({ chapters: [ARCHIVED, { ...ARCHIVED, dir: '06 Queues' }] })
-    fireEvent.click(await screen.findByRole('button', { name: 'Free up 960 MB' }))
+    expect(await screen.findByRole('button', { name: 'Free up' })).toBeDisabled()
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Free up 960 MB' }))
     expect(screen.getByText(/^Remove 2 chapters from this machine/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
     expect(screen.queryByText(/from this machine\?/)).not.toBeInTheDocument()
@@ -131,15 +139,25 @@ describe('ArchiveDialog', () => {
     expect(removalRequests()).toHaveLength(1)
   })
 
-  it('does not offer to free space while chapters are left to send', async () => {
-    renderDialog({ chapters: [ARCHIVED, MISSING] })
-    expect(await screen.findByRole('button', { name: 'Send to Drive' })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: /Free up/ })).not.toBeInTheDocument()
+  it('locks the chapters of the other kind once one is picked', async () => {
+    renderDialog({ chapters: [ARCHIVED, MISSING, CHANGED] })
+    const onDrive = await screen.findByRole('checkbox', { name: /02 Protocols/ })
+    const missing = screen.getByRole('checkbox', { name: /01 Introduction/ })
+    expect(screen.getAllByLabelText('On Drive')).toHaveLength(1)
+    fireEvent.click(onDrive)
+    expect(missing).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /03 HTTP.*Changed/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Free up 480 MB' })).toBeEnabled()
+    fireEvent.click(onDrive)
+    fireEvent.click(missing)
+    expect(onDrive).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send to Drive' })).toBeEnabled()
   })
 
   it('still sends a changed chapter whose new files are empty', async () => {
     renderDialog({ chapters: [{ ...CHANGED, pendingBytes: 0 }] })
-    expect(await screen.findByRole('button', { name: 'Send to Drive' })).toBeEnabled()
+    fireEvent.click(await screen.findByRole('checkbox', { name: /03 HTTP/ }))
+    expect(screen.getByRole('button', { name: 'Send to Drive' })).toBeEnabled()
   })
 
   it('offers only the chapters that are not on this machine', async () => {
@@ -196,46 +214,9 @@ describe('ArchiveDialog', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   })
 
-  it('removes only after a second click, and asks again when the choice changes', async () => {
-    const second: ArchiveChapter = { ...ARCHIVED, dir: '06 Queues' }
-    renderDialog({ chapters: [ARCHIVED, second] })
-    fireEvent.click(await screen.findByRole('radio', { name: 'Remove' }))
-    expect(screen.getByRole('button', { name: 'Remove from this machine' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('checkbox', { name: /02 Protocols/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Remove from this machine' }))
-    expect(screen.getByRole('button', { name: 'Remove 2 chapters?' })).toBeEnabled()
-    fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Remove from this machine' }))
-    expect(removalRequests()).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove 1 chapter?' }))
-    expect(await screen.findByText('Removed 1 chapter · 480 MB')).toBeInTheDocument()
-    expect(removalRequests()).toHaveLength(1)
-  })
-
-  it('does not take a double click for a confirmation', async () => {
-    renderDialog({ chapters: [ARCHIVED] })
-    fireEvent.click(await screen.findByRole('radio', { name: 'Remove' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /02 Protocols/ }))
-    const button = screen.getByRole('button', { name: 'Remove from this machine' })
-    fireEvent.click(button, { detail: 1 })
-    fireEvent.click(button, { detail: 2 })
-    expect(screen.getByRole('button', { name: 'Remove 1 chapter?' })).toBeEnabled()
-    expect(removalRequests()).toHaveLength(0)
-  })
-
-  it('cannot remove a chapter that changed or is not on Drive', async () => {
-    renderDialog({ chapters: [MISSING, ARCHIVED, CHANGED] })
-    fireEvent.click(await screen.findByRole('radio', { name: 'Remove' }))
-    expect(screen.getByRole('checkbox', { name: /01 Introduction.*Not on Drive/ })).toBeDisabled()
-    expect(screen.getByRole('checkbox', { name: /03 HTTP.*Changed/ })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(1)
-  })
-
   it('has the library badges reloaded once Drive has been read', async () => {
     const client = renderDialog({ chapters: [ARCHIVED] })
-    await screen.findByRole('button', { name: 'Free up 480 MB' })
+    await screen.findByRole('button', { name: 'Free up' })
     expect(client.getQueryState(QUERY_KEYS.archivedCourses)?.isInvalidated).toBe(true)
   })
 })
