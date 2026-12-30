@@ -1,5 +1,5 @@
 import { Archive, Cloud, CloudUpload, HardDriveUpload, Languages, Play } from 'lucide-react'
-import { useState, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { Link } from 'react-router'
 import type {
   ArchivedCourse,
@@ -8,6 +8,7 @@ import type {
   CourseTools,
   PublishRun,
 } from '../../api/types'
+import { DialogName, useOpenDialog } from '../../app/open-dialog'
 import { coursePath, lecturePath } from '../../app/paths'
 import { ProgressBar } from '../../app/ProgressBar'
 import { Button, ButtonVariant } from '../../ui/Button'
@@ -43,12 +44,6 @@ interface CourseCardProps {
   readonly onOpenArchive: () => void
 }
 
-enum OpenTool {
-  Translation = 'translation',
-  Compression = 'compression',
-  Publish = 'publish',
-}
-
 const PERCENT = 100
 const BADGE =
   'inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-soft'
@@ -60,7 +55,8 @@ export function CourseCard({
   archive,
   onOpenArchive,
 }: CourseCardProps): ReactElement {
-  const [openTool, setOpenTool] = useState<OpenTool | undefined>(undefined)
+  const dialog = useOpenDialog()
+  const openTool = dialog.id === course.id ? dialog.name : undefined
   const translation = tools === undefined ? undefined : translationStatus(tools.translation)
   const compression = tools === undefined ? undefined : compressionStatus(tools.compression)
   const publishing =
@@ -73,9 +69,6 @@ export function CourseCard({
     course.resume === undefined
       ? coursePath(course.id)
       : lecturePath(course.resume.courseId, course.resume.lectureId)
-  const close = (): void => {
-    setOpenTool(undefined)
-  }
 
   return (
     <article className="relative flex flex-wrap items-start gap-x-5 gap-y-3 overflow-hidden rounded-2xl bg-card p-3 md:items-center md:pr-5">
@@ -122,7 +115,7 @@ export function CourseCard({
             icon={Languages}
             status={translation}
             onOpen={() => {
-              setOpenTool(OpenTool.Translation)
+              dialog.open(DialogName.Translate, course.id)
             }}
           />
         )}
@@ -131,7 +124,7 @@ export function CourseCard({
             icon={Archive}
             status={compression}
             onOpen={() => {
-              setOpenTool(OpenTool.Compression)
+              dialog.open(DialogName.Compress, course.id)
             }}
           />
         )}
@@ -140,7 +133,7 @@ export function CourseCard({
             icon={CloudUpload}
             status={publishing}
             onOpen={() => {
-              setOpenTool(OpenTool.Publish)
+              dialog.open(DialogName.Publish, course.id)
             }}
           />
         )}
@@ -155,28 +148,28 @@ export function CourseCard({
           aria-hidden="true"
         />
       )}
-      {openTool === OpenTool.Translation && tools !== undefined && (
+      {openTool === DialogName.Translate && tools !== undefined && (
         <TranslationDialog
           courseId={course.id}
           title={course.title}
           run={tools.translation.run}
-          onClose={close}
+          onClose={dialog.close}
         />
       )}
-      {openTool === OpenTool.Compression && tools !== undefined && (
+      {openTool === DialogName.Compress && tools !== undefined && (
         <CompressionDialog
           courseId={course.id}
           title={course.title}
           run={tools.compression?.run}
-          onClose={close}
+          onClose={dialog.close}
         />
       )}
-      {openTool === OpenTool.Publish && publish !== undefined && (
+      {openTool === DialogName.Publish && publish !== undefined && (
         <PublishDialog
           courseId={course.id}
           title={course.title}
           run={publish.run}
-          onClose={close}
+          onClose={dialog.close}
         />
       )}
     </article>

@@ -52,7 +52,6 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
     onError: () => {
       setIsMenuUseful(true)
     },
-    onSuccess: onBack,
     onSettled: useRefreshMachines(),
   })
   const stopAsking = (): void => {
@@ -65,7 +64,7 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
         title={open.name}
         detail={
           machine === undefined ? (
-            <StatusBadge tone={StatusTone.Neutral}>Removed</StatusBadge>
+            machines.isSuccess && <StatusBadge tone={StatusTone.Neutral}>Removed</StatusBadge>
           ) : (
             <Connection machine={machine} />
           )
@@ -107,7 +106,8 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
             onCancel={stopAsking}
             onConfirm={() => {
               stopAsking()
-              remove.mutate(machine.id)
+              // Given here so that it is left out once the dialog is closed.
+              remove.mutate(machine.id, { onSuccess: onBack })
             }}
           />
         )}

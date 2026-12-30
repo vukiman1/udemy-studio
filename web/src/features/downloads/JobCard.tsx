@@ -1,11 +1,11 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { cancelJob } from '../../api/download-queries'
 import type { Job } from '../../api/types'
+import { DialogName, useOpenDialog } from '../../app/open-dialog'
 import { ProgressBar } from '../../app/ProgressBar'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { formatRoughDuration } from '../../app/rough-duration'
-import { JobDetailDialog } from './job-detail/JobDetailDialog'
 import { jobErrorText } from './job-error'
 import { estimateRemainingSeconds } from './job-estimate'
 import { useNow } from './use-now'
@@ -31,7 +31,7 @@ interface JobCardProps {
 
 export function JobCard({ job }: JobCardProps): ReactElement {
   const cancel = useMutation({ mutationFn: cancelJob })
-  const [isDetailOpen, setIsDetailOpen] = useState(false)
+  const dialog = useOpenDialog()
   const now = useNow(job.status === 'running')
   const remainingSeconds = estimateRemainingSeconds(job, now)
   const { progress } = job
@@ -52,7 +52,7 @@ export function JobCard({ job }: JobCardProps): ReactElement {
             variant={ButtonVariant.Ghost}
             size={ButtonSize.Small}
             onClick={() => {
-              setIsDetailOpen(true)
+              dialog.open(DialogName.Job, job.id)
             }}
           >
             Details
@@ -121,14 +121,6 @@ export function JobCard({ job }: JobCardProps): ReactElement {
             ))}
           </ul>
         </details>
-      )}
-      {isDetailOpen && (
-        <JobDetailDialog
-          job={job}
-          onClose={() => {
-            setIsDetailOpen(false)
-          }}
-        />
       )}
     </article>
   )

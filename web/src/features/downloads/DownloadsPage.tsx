@@ -4,6 +4,7 @@ import { DOWNLOADS_UNAVAILABLE_STATUS, useJobs } from '../../api/download-querie
 import { ApiRequestError } from '../../api/queries'
 import { EmptyState } from '../../ui/EmptyState'
 import { JobCard } from './JobCard'
+import { OpenJobDetail } from './job-detail/OpenJobDetail'
 import { PastedLogins } from './pasted-logins/PastedLogins'
 import { SavedCourses } from './saved-courses/SavedCourses'
 import { ProfilePicker } from './ProfilePicker'
@@ -55,6 +56,7 @@ export function DownloadsPage(): ReactElement {
               <JobCard key={job.id} job={job} />
             ))}
           </section>
+          <OpenJobDetail />
         </>
       )}
     </main>

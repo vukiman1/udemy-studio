@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QUERY_KEYS } from '../../api/queries'
 import type { ArchiveChapter, ArchiveDownload, ArchivePlan, ArchiveRun } from '../../api/types'
@@ -70,7 +71,9 @@ function renderDialog(changes: Partial<ArchivePlan>, run?: ArchiveRun): QueryCli
   client.setQueryData(QUERY_KEYS.archivedCourses, [])
   render(
     <QueryClientProvider client={client}>
-      <ArchiveDialog courseId="c1" title="Backend" run={run} onClose={vi.fn()} />
+      <MemoryRouter>
+        <ArchiveDialog courseId="c1" title="Backend" run={run} onClose={vi.fn()} />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return client
