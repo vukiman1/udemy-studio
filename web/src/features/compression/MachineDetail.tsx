@@ -1,16 +1,22 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowLeft, KeyRound, Trash2, type LucideIcon } from 'lucide-react'
-import { useState, type ReactElement } from 'react'
-import { createMachineToken, removeMachine } from '../../api/compression-queries'
-import type { CompressionMachine } from '../../api/types'
+import { ArrowLeft, KeyRound, Trash2 } from 'lucide-react'
+import type { ReactElement } from 'react'
+import {
+  createMachineToken,
+  removeMachine,
+  setMergesAutomatically,
+} from '../../api/compression-queries'
+import type { CompressionMachine, CompressionStagedVideo } from '../../api/types'
 import { DISPLAY_LOCALE } from '../../app/display-locale'
 import { ProgressBar } from '../../app/ProgressBar'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
+import { ConfirmedButton } from './ConfirmedButton'
 import { ErrorText } from './ErrorText'
 import { formatBytes } from './format'
 import { MachineBadge } from './MachineBadge'
 import { activeVideo, videoStatus } from './machine-progress'
 import { RunCommand } from './RunCommand'
+import { StagedVideos } from './StagedVideos'
 
 const SEEN_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
   dateStyle: 'medium',
@@ -20,6 +26,7 @@ const SEEN_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
 interface MachineDetailProps {
   readonly machine: CompressionMachine
   readonly hasSharedToken: boolean
+  readonly staged: readonly CompressionStagedVideo[]
   readonly onChange: () => Promise<void>
   readonly onBack: () => void
 }
@@ -27,6 +34,7 @@ interface MachineDetailProps {
 export function MachineDetail({
   machine,
   hasSharedToken,
+  staged,
   onChange,
   onBack,
 }: MachineDetailProps): ReactElement {
@@ -56,6 +64,8 @@ export function MachineDetail({
         <MachineBadge machine={machine} />
       </div>
       <MachineWork machine={machine} />
+      <StagedVideos videos={staged} />
+      <MergeAutomatically machine={machine} onChange={onChange} />
       {token.data !== undefined && <RunCommand token={token.data} />}
       {token.isError && <ErrorText message={token.error.message} />}
       <div className="grid gap-2 border-t border-line pt-3">
@@ -156,71 +166,13 @@ function MachineWork({ machine }: MachineWorkProps): ReactElement {
       )}
       <p className="text-xs text-muted tabular-nums">
         {machine.finished === 0
-          ? 'Nothing compressed yet'
-          : `${String(machine.finished)} compressed: ${formatBytes(machine.bytesBefore)} → ${formatBytes(machine.bytesAfter)}`}
+          ? 'Nothing merged yet'
+          : `${String(machine.finished)} merged: ${formatBytes(machine.bytesBefore)} → ${formatBytes(machine.bytesAfter)}`}
         {!machine.isOnline &&
           machine.lastSeenAt !== undefined &&
           ` · last seen ${SEEN_FORMAT.format(new Date(machine.lastSeenAt))}`}
       </p>
     </>
-  )
-}
-
-interface ConfirmedButtonProps {
-  readonly label: string
-  readonly icon: LucideIcon
-  readonly question: string
-  readonly confirmLabel: string
-  readonly isPending: boolean
-  readonly onConfirm: () => void
-}
-
-function ConfirmedButton({
-  label,
-  icon,
-  question,
-  confirmLabel,
-  isPending,
-  onConfirm,
-}: ConfirmedButtonProps): ReactElement {
-  const [isAsking, setIsAsking] = useState(false)
-  if (!isAsking)
-    return (
-      <Button
-        size={ButtonSize.Small}
-        icon={icon}
-        isLoading={isPending}
-        disabled={isPending}
-        onClick={() => {
-          setIsAsking(true)
-        }}
-      >
-        {label}
-      </Button>
-    )
-  return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label={question}>
-      <span>{question}</span>
-      <Button
-        size={ButtonSize.Small}
-        variant={ButtonVariant.Danger}
-        onClick={() => {
-          setIsAsking(false)
-          onConfirm()
-        }}
-      >
-        {confirmLabel}
-      </Button>
-      <Button
-        size={ButtonSize.Small}
-        variant={ButtonVariant.Ghost}
-        onClick={() => {
-          setIsAsking(false)
-        }}
-      >
-        Cancel
-      </Button>
-    </div>
   )
 }
 
@@ -232,4 +184,38 @@ function removalQuestion(machine: CompressionMachine): string {
   return machine.hasToken
     ? question
     : `${question} It comes back if it still uses the shared token.`
+}
+
+interface MergeAutomaticallyProps {
+  readonly machine: CompressionMachine
+  readonly onChange: () => Promise<void>
+}
+
+function MergeAutomatically({ machine, onChange }: MergeAutomaticallyProps): ReactElement {
+  const change = useMutation({
+    mutationFn: (isAutomatic: boolean) => setMergesAutomatically(machine.id, isAutomatic),
+    onSuccess: onChange,
+  })
+  return (
+    <div className="grid gap-1">
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={change.isPending ? change.variables : machine.mergesAutomatically}
+          disabled={change.isPending}
+          onChange={(event) => {
+            change.mutate(event.target.checked)
+          }}
+        />
+        <span>
+          Merge automatically
+          <span className="block text-xs text-muted">
+            Its next videos replace the originals as soon as the server has checked them.
+          </span>
+        </span>
+      </label>
+      {change.isError && <ErrorText message={change.error.message} />}
+    </div>
+  )
 }

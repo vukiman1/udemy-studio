@@ -32,6 +32,8 @@ type Machine struct {
 	HasToken bool
 	// LastSeen is zero until it first asks for work.
 	LastSeen time.Time
+	// MergesAutomatically lets its verified encodes replace the originals at once instead of waiting.
+	MergesAutomatically bool
 }
 
 // MachineStore keeps the machines, and only the SHA-256 of their tokens. Names are unique whatever their case.
@@ -44,6 +46,8 @@ type MachineStore interface {
 	FindByToken(ctx context.Context, hash string) (Machine, bool, error)
 	// SetToken replaces the machine's token, and reports false for an unknown machine.
 	SetToken(ctx context.Context, id, hash string) (bool, error)
+	// SetMerging reports false for an unknown machine.
+	SetMerging(ctx context.Context, id string, isAutomatic bool) (bool, error)
 	See(ctx context.Context, name string, at time.Time) error
 	Delete(ctx context.Context, id string) error
 	// SharedTokenHash is the one token that let every machine in before each had its own.
@@ -167,6 +171,18 @@ func (service *Service) NewMachineToken(ctx context.Context, id string) (string,
 		return token, service.takeBack(ctx, machine.Name)
 	}
 	return token, nil
+}
+
+// SetMachineMerging chooses whether a machine's next encodes replace the originals at once; those waiting keep waiting.
+func (service *Service) SetMachineMerging(ctx context.Context, id string, isAutomatic bool) error {
+	found, err := service.deps.Machines.SetMerging(ctx, id, isAutomatic)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: %s", ErrMachineNotFound, id)
+	}
+	return nil
 }
 
 // RemoveMachine keeps a machine out from now on and gives the videos it holds to the others.

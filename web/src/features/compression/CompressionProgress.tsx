@@ -35,6 +35,9 @@ export function CompressionProgress({ run }: CompressionProgressProps): ReactEle
         {currentPercent}%)
       </p>
       <ProgressBar className="h-2 rounded" completed={overallDone} total={overallTotal} />
+      {run.staged > 0 && (
+        <p className="text-xs text-muted">{run.staged} compressed and waiting to merge</p>
+      )}
       {run.bytesBefore > 0 && (
         <p className="text-xs text-muted">
           {formatBytes(run.bytesBefore)} → {formatBytes(run.bytesAfter)}

@@ -25,9 +25,10 @@ export function CompressionResult({ run }: CompressionResultProps): ReactElement
             {isCancelled ? 'Stopped' : 'Done'} {compressed}/{run.total} videos
           </p>
           <p>
-            {compressed > 0
+            {compressed > run.staged
               ? `${formatBytes(run.bytesBefore)} → ${formatBytes(run.bytesAfter)} · saved ${formatBytes(run.bytesBefore - run.bytesAfter)}`
               : 'No video replaced yet.'}
+            {run.staged > 0 && ` ${String(run.staged)} waiting to merge.`}
           </p>
         </div>
       </div>

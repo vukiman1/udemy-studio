@@ -69,6 +69,8 @@ type RemoteOutcomeKind string
 
 const (
 	RemoteCompressed RemoteOutcomeKind = "compressed"
+	// RemoteStaged is a verified encode waiting to be merged.
+	RemoteStaged     RemoteOutcomeKind = "staged"
 	RemoteNotWorthIt RemoteOutcomeKind = "notWorthIt"
 	RemoteFailed     RemoteOutcomeKind = "failed"
 	// RemoteIncomplete means more parts of the encode are to come.
@@ -394,7 +396,7 @@ func (service *Service) settleRemote(ctx context.Context, claimID, lectureID str
 		var encoded Media
 		outcome, encoded, ssimMin = service.checkRemote(checkCtx, lease, path, original, temporary)
 		if outcome.Kind == RemoteCompressed {
-			outcome = service.replace(checkCtx, lease, path, temporary, original, encoded, ssimMin)
+			outcome = service.keep(checkCtx, lease, path, temporary, original, encoded, ssimMin)
 		}
 	}
 	service.deps.Logger.Info("another machine's encode received", "path", path, "worker", lease.Worker, "outcome", outcome.Kind, "reason", outcome.Reason, "ssim_min", ssimMin)
@@ -402,6 +404,8 @@ func (service *Service) settleRemote(ctx context.Context, claimID, lectureID str
 	switch outcome.Kind {
 	case RemoteCompressed:
 		service.settle(courseID, candidate, fileResult{kind: fileCompressed, bytesAfter: service.sizeAfter(path)})
+	case RemoteStaged:
+		service.settle(courseID, candidate, fileResult{kind: fileStaged})
 	case RemoteNotWorthIt:
 		service.remember(checkCtx, Skip{Path: path, SizeBytes: original.SizeBytes, Reason: outcome.Reason})
 		service.settle(courseID, candidate, fileResult{kind: fileNotWorthIt, reason: outcome.Reason})
@@ -488,13 +492,23 @@ func (service *Service) changedSince(lease Lease, path string) (string, bool) {
 	return "", false
 }
 
-// replace swaps a verified encode in, provided the machine still holds the lease, so a lease that expired
-// meanwhile and went to this server never has two encodes land on the same video.
-func (service *Service) replace(ctx context.Context, lease Lease, path, temporary string, original, encoded Media, ssimMin float64) RemoteOutcome {
+// keep stages a verified encode, or swaps it in for a machine that merges automatically, provided the machine still
+// holds the lease, so a lease that expired meanwhile and went to this server never has two encodes land on the same video.
+func (service *Service) keep(ctx context.Context, lease Lease, path, temporary string, original, encoded Media, ssimMin float64) RemoteOutcome {
 	now := service.now()
 	held, err := service.deps.Leases.Renew(ctx, path, lease.ClaimID, now.Add(leaseDuration), now)
 	if err != nil || !held {
 		return RemoteOutcome{Kind: RemoteFailed, Reason: fmt.Sprintf("%v (%v)", ErrNotLeased, err)}
+	}
+	machine, found, err := service.deps.Machines.FindByName(ctx, lease.Worker)
+	if err != nil || !found {
+		return RemoteOutcome{Kind: RemoteFailed, Reason: fmt.Sprintf("%v (%v)", ErrMachineNotFound, err)}
+	}
+	if !machine.MergesAutomatically {
+		if err := service.stage(ctx, machine, lease, temporary, encoded, ssimMin); err != nil {
+			return RemoteOutcome{Kind: RemoteFailed, Reason: err.Error()}
+		}
+		return RemoteOutcome{Kind: RemoteStaged}
 	}
 	if err := service.deps.Files.Rename(temporary, path); err != nil {
 		return RemoteOutcome{Kind: RemoteFailed, Reason: fmt.Sprintf("replace the original: %v", err)}

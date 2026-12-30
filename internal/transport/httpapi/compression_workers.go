@@ -157,6 +157,10 @@ func (server apiServer) SubmitCompressionResult(ctx context.Context, request gen
 	case outcome.Kind == transcode.RemoteIncomplete:
 		return gen.SubmitCompressionResult202Response{}, nil
 	}
+	// To the machine an encode waiting to be merged is a good one like any other.
+	if outcome.Kind == transcode.RemoteStaged {
+		outcome.Kind = transcode.RemoteCompressed
+	}
 	response := gen.SubmitCompressionResult200JSONResponse{Outcome: gen.CompressionResultOutcome(outcome.Kind)}
 	if outcome.Reason != "" {
 		response.Reason = &outcome.Reason

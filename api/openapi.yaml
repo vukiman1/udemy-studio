@@ -1005,6 +1005,24 @@ paths:
           $ref: "#/components/responses/CompressionUnavailable"
 
   /api/compression/machines/{machineId}:
+    patch:
+      operationId: updateCompressionMachine
+      summary: Choose whether a machine's next encodes replace the originals at once or wait to be merged
+      parameters:
+        - $ref: "#/components/parameters/MachineId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionMachineChange"
+      responses:
+        "204":
+          description: Changed; encodes already waiting keep waiting
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
     delete:
       operationId: removeCompressionMachine
       summary: Keep a machine out from now on and give the videos it holds to the others
@@ -1036,6 +1054,84 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/staged:
+    get:
+      operationId: listStagedCompressions
+      summary: Verified encodes waiting to be merged, in library order
+      responses:
+        "200":
+          description: The encodes, including those of machines removed since
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionStagedVideos"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/staged/merge:
+    post:
+      operationId: mergeStagedCompressions
+      summary: Replace the originals of the chosen encodes, which cannot be undone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionStagedChoice"
+      responses:
+        "200":
+          description: Done, save for the failures listed, whose originals are untouched
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionStagedResult"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/staged/discard:
+    post:
+      operationId: discardStagedCompressions
+      summary: Delete the chosen encodes and keep the originals; a running compression encodes them again on this server
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionStagedChoice"
+      responses:
+        "200":
+          description: Done, save for the failures listed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionStagedResult"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/staged/{stagedId}/video:
+    get:
+      tags: [raw]
+      operationId: getStagedCompressionVideo
+      summary: A waiting encode, with Range support, to compare with the original
+      parameters:
+        - name: stagedId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Whole file
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Requested byte range
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/compression/shared-token:
     delete:
@@ -1165,7 +1261,7 @@ paths:
   /api/compression/claims/{claimId}/videos/{videoId}/result:
     put:
       operationId: submitCompressionResult
-      summary: Send the H.265 encode of a leased video; it replaces the original only once verified
+      summary: Send the H.265 encode of a leased video; once verified it replaces the original or waits to be merged
       security:
         - workerToken: []
       parameters:
@@ -1983,7 +2079,7 @@ components:
 
     CompressionTools:
       type: object
-      required: [videos, pending, unchecked]
+      required: [videos, pending, unchecked, staged]
       properties:
         videos:
           type: integer
@@ -1993,6 +2089,9 @@ components:
         unchecked:
           type: integer
           description: Videos not read yet, so pending may grow
+        staged:
+          type: integer
+          description: Videos whose encode waits to be merged
         run:
           $ref: "#/components/schemas/CompressionRun"
 
@@ -2025,7 +2124,7 @@ components:
 
     CompressionPlan:
       type: object
-      required: [chapters, alreadyHevc, otherCodec, notWorthIt, unreadable]
+      required: [chapters, alreadyHevc, otherCodec, notWorthIt, staged, unreadable]
       properties:
         chapters:
           type: array
@@ -2044,6 +2143,9 @@ components:
         notWorthIt:
           type: integer
           description: Videos an earlier run found not worth re-encoding
+        staged:
+          type: integer
+          description: Videos whose encode waits to be merged
         unreadable:
           type: integer
           description: Videos ffprobe cannot read, such as an unfinished download
@@ -2079,6 +2181,76 @@ components:
         cores:
           type: integer
 
+    CompressionMachineChange:
+      type: object
+      required: [mergesAutomatically]
+      properties:
+        mergesAutomatically:
+          type: boolean
+
+    CompressionStagedVideos:
+      type: object
+      required: [videos]
+      properties:
+        videos:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompressionStagedVideo"
+
+    CompressionStagedVideo:
+      type: object
+      required: [id, machineName, chapter, lectureTitle, stagedAt, bytesBefore, bytesAfter]
+      properties:
+        id:
+          type: string
+        machineName:
+          type: string
+        courseTitle:
+          type: string
+          description: Absent, like lectureId, when the lecture left the library
+        lectureId:
+          type: string
+        chapter:
+          type: string
+        lectureTitle:
+          type: string
+        stagedAt:
+          type: string
+          format: date-time
+        bytesBefore:
+          type: integer
+          format: int64
+        bytesAfter:
+          type: integer
+          format: int64
+        problem:
+          type: string
+          description: Why it cannot be merged, such as an original that changed; it can only be discarded then
+
+    CompressionStagedChoice:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+
+    CompressionStagedResult:
+      type: object
+      required: [failures]
+      properties:
+        failures:
+          type: array
+          items:
+            type: object
+            required: [id, reason]
+            properties:
+              id:
+                type: string
+              reason:
+                type: string
+
     CompressionMachines:
       type: object
       required: [hasSharedToken, machines]
@@ -2093,7 +2265,7 @@ components:
 
     CompressionMachine:
       type: object
-      required: [id, name, hasToken, isOnline, finished, bytesBefore, bytesAfter, videos]
+      required: [id, name, hasToken, mergesAutomatically, isOnline, finished, bytesBefore, bytesAfter, videos]
       properties:
         id:
           type: string
@@ -2102,6 +2274,9 @@ components:
         hasToken:
           type: boolean
           description: Whether it has a token of its own
+        mergesAutomatically:
+          type: boolean
+          description: Whether its verified encodes replace the originals at once instead of waiting to be merged
         isOnline:
           type: boolean
           description: False once the machine was silent for as long as a lease lasts
@@ -2111,7 +2286,7 @@ components:
           description: Absent until it first asks for work
         finished:
           type: integer
-          description: Videos it compressed, over all courses
+          description: Its encodes that replaced their originals, over all courses
         bytesBefore:
           type: integer
           format: int64
@@ -2231,13 +2406,16 @@ components:
 
     CompressionRun:
       type: object
-      required: [state, total, finished, bytesBefore, bytesAfter, skipped, failed]
+      required: [state, total, finished, staged, bytesBefore, bytesAfter, skipped, failed]
       properties:
         state:
           type: string
           enum: [queued, running, done, cancelled]
         total:
           type: integer
+        staged:
+          type: integer
+          description: Finished videos whose encode waits to be merged
         finished:
           type: integer
         current:

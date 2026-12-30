@@ -33,7 +33,7 @@ func machineResponse(status transcode.MachineStatus) gen.CompressionMachine {
 		}
 	}
 	machine := gen.CompressionMachine{
-		Id: status.ID, Name: status.Name, HasToken: status.HasToken, IsOnline: status.IsOnline,
+		Id: status.ID, Name: status.Name, HasToken: status.HasToken, MergesAutomatically: status.MergesAutomatically, IsOnline: status.IsOnline,
 		Finished: status.Totals.Videos, BytesBefore: status.Totals.BytesBefore, BytesAfter: status.Totals.BytesAfter, Videos: videos,
 	}
 	if !status.LastSeen.IsZero() {
@@ -56,6 +56,20 @@ func (server apiServer) AddCompressionMachine(ctx context.Context, request gen.A
 		return nil, err
 	}
 	return gen.AddCompressionMachine201JSONResponse(machineResponse(transcode.MachineStatus{Machine: machine})), nil
+}
+
+func (server apiServer) UpdateCompressionMachine(ctx context.Context, request gen.UpdateCompressionMachineRequestObject) (gen.UpdateCompressionMachineResponseObject, error) {
+	if server.deps.Compression == nil {
+		return gen.UpdateCompressionMachine503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
+	}
+	err := server.deps.Compression.SetMachineMerging(ctx, request.MachineId, request.Body.MergesAutomatically)
+	if errors.Is(err, transcode.ErrMachineNotFound) {
+		return gen.UpdateCompressionMachine404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateCompressionMachine204Response{}, nil
 }
 
 func (server apiServer) RemoveCompressionMachine(ctx context.Context, request gen.RemoveCompressionMachineRequestObject) (gen.RemoveCompressionMachineResponseObject, error) {

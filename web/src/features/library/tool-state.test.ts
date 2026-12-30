@@ -52,10 +52,18 @@ describe('translationStatus', () => {
 
 describe('compressionStatus', () => {
   it('waits for the survey before calling a course done', () => {
-    expect(compressionStatus({ videos: 5, pending: 0, unchecked: 2 }).state).toBe(
+    expect(compressionStatus({ videos: 5, pending: 0, unchecked: 2, staged: 0 }).state).toBe(
       ToolState.Checking,
     )
-    expect(compressionStatus({ videos: 5, pending: 0, unchecked: 0 }).state).toBe(ToolState.Done)
+    expect(compressionStatus({ videos: 5, pending: 0, unchecked: 0, staged: 0 }).state).toBe(
+      ToolState.Done,
+    )
+  })
+
+  it('stays open while compressed videos wait to be merged', () => {
+    const status = compressionStatus({ videos: 5, pending: 0, unchecked: 0, staged: 3 })
+    expect(status.state).toBe(ToolState.Idle)
+    expect(status.label).toBe('Merge 3')
   })
 
   it('is unavailable without ffmpeg', () => {

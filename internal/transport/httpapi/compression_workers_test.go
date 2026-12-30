@@ -31,7 +31,7 @@ func newWorkerApp(t *testing.T) workerApp {
 	leases := sqlite.NewCompressionLeaseStore(database)
 	app := newTestAppWithDeps(t, libraryFixture, func(deps *Deps) {
 		deps.Compression = transcode.NewService(transcode.Deps{
-			Catalog: deps.Catalog, Leases: leases, History: sqlite.NewCompressionHistoryStore(database), Machines: sqlite.NewCompressionMachineStore(database),
+			Catalog: deps.Catalog, Leases: leases, History: sqlite.NewCompressionHistoryStore(database), Machines: sqlite.NewCompressionMachineStore(database), Staged: sqlite.NewCompressionStagedStore(database),
 			Logger: slog.New(slog.DiscardHandler),
 		})
 	})
@@ -203,5 +203,28 @@ func TestTheWorkerScriptTakesOnlyAHostNameAndThisBuildsImage(t *testing.T) {
 	}
 	if tag := imageTag("dev"); tag != "latest" {
 		t.Errorf("tag of a local build = %q, want latest", tag)
+	}
+}
+
+func TestStagedEncodesAreListedAndRefusedByTheirId(t *testing.T) {
+	app := newWorkerApp(t)
+	if status, body := app.send(t, http.MethodGet, "/api/compression/staged", "", "", nil); status != http.StatusOK || strings.TrimSpace(string(body)) != `{"videos":[]}` {
+		t.Errorf("staged = %d %s; want none", status, body)
+	}
+	for _, change := range []string{"merge", "discard"} {
+		status, body := app.send(t, http.MethodPost, "/api/compression/staged/"+change, "", `{"ids": ["gone"]}`, nil)
+		if status != http.StatusOK || !strings.Contains(string(body), `"id":"gone"`) {
+			t.Errorf("%s = %d %s; want the unknown one reported", change, status, body)
+		}
+	}
+	if status, _ := app.send(t, http.MethodGet, "/api/compression/staged/gone/video", "", "", nil); status != http.StatusNotFound {
+		t.Errorf("video of an unknown encode = %d, want 404", status)
+	}
+	machine := app.addMachine(t, "MacBook")
+	if status, _ := app.send(t, http.MethodPatch, "/api/compression/machines/"+machine, "", `{"mergesAutomatically": true}`, nil); status != http.StatusNoContent {
+		t.Errorf("merge automatically = %d, want 204", status)
+	}
+	if _, body := app.send(t, http.MethodGet, "/api/compression/machines", "", "", nil); !strings.Contains(string(body), `"mergesAutomatically":true`) {
+		t.Errorf("machines = %s; want the choice kept", body)
 	}
 }
