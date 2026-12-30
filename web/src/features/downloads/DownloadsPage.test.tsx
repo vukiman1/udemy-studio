@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DownloadsPage } from './DownloadsPage'
 
@@ -15,7 +16,9 @@ describe('DownloadsPage', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
-        <DownloadsPage />
+        <MemoryRouter>
+          <DownloadsPage />
+        </MemoryRouter>
       </QueryClientProvider>,
     )
     expect(await screen.findByRole('status')).toHaveTextContent(

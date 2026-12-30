@@ -198,14 +198,14 @@ function AddMachineForm({ onAdded, onCancel }: AddMachineFormProps): ReactElemen
       await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines })
       return token === undefined ? { name: machine.name } : { name: machine.name, token }
     },
-    onSuccess: onAdded,
   })
   return (
     <form
       className="grid gap-2"
       onSubmit={(event) => {
         event.preventDefault()
-        add.mutate(name)
+        // Given here so that it is left out once the dialog is closed.
+        add.mutate(name, { onSuccess: onAdded })
       }}
     >
       <div className="flex flex-wrap items-center gap-2">

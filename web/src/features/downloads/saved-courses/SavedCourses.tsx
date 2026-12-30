@@ -10,9 +10,9 @@ import {
 } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { SavedCourse } from '../../../api/types'
+import { DialogName, useOpenDialog } from '../../../app/open-dialog'
 import { Button, ButtonSize, ButtonVariant } from '../../../ui/Button'
 import { TEXT_FIELD } from '../../../ui/text-field'
-import { JobDetailDialog } from '../job-detail/JobDetailDialog'
 import { courseHost, describeLoginSource, resolveLoginSource } from '../login-source'
 import { resolveCourseJob } from './course-job'
 import { CoursePreviewDialog } from './CoursePreviewDialog'
@@ -25,9 +25,11 @@ export function SavedCourses(): ReactElement {
   const pastedLogins = usePastedLogins()
   const loginStatus = useLoginStatus()
   const [courseUrl, setCourseUrl] = useState('')
-  const [previewed, setPreviewed] = useState<SavedCourse | undefined>(undefined)
-  const [detailJobId, setDetailJobId] = useState<string | undefined>(undefined)
-  const detailJob = jobs.data?.find((job) => job.id === detailJobId)
+  const dialog = useOpenDialog()
+  const previewed =
+    dialog.name === DialogName.Download
+      ? saved.data?.find((course) => String(course.id) === dialog.id)
+      : undefined
   const add = useMutation({
     mutationFn: () => addSavedCourse(courseUrl.trim()),
     onSuccess: async () => {
@@ -99,29 +101,16 @@ export function SavedCourses(): ReactElement {
               courseJob={resolveCourseJob(jobs.data ?? [], course.courseUrl)}
               loginNote={loginNoteOf(course)}
               onDownload={() => {
-                setPreviewed(course)
+                dialog.open(DialogName.Download, String(course.id))
               }}
-              onShowDetails={setDetailJobId}
+              onShowDetails={(jobId) => {
+                dialog.open(DialogName.Job, jobId)
+              }}
             />
           ))}
         </ul>
       )}
-      {detailJob !== undefined && (
-        <JobDetailDialog
-          job={detailJob}
-          onClose={() => {
-            setDetailJobId(undefined)
-          }}
-        />
-      )}
-      {previewed !== undefined && (
-        <CoursePreviewDialog
-          course={previewed}
-          onClose={() => {
-            setPreviewed(undefined)
-          }}
-        />
-      )}
+      {previewed !== undefined && <CoursePreviewDialog course={previewed} onClose={dialog.close} />}
     </section>
   )
 }

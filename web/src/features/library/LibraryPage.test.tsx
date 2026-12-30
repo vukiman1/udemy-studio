@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CourseSummary } from '../../api/types'
 import { LibraryPage } from './LibraryPage'
@@ -22,12 +22,17 @@ function respondWith(routes: Record<string, () => Response>): void {
   })
 }
 
-function renderPage(): void {
+function Address(): ReactElement {
+  return <output data-testid="address">{useLocation().search}</output>
+}
+
+function renderPage(address = '/'): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const tree: ReactElement = (
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[address]}>
         <LibraryPage />
+        <Address />
       </MemoryRouter>
     </QueryClientProvider>
   )
@@ -83,6 +88,67 @@ describe('LibraryPage', () => {
       'href',
       '/downloads',
     )
+  })
+})
+
+describe('LibraryPage with a dialog in the address', () => {
+  const machine = {
+    id: 'm1',
+    name: 'Mac mini',
+    hasToken: true,
+    isOnline: true,
+    lastSeenAt: '2026-12-30T04:00:00Z',
+    mergesAutomatically: false,
+    finished: 0,
+    bytesBefore: 0,
+    bytesAfter: 0,
+    videos: [],
+  }
+  const run = {
+    state: 'running',
+    finished: 1,
+    total: 5,
+    staged: 0,
+    bytesBefore: 0,
+    bytesAfter: 0,
+    skipped: [],
+    failed: [],
+  }
+
+  function respondWithCompression(): void {
+    HTMLDialogElement.prototype.showModal = function showModal(): void {
+      this.open = true
+    }
+    respondWith({
+      '/healthz': () => Response.json({ role: 'library' }),
+      '/api/courses': () => Response.json([COURSE]),
+      '/api/library/tools': () =>
+        Response.json([
+          { courseId: 'c1', translation: { missingLectures: 0 }, compression: { run } },
+        ]),
+      '/api/compression/machines': () =>
+        Response.json({ hasSharedToken: false, machines: [machine] }),
+      '/api/compression/staged': () => Response.json({ videos: [] }),
+    })
+  }
+
+  it('opens the same machine again after a reload', async () => {
+    respondWithCompression()
+    renderPage('/?dialog=compress&id=c1&view=Mac+mini')
+    expect(await screen.findByRole('heading', { name: 'Mac mini' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'All machines' }))
+    expect(screen.getByTestId('address')).toHaveTextContent('?dialog=compress&id=c1')
+    expect(screen.getByRole('heading', { name: 'Compressing videos' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('address')).toBeEmptyDOMElement()
+  })
+
+  it('opens nothing for a course that is not there', async () => {
+    respondWithCompression()
+    renderPage('/?dialog=compress&id=gone')
+    expect(await screen.findByText('Backend Fundamentals')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
 

@@ -4,6 +4,7 @@ import { cancelCompression, isCompressing, startCompression } from '../../api/co
 import { QUERY_KEYS } from '../../api/queries'
 import type { CompressionRun } from '../../api/types'
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from '../../app/Dialog'
+import { useDialogView } from '../../app/open-dialog'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { CompressionPlanSummary } from './CompressionPlanSummary'
@@ -26,7 +27,13 @@ export function CompressionDialog({
   onClose,
 }: CompressionDialogProps): ReactElement {
   const queryClient = useQueryClient()
-  const [openMachine, setOpenMachine] = useState<OpenMachine>()
+  const [machineName, setMachineName] = useDialogView()
+  // Only the name goes in the address: the token is a secret.
+  const [opened, setOpened] = useState<OpenMachine>()
+  const openMachine = (machine: OpenMachine): void => {
+    setOpened(machine)
+    setMachineName(machine.name)
+  }
   const refresh = (): Promise<void> =>
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.courseTools })
   const start = useMutation({
@@ -48,18 +55,19 @@ export function CompressionDialog({
 
   return (
     <Dialog label={`Compress videos: ${title}`} onClose={onClose}>
-      {openMachine !== undefined && (
+      {machineName !== undefined && (
         <MachineDetail
-          key={openMachine.name}
-          open={openMachine}
+          key={machineName}
+          open={opened?.name === machineName ? opened : { name: machineName }}
           onBack={() => {
-            setOpenMachine(undefined)
+            setOpened(undefined)
+            setMachineName(undefined)
           }}
           onClose={onClose}
         />
       )}
       {/* Kept while a machine is open, so the chapters chosen are still there afterwards. */}
-      <div hidden={openMachine !== undefined}>
+      <div hidden={machineName !== undefined}>
         <DialogHeader
           title={isRunning ? 'Compressing videos' : 'Compress videos'}
           detail={title}
@@ -69,7 +77,7 @@ export function CompressionDialog({
           <>
             <DialogBody>
               <CompressionProgress run={run} />
-              <Machines run={run} onOpen={setOpenMachine} />
+              <Machines run={run} onOpen={openMachine} />
               {errorNote}
             </DialogBody>
             <DialogFooter>
@@ -89,7 +97,7 @@ export function CompressionDialog({
         ) : (
           <CompressionPlanSummary
             courseId={courseId}
-            onOpenMachine={setOpenMachine}
+            onOpenMachine={openMachine}
             isStarting={start.isPending}
             onStart={(chapters) => {
               start.mutate(chapters)

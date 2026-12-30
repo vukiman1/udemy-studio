@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { LearningBackup, LearningBackupStatus } from '../../api/types'
 import { LearningBackupField } from './LearningBackupField'
@@ -24,6 +25,7 @@ const NEWER: LearningBackup = {
 function renderField(
   status: LearningBackupStatus,
   backups: readonly LearningBackup[],
+  address = '/',
 ): readonly string[] {
   const restored: string[] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -36,7 +38,9 @@ function renderField(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <LearningBackupField />
+      <MemoryRouter initialEntries={[address]}>
+        <LearningBackupField />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return restored
@@ -83,5 +87,11 @@ describe('LearningBackupField', () => {
     expect(await screen.findByText('could not reach Google')).toBeInTheDocument()
     expect(screen.getByText('Backed up 29 Dec, 14:20')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+  })
+
+  it('opens again after a reload with a backup chosen', async () => {
+    renderField({}, [MINE, NEWER], '/?dialog=restore-backup')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getAllByRole('radio')[1]).toBeChecked()
   })
 })
