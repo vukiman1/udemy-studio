@@ -6,13 +6,14 @@
 # server's own ffmpeg options and sends them back. The server checks every encode, so nothing here can damage the
 # library. Ctrl+C gives unfinished videos back.
 #
+# The token only asks to be let in. Once approved in the app, this run gets a token of its own, which ends with it.
+#
 # It has to run on the Windows PowerShell 5.1 every Windows comes with. That reads a script as Latin-1 unless told
 # otherwise, so this file is plain ASCII. One loop does it all: whatever takes time is a child process, and waiting for
 # one calls Step, which sends heartbeats, downloads the next video and draws the screen.
 
 param(
 	[string]$Token = $env:UDEMY_STUDIO_WORKER_TOKEN,
-	[string]$Name = [Environment]::MachineName,
 	[string]$Server = '__SERVER_URL__',
 	[int]$MaxVideos = 0,
 	[switch]$Once,
@@ -25,6 +26,7 @@ $ErrorActionPreference = 'Stop'
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
 
 $IdleSeconds = 60
+$ApprovalSeconds = 3
 $DownloadAttempts = 5
 $UploadAttempts = 5
 # Asked every 10 s, a server that is away for as long as a lease lasts still gets the encode.
@@ -39,6 +41,7 @@ $Utf8 = New-Object Text.UTF8Encoding $false
 $Quitting = 'udemy-studio-worker: quit'
 
 $Run = @{
+	Token = $Token; Name = ''; SessionOpen = $false
 	Curl = ''; Ffmpeg = ''; Children = New-Object Collections.ArrayList; Log = New-Object Collections.ArrayList
 	Claim = $null; ClaimDir = ''; Gone = $false; State = ''; Heartbeat = $null; HeartbeatAt = [DateTime]::MaxValue
 	Download = $null; Encode = $null; Compressed = 0; Before = [long]0; After = [long]0
@@ -112,7 +115,7 @@ function Get-LastLine([string]$Text) {
 }
 
 function Start-Curl([string]$Method, [string]$Path, [string]$Output, [string[]]$More, [string]$Folder) {
-	$arguments = @('-sS', '--connect-timeout', '10', '-o', $Output, '-w', '%{http_code}', '-X', $Method, '-H', "Authorization: Bearer $Token") + $More + @($Server + $Path)
+	$arguments = @('-sS', '--connect-timeout', '10', '-o', $Output, '-w', '%{http_code}', '-X', $Method, '-H', "Authorization: Bearer $($Run.Token)") + $More + @($Server + $Path)
 	return Start-Child $Run.Curl $arguments $Folder
 }
 
@@ -359,7 +362,7 @@ function Send-Video([int]$Index) {
 		} else {
 			Write-Entry "  the server answered ${status}: $(Get-Problem $resultFile)"
 			Set-Row $Index 'failed' "the server answered $status"
-			# The machine may come back with a new token and get this video again.
+			# The machine may be let in again and get this video again.
 			if ($status -eq 401) { $Run.Gone = $true }
 			if ($status -eq 401 -or $status -eq 409) { return $false }
 			Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
@@ -378,17 +381,75 @@ function Send-Failure([int]$Index, [string]$Reason) {
 	Set-Row $Index 'failed' 'left to the server'
 }
 
-# Close-Claim gives back whatever was not done. It must not call Step, since it also runs while quitting.
-function Close-Claim {
+function Stop-Children {
 	foreach ($child in @($Run.Children)) { Stop-Child $child }
 	$Run.Heartbeat = $null
 	$Run.Download = $null
 	$Run.Encode = $null
+}
+
+function Remove-Claim {
 	if ($null -eq $Run.Claim) { return }
-	$child = Start-Curl 'DELETE' "/api/compression/claims/$($Run.Claim.claimId)" 'answer.json' @('--max-time', '15') $Run.ClaimDir
-	[void](Complete-Curl $child)
 	$Run.Claim = $null
 	Remove-Item -LiteralPath $Run.ClaimDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Close-Claim gives back whatever was not done.
+function Close-Claim {
+	Stop-Children
+	$child = Start-Curl 'DELETE' "/api/compression/claims/$($Run.Claim.claimId)" 'answer.json' @('--max-time', '15') $Run.ClaimDir
+	[void](Complete-Curl $child)
+	Remove-Claim
+}
+
+# Close-Session ends this machine's access, which gives its videos back. It must not call Step, since it runs while quitting.
+function Close-Session {
+	Stop-Children
+	if ($Run.SessionOpen) {
+		$Run.SessionOpen = $false
+		$child = Start-Curl 'DELETE' '/api/compression/session' "session-$PID.json" @('--max-time', '15') $WorkDir
+		[void](Complete-Curl $child)
+	}
+	Remove-Claim
+}
+
+# Request-Session uses the command's token up to ask to be let in. The token kept is then that of this run.
+function Request-Session {
+	$requestFile = "request-$PID.json"
+	$answerFile = Join-Path $WorkDir "session-$PID.json"
+	$computer = @{ name = [Environment]::MachineName; os = 'windows'; cores = [Environment]::ProcessorCount }
+	[IO.File]::WriteAllText((Join-Path $WorkDir $requestFile), ($computer | ConvertTo-Json -Compress), $Utf8)
+	$status = Invoke-Api 'POST' '/api/compression/session' "session-$PID.json" @('-H', 'Content-Type: application/json', '--data-binary', "@$requestFile") $WorkDir
+	$answer = Read-Json $answerFile
+	Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+	if ($status -eq 0) { throw "cannot reach $Server" }
+	if ($status -eq 401) { throw 'this command was already used or has expired; make a new one in the app' }
+	if ($status -eq 302 -or $status -eq 403) { throw "$Server asks for a login before it takes help; its proxy must let /api/compression/session through" }
+	if ($status -ne 201 -or -not $answer.token) { throw "the server answered ${status}: $($answer.detail)" }
+	$Run.Token = [string]$answer.token
+	$Run.Name = [string]$answer.machineName
+	$Run.SessionOpen = $true
+	if ('UdemyStudio.Native' -as [type]) { [UdemyStudio.Native]::EndSessionOnClose("$Server/api/compression/session", $Run.Token) }
+}
+
+function Wait-Approval {
+	$answerFile = Join-Path $WorkDir "session-$PID.json"
+	Write-Entry 'waiting for approval in the app...'
+	while ($true) {
+		$status = Invoke-Api 'GET' '/api/compression/session' "session-$PID.json" @('--max-time', '20') $WorkDir
+		$state = ''
+		if ($status -eq 200) { $state = [string](Read-Json $answerFile).state }
+		if ($state -eq 'approved') {
+			Write-Entry 'approved'
+			return
+		}
+		if ($state -eq 'rejected' -or $status -eq 401) {
+			$Run.SessionOpen = $false
+			if ($state -eq 'rejected') { throw 'rejected in the app' }
+			throw 'the server no longer knows this request; make a new command in the app'
+		}
+		Wait-Seconds $ApprovalSeconds
+	}
 }
 
 function Invoke-Claim($Claim) {
@@ -456,12 +517,12 @@ function Wait-Idle {
 
 # Invoke-Work claims and encodes until there is nothing left or it is stopped.
 function Invoke-Work {
-	$request = @{ worker = @{ name = $Name; os = 'windows'; cores = [Environment]::ProcessorCount } }
+	$request = @{}
 	if ($MaxVideos -gt 0) { $request.maxVideos = $MaxVideos }
 	$requestFile = "request-$PID.json"
 	$answerFile = Join-Path $WorkDir "claim-$PID.json"
 	[IO.File]::WriteAllText((Join-Path $WorkDir $requestFile), ($request | ConvertTo-Json -Compress), $Utf8)
-	Write-Entry "helping $Server as $Name; Ctrl+C to stop"
+	Write-Entry "helping $Server as $($Run.Name); Ctrl+C to stop"
 	while (-not $Run.Stop) {
 		$status = Invoke-Api 'POST' '/api/compression/claims' "claim-$PID.json" @('-H', 'Content-Type: application/json', '--data-binary', "@$requestFile") $WorkDir
 		switch ($status) {
@@ -480,7 +541,10 @@ function Invoke-Work {
 				Write-Entry "nothing to compress; asking again in $IdleSeconds s"
 				Wait-Idle
 			}
-			401 { throw "the server refused this machine: $(Get-Problem $answerFile). Open it under Machines in the app and make a new command." }
+			401 {
+				$Run.SessionOpen = $false
+				throw "this machine's access has ended; make a new command in the app"
+			}
 			{ $_ -eq 302 -or $_ -eq 403 } { throw "$Server asks for a login before it takes help; its proxy must let /api/compression/claims through" }
 			404 { throw "the server does not take help: $(Get-Problem $answerFile)" }
 			0 {
@@ -560,7 +624,7 @@ function Show-Screen {
 	if (-not $Run.Paused) { $Run.Tick++ }
 	$width = [Math]::Max(20, [Console]::WindowWidth - 1)
 	$height = [Math]::Max(10, [Console]::WindowHeight)
-	$lines = @('', ($Style.Bold + (Get-Rainbow (Get-Cut "  $([char]0x2666) Udemy Studio $([char]0x00B7) helping with compression $([char]0x2666)" $width))), ($Style.Dim + (Get-Cut "  $Name -> $Server" $width)), '')
+	$lines = @('', ($Style.Bold + (Get-Rainbow (Get-Cut "  $([char]0x2666) Udemy Studio $([char]0x00B7) helping with compression $([char]0x2666)" $width))), ($Style.Dim + (Get-Cut "  $($Run.Name) -> $Server" $width)), '')
 	if ($Run.ShowLog) {
 		$lines += @($Run.Log | Select-Object -Last ($height - 8) | ForEach-Object { $Style.Dim + (Get-Cut "  $_" $width) }) + @('', '  [l] back  [q] quit')
 	} else {
@@ -709,20 +773,42 @@ function Test-Server {
 function Remove-Leftovers {
 	$now = [DateTime]::Now
 	Get-ChildItem -LiteralPath $WorkDir -Directory | Where-Object { $_.Name -cmatch '^[A-Z2-7]{26}$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-	Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -match '^((claim|request)-\d+\.json|ffmpeg-\d+\.(zip|exe))$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Force -ErrorAction SilentlyContinue
+	Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -match '^((claim|request|session)-\d+\.json|ffmpeg-\d+\.(zip|exe))$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Force -ErrorAction SilentlyContinue
 	Get-ChildItem -LiteralPath (Join-Path $WorkDir 'unsent') -File -Filter '*.mp4' | Where-Object { $_.LastWriteTime -lt $now.AddDays(-7) } | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 function Add-Native {
 	if (-not $OnWindows -or ('UdemyStudio.Native' -as [type])) { return }
 	try {
-		Add-Type -Namespace UdemyStudio -Name Native -MemberDefinition @'
+		Add-Type -IgnoreWarnings -WarningAction SilentlyContinue -Namespace UdemyStudio -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
 [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int handle);
 [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr console, out uint mode);
 [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr console, uint mode);
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+delegate bool ConsoleHandler(int reason);
+[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(ConsoleHandler handler, bool isAdded);
+const int WindowClosed = 2;
+static ConsoleHandler onClose;
+public static void EndSessionOnClose(string url, string token) {
+	onClose = delegate(int reason) {
+		if (reason >= WindowClosed) { EndSession(url, token); }
+		return false;
+	};
+	SetConsoleCtrlHandler(onClose, true);
+}
+public static void EndSession(string url, string token) {
+	try {
+		System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;
+		System.Net.HttpWebRequest request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+		request.Method = "DELETE";
+		request.Proxy = null;
+		request.Timeout = 4000;
+		request.Headers["Authorization"] = "Bearer " + token;
+		request.GetResponse().Close();
+	} catch (System.Net.WebException) { }
+}
 '@
 	} catch { Write-Entry 'this Windows does not let the script pause an encode or keep the machine awake' }
 }
@@ -756,7 +842,7 @@ $exitCode = 0
 $encodingBefore = [Console]::OutputEncoding
 $finished = $false
 try {
-	if ("$Token" -eq '') { throw "pass this machine's token: -Token <TOKEN>" }
+	if ("$Token" -eq '') { throw 'copy the whole command from the app; it ends with -Token <TOKEN>' }
 	Remove-Leftovers
 	Find-Curl
 	Test-Server
@@ -769,6 +855,8 @@ try {
 		[Console]::TreatControlCAsInput = $true
 		$Run.Keys = $true
 	}
+	Request-Session
+	Wait-Approval
 	if (Test-Screen) {
 		$Run.Screen = $true
 		[Console]::Write("$Escape[?1049h$Escape[?25l")
@@ -782,14 +870,14 @@ try {
 } finally {
 	# Ctrl+C where the input is not a console comes straight here.
 	$holdsVideos = $null -ne $Run.Claim
-	try { Close-Claim } catch { $null = $_ }
+	try { Close-Session } catch { $null = $_ }
 	if ($Run.Screen) {
 		$Run.Screen = $false
 		[Console]::Write("$Escape[?25h$Escape[?1049l")
 	}
 	if ($Run.Keys) { [Console]::TreatControlCAsInput = $false }
 	if ($holdsVideos) { Write-Entry 'gave the unfinished videos back to the server' }
-	Remove-Item -LiteralPath (Join-Path $WorkDir "request-$PID.json"), (Join-Path $WorkDir "claim-$PID.json") -Force -ErrorAction SilentlyContinue
+	Remove-Item -LiteralPath (Join-Path $WorkDir "request-$PID.json"), (Join-Path $WorkDir "claim-$PID.json"), (Join-Path $WorkDir "session-$PID.json") -Force -ErrorAction SilentlyContinue
 	Set-Awake $false
 	if (-not $finished) { [Console]::OutputEncoding = $encodingBefore }
 }

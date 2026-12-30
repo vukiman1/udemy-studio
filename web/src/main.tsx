@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router'
 import { createQueryClient } from './app/query-client'
 import { router } from './app/router'
+import { ConnectionRequestToast } from './features/compression/ConnectionRequestToast'
 import '@videojs/react/i18n/locales/vi/register'
 import './index.css'
 
@@ -25,6 +26,7 @@ createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={createQueryClient()}>
       <RouterProvider router={router} />
+      <ConnectionRequestToast />
     </QueryClientProvider>
   </StrictMode>,
 )

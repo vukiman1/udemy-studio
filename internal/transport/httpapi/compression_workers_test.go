@@ -76,23 +76,81 @@ func (app workerApp) addMachine(t *testing.T, name string) string {
 	return machine.ID
 }
 
-func (app workerApp) makeToken(t *testing.T, machineID string) string {
+type listedMachine struct {
+	Name       string
+	IsOnline   bool
+	LastSeenAt *time.Time
+	Request    *struct {
+		ID   string
+		Host struct {
+			Name  string
+			Cores int
+		}
+	}
+}
+
+func (app workerApp) machines(t *testing.T) []listedMachine {
 	t.Helper()
-	status, body := app.send(t, http.MethodPost, "/api/compression/machines/"+machineID+"/token", "", "", nil)
+	status, body := app.send(t, http.MethodGet, "/api/compression/machines", "", "", nil)
+	var listed struct{ Machines []listedMachine }
+	if err := json.Unmarshal(body, &listed); err != nil || status != http.StatusOK {
+		t.Fatalf("machines = %d %s, %v", status, body, err)
+	}
+	return listed.Machines
+}
+
+func (app workerApp) makeCommand(t *testing.T, machineID string) string {
+	t.Helper()
+	status, body := app.send(t, http.MethodPost, "/api/compression/machines/"+machineID+"/command", "", "", nil)
+	return createdToken(t, status, body)
+}
+
+const hostBody = `{"name": "Ans-Laptop", "os": "darwin", "cores": 10}`
+
+func (app workerApp) requestSession(t *testing.T, machineID string) string {
+	t.Helper()
+	status, body := app.send(t, http.MethodPost, sessionPath, app.makeCommand(t, machineID), hostBody, nil)
+	return createdToken(t, status, body)
+}
+
+func createdToken(t *testing.T, status int, body []byte) string {
+	t.Helper()
 	var created struct{ Token string }
 	if err := json.Unmarshal(body, &created); err != nil || status != http.StatusCreated || created.Token == "" {
-		t.Fatalf("make token = %d, %s, %v", status, body, err)
+		t.Fatalf("token = %d, %s, %v", status, body, err)
 	}
 	return created.Token
 }
 
-const claimBody = `{"worker": {"name": "whatever", "os": "darwin", "cores": 10}}`
+func (app workerApp) answerRequest(t *testing.T, answer string) {
+	t.Helper()
+	for _, machine := range app.machines(t) {
+		if machine.Request == nil {
+			continue
+		}
+		if status, body := app.send(t, http.MethodPost, "/api/compression/requests/"+machine.Request.ID, "", `{"isApproved": `+answer+`}`, nil); status != http.StatusNoContent {
+			t.Fatalf("answer = %d %s", status, body)
+		}
+		return
+	}
+	t.Fatal("no machine waits to be let in")
+}
 
-func TestMachinesNeedATokenOfTheirOwn(t *testing.T) {
+func (app workerApp) connect(t *testing.T, machineID string) string {
+	t.Helper()
+	token := app.requestSession(t, machineID)
+	app.answerRequest(t, "true")
+	return token
+}
+
+func TestOnlyAnApprovedSessionReachesTheWorkerRoutes(t *testing.T) {
 	app := newWorkerApp(t)
 	laptop, mini := app.addMachine(t, "MacBook"), app.addMachine(t, "mac-mini")
-	replaced, token := app.makeToken(t, laptop), app.makeToken(t, laptop)
-	other := app.makeToken(t, mini)
+	approved, other := app.connect(t, laptop), app.connect(t, mini)
+	rejected := app.requestSession(t, laptop)
+	app.answerRequest(t, "false")
+	unused := app.makeCommand(t, mini)
+	waiting := app.requestSession(t, laptop)
 
 	cases := []struct {
 		name    string
@@ -102,39 +160,66 @@ func TestMachinesNeedATokenOfTheirOwn(t *testing.T) {
 	}{
 		{name: "no token", want: http.StatusUnauthorized},
 		{name: "without Bearer", headers: map[string]string{"Authorization": other}, want: http.StatusUnauthorized},
-		{name: "replaced token", token: replaced, want: http.StatusUnauthorized},
+		{name: "a command not run yet", token: unused, want: http.StatusUnauthorized},
+		{name: "waiting for approval", token: waiting, want: http.StatusUnauthorized},
+		{name: "rejected", token: rejected, want: http.StatusUnauthorized},
 		{name: "through Cloudflare without the token", headers: map[string]string{"Cf-Ray": "8f0c-SIN"}, want: http.StatusUnauthorized},
-		{name: "through Cloudflare", token: token, headers: map[string]string{"Cf-Ray": "8f0c-SIN"}, want: http.StatusNoContent},
+		{name: "through Cloudflare", token: approved, headers: map[string]string{"Cf-Ray": "8f0c-SIN"}, want: http.StatusNoContent},
 		{name: "a second machine", token: other, want: http.StatusNoContent},
 	}
 	for _, test := range cases {
-		if status, _ := app.send(t, http.MethodPost, "/api/compression/claims", test.token, claimBody, test.headers); status != test.want {
+		if status, _ := app.send(t, http.MethodPost, "/api/compression/claims", test.token, `{}`, test.headers); status != test.want {
 			t.Errorf("%s: claim = %d, want %d", test.name, status, test.want)
 		}
 	}
-	if status, _ := app.send(t, http.MethodPost, "/api/compression/claims/gone/heartbeat", token, `{"videos": []}`, nil); status != http.StatusConflict {
+	if status, _ := app.send(t, http.MethodPost, "/api/compression/claims/gone/heartbeat", approved, `{"videos": []}`, nil); status != http.StatusConflict {
 		t.Errorf("heartbeat of a claim holding nothing = %d, want 409", status)
 	}
 
+	if status, _ := app.send(t, http.MethodDelete, sessionPath, other, "", nil); status != http.StatusNoContent {
+		t.Fatalf("quit = %d, want 204", status)
+	}
+	if status, _ := app.send(t, http.MethodPost, "/api/compression/claims", other, `{}`, nil); status != http.StatusUnauthorized {
+		t.Errorf("claim after quitting = %d, want 401", status)
+	}
 	if status, _ := app.send(t, http.MethodDelete, "/api/compression/machines/"+laptop, "", "", nil); status != http.StatusNoContent {
 		t.Fatalf("remove = %d, want 204", status)
 	}
-	if status, _ := app.send(t, http.MethodPost, "/api/compression/claims", token, claimBody, nil); status != http.StatusUnauthorized {
+	if status, _ := app.send(t, http.MethodPost, "/api/compression/claims", approved, `{}`, nil); status != http.StatusUnauthorized {
 		t.Errorf("claim of a removed machine = %d, want 401", status)
 	}
-	status, body := app.send(t, http.MethodGet, "/api/compression/machines", "", "", nil)
-	var listed struct {
-		HasSharedToken bool
-		Machines       []struct {
-			Name       string
-			IsOnline   bool
-			HasToken   bool
-			LastSeenAt *time.Time
+	if machines := app.machines(t); len(machines) != 1 || machines[0].Name != "mac-mini" || machines[0].IsOnline || machines[0].LastSeenAt == nil {
+		t.Errorf("machines = %+v; want only mac-mini, offline", machines)
+	}
+}
+
+func TestAWaitingMachineAsksWhetherItWasLetIn(t *testing.T) {
+	app := newWorkerApp(t)
+	laptop := app.addMachine(t, "MacBook")
+	for answer, want := range map[string]string{"true": "approved", "false": "rejected"} {
+		token := app.requestSession(t, laptop)
+		if status, body := app.send(t, http.MethodGet, sessionPath, token, "", nil); status != http.StatusOK || !strings.Contains(string(body), `"waiting"`) {
+			t.Errorf("before the answer = %d %s, want waiting", status, body)
+		}
+		if request := app.machines(t)[0].Request; request == nil || request.Host.Name != "Ans-Laptop" || request.Host.Cores != 10 {
+			t.Errorf("request = %+v; want the computer that asks", request)
+		}
+		app.answerRequest(t, answer)
+		if status, body := app.send(t, http.MethodGet, sessionPath, token, "", nil); status != http.StatusOK || !strings.Contains(string(body), `"`+want+`"`) {
+			t.Errorf("after the answer = %d %s, want %s", status, body, want)
 		}
 	}
-	if err := json.Unmarshal(body, &listed); err != nil || status != http.StatusOK || listed.HasSharedToken || len(listed.Machines) != 1 ||
-		listed.Machines[0].Name != "mac-mini" || !listed.Machines[0].IsOnline || !listed.Machines[0].HasToken || listed.Machines[0].LastSeenAt == nil {
-		t.Errorf("machines = %d %s, %v; want only mac-mini, online", status, body, err)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if status, _ := app.send(t, method, sessionPath, "made up", hostBody, nil); status != http.StatusUnauthorized {
+			t.Errorf("%s with a made up token = %d, want 401", method, status)
+		}
+	}
+	oversized := `{"name": "` + strings.Repeat("x", maxSessionBodyBytes) + `", "os": "darwin", "cores": 10}`
+	if status, _ := app.send(t, http.MethodPost, sessionPath, app.makeCommand(t, laptop), oversized, nil); status != http.StatusBadRequest {
+		t.Errorf("an oversized request = %d, want 400", status)
+	}
+	if status, _ := app.send(t, http.MethodPost, "/api/compression/requests/gone", "", `{"isApproved": true}`, nil); status != http.StatusNotFound {
+		t.Errorf("answer to nobody = %d, want 404", status)
 	}
 }
 
@@ -146,9 +231,9 @@ func TestAddingAMachineRefusesABadOrTakenName(t *testing.T) {
 			t.Errorf("add %q = %d, want %d", name, status, want)
 		}
 	}
-	for _, path := range []string{"/api/compression/machines/gone", "/api/compression/machines/gone/token"} {
+	for _, path := range []string{"/api/compression/machines/gone", "/api/compression/machines/gone/command"} {
 		method := http.MethodDelete
-		if strings.HasSuffix(path, "token") {
+		if strings.HasSuffix(path, "command") {
 			method = http.MethodPost
 		}
 		if status, _ := app.send(t, method, path, "", "", nil); status != http.StatusNotFound {
@@ -159,7 +244,7 @@ func TestAddingAMachineRefusesABadOrTakenName(t *testing.T) {
 
 func TestTheSourceGoesOnlyToTheClaimHoldingItAndResumes(t *testing.T) {
 	app := newWorkerApp(t)
-	token := app.makeToken(t, app.addMachine(t, "mac-mini"))
+	token := app.connect(t, app.addMachine(t, "mac-mini"))
 	now := time.Now()
 	lease := transcode.Lease{Path: welcomeVideo, ClaimID: "claim-1", Worker: "mac-mini", ExpiresAt: now.Add(time.Minute)}
 	if _, acquired, err := app.leases.Acquire(t.Context(), lease, now); err != nil || !acquired {

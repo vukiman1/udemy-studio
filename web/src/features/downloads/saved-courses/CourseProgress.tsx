@@ -5,7 +5,7 @@ import { formatRoughDuration } from '../../../app/rough-duration'
 import { jobErrorText } from '../job-error'
 import { estimateRemainingSeconds } from '../job-estimate'
 import { isActive } from '../job-list'
-import { useNow } from '../use-now'
+import { useNow } from '../../../app/use-now'
 import { isStopped, type CourseJob } from './course-job'
 
 const DATE_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, { dateStyle: 'medium' })

@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, KeyRound } from 'lucide-react'
+import { ChevronLeft, Clock, Plug } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import {
-  createMachineToken,
   removeMachine,
   setMergesAutomatically,
   useCompressionMachines,
@@ -18,6 +17,7 @@ import { Button, ButtonVariant } from '../../ui/Button'
 import { IconButton } from '../../ui/IconButton'
 import { StatusBadge, StatusTone } from '../../ui/StatusBadge'
 import { ConfirmBox } from '../../ui/ConfirmBox'
+import { ConnectionRequest } from './ConnectionRequest'
 import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
 import { MachineHistory } from './MachineHistory'
@@ -26,6 +26,7 @@ import { activeVideo } from './machine-progress'
 import type { OpenMachine } from './Machines'
 import { RunCommand } from './RunCommand'
 import { StagedVideos } from './StagedVideos'
+import { useMachineCommand } from './use-machine-command'
 
 const SEEN_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
   dateStyle: 'medium',
@@ -42,10 +43,10 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
   const machines = useCompressionMachines()
   const staged = useStagedCompressions()
   const [isMenuUseful, setIsMenuUseful] = useState(true)
-  const [asked, setAsked] = useState<Question>()
+  const [isRemoving, setIsRemoving] = useState(false)
   const machine = machines.data?.machines.find(({ name }) => name === open.name)
   const waiting = (staged.data ?? []).filter(({ machineName }) => machineName === open.name)
-  const command = useCommand(machine, open.token)
+  const command = useMachineCommand(machine, open.command)
   const remove = useMutation({
     mutationFn: removeMachine,
     onMutate: () => {
@@ -56,9 +57,6 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
     },
     onSettled: useRefreshMachines(),
   })
-  const stopAsking = (): void => {
-    setAsked(undefined)
-  }
 
   return (
     <>
@@ -76,13 +74,9 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
           machine !== undefined &&
           isMenuUseful && (
             <MachineMenu
-              onNewCommand={() => {
-                // Only a machine with a token of its own stops when it gets another.
-                if (machine.hasToken) setAsked(Question.NewCommand)
-                else command.make(machine)
-              }}
+              onNewCommand={command.make}
               onRemove={() => {
-                setAsked(Question.Remove)
+                setIsRemoving(true)
               }}
             />
           )
@@ -91,24 +85,15 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
       />
       <DialogBody>
         {machines.isPending && <DialogSkeleton label="Loading machine…" machines={1} />}
-        {machine !== undefined && asked === Question.NewCommand && (
-          <ConfirmBox
-            question="This machine stops until you run the new command on it."
-            confirmLabel="Make new command"
-            onCancel={stopAsking}
-            onConfirm={() => {
-              stopAsking()
-              command.make(machine)
-            }}
-          />
-        )}
-        {machine !== undefined && asked === Question.Remove && (
+        {machine !== undefined && isRemoving && (
           <ConfirmBox
             question="Remove this machine? Videos ready to merge stay."
             confirmLabel="Remove"
-            onCancel={stopAsking}
+            onCancel={() => {
+              setIsRemoving(false)
+            }}
             onConfirm={() => {
-              stopAsking()
+              setIsRemoving(false)
               // Given here so that it is left out once the dialog is closed.
               remove.mutate(machine.id, { onSuccess: onBack })
             }}
@@ -116,23 +101,7 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
         )}
         {command.error !== null && <ErrorText message={command.error.message} />}
         {remove.isError && <ErrorText message={remove.error.message} />}
-        {command.token !== undefined && <RunCommand key={command.token} token={command.token} />}
-        {machine !== undefined &&
-          command.token === undefined &&
-          machine.lastSeenAt === undefined && (
-            <Button
-              className="justify-self-start"
-              variant={ButtonVariant.Primary}
-              icon={KeyRound}
-              isLoading={command.isPending}
-              disabled={command.isPending}
-              onClick={() => {
-                command.make(machine)
-              }}
-            >
-              Create command
-            </Button>
-          )}
+        {machine !== undefined && <Connect machine={machine} command={command} />}
         {machine !== undefined && <MachineWork machine={machine} />}
         <MachineHistory machine={open.name} />
         {staged.isError && <ErrorText message={staged.error.message} />}
@@ -147,66 +116,53 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
   )
 }
 
-enum Question {
-  NewCommand = 'new-command',
-  Remove = 'remove',
-}
-
 function useRefreshMachines(): () => Promise<void> {
   const queryClient = useQueryClient()
   return () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines })
 }
 
-interface Command {
-  // token is there until the machine connects with it.
-  readonly token: string | undefined
-  readonly isPending: boolean
-  readonly error: Error | null
-  readonly make: (machine: CompressionMachine) => void
+interface ConnectProps {
+  readonly machine: CompressionMachine
+  readonly command: ReturnType<typeof useMachineCommand>
 }
 
-interface MadeToken {
-  readonly token: string
-  // lastSeenAt is when the machine was last seen before it could use the token.
-  readonly lastSeenAt: string | undefined
-  // mayUseSharedToken says that being seen again does not prove it uses this token.
-  readonly mayUseSharedToken: boolean
+function Connect({ machine, command }: ConnectProps): ReactElement | null {
+  if (machine.request !== undefined)
+    return <ConnectionRequest title="Allow this machine?" request={machine.request} />
+  if (command.usable !== undefined)
+    return <RunCommand key={command.usable.token} {...command.usable} />
+  if (command.hasExpired)
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-page py-3 pr-3 pl-4">
+        <span className="flex items-center gap-2 text-danger">
+          <Clock className="size-[17px]" aria-hidden="true" />
+          Command expired
+        </span>
+        <ConnectButton label="New command" command={command} />
+      </div>
+    )
+  if (machine.isOnline) return null
+  return <ConnectButton label="Connect" command={command} />
 }
 
-function useCommand(
-  machine: CompressionMachine | undefined,
-  firstToken: string | undefined,
-): Command {
-  const refresh = useRefreshMachines()
-  const machines = useCompressionMachines()
-  const [made, setMade] = useState<MadeToken | undefined>(
-    firstToken === undefined
-      ? undefined
-      : { token: firstToken, lastSeenAt: undefined, mayUseSharedToken: false },
+interface ConnectButtonProps {
+  readonly label: string
+  readonly command: ConnectProps['command']
+}
+
+function ConnectButton({ label, command }: ConnectButtonProps): ReactElement {
+  return (
+    <Button
+      className="justify-self-start"
+      variant={ButtonVariant.Primary}
+      icon={Plug}
+      isLoading={command.isPending}
+      disabled={command.isPending}
+      onClick={command.make}
+    >
+      {label}
+    </Button>
   )
-  const make = useMutation({
-    mutationFn: async (target: CompressionMachine): Promise<MadeToken> => {
-      const token = await createMachineToken(target.id)
-      // The list on screen may be older than the machine's last request with its former token.
-      const { data } = await machines.refetch()
-      return {
-        token,
-        lastSeenAt: data?.machines.find(({ id }) => id === target.id)?.lastSeenAt,
-        mayUseSharedToken:
-          !target.hasToken && target.lastSeenAt !== undefined && data?.hasSharedToken !== false,
-      }
-    },
-    onSuccess: setMade,
-    onSettled: refresh,
-  })
-  const hasConnected =
-    made !== undefined && !made.mayUseSharedToken && machine?.lastSeenAt !== made.lastSeenAt
-  return {
-    token: hasConnected ? undefined : made?.token,
-    isPending: make.isPending,
-    error: make.error,
-    make: make.mutate,
-  }
 }
 
 interface MachineProps {

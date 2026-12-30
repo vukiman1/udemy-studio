@@ -18,6 +18,7 @@ const TIME_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
 const LABELS: Readonly<Record<CompressionMachineEvent['kind'], string>> = {
   connected: 'Connected',
   disconnected: 'Disconnected',
+  rejected: 'Rejected',
   compressed: 'Compressed',
   skipped: 'Skipped',
   failed: 'Failed',

@@ -83,15 +83,8 @@ type RemoteOutcome struct {
 }
 
 // Claim leases a machine the last chapter of the queue that still has videos nobody holds, so it works
-// from the end while this server works from the start. It reports false when nothing is left. The machine is the one
-// Authenticate found, and reportedName what it calls itself, which counts only when the shared token was presented.
-func (service *Service) Claim(ctx context.Context, machine Machine, reportedName string, maxVideos int) (Claim, bool, error) {
-	if machine.ID == "" {
-		var err error
-		if machine, err = service.machineNamed(ctx, reportedName); err != nil {
-			return Claim{}, false, err
-		}
-	}
+// from the end while this server works from the start. It reports false when nothing is left.
+func (service *Service) Claim(ctx context.Context, machine Machine, maxVideos int) (Claim, bool, error) {
 	service.sawMachine(ctx, machine.Name)
 	if maxVideos <= 0 || maxVideos > claimMaxVideos {
 		maxVideos = claimMaxVideos

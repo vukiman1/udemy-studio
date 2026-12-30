@@ -75,7 +75,7 @@ func TestASilenceIsInTheHistoryOnceTheMachineIsBack(t *testing.T) {
 	if err := service.ReportFailure(t.Context(), claimed.ID, claimed.Videos[0].LectureID, "ffmpeg crashed"); err != nil {
 		t.Fatalf("ReportFailure: %v", err)
 	}
-	if _, _, err := service.Claim(t.Context(), Machine{}, helper, 1); err != nil {
+	if _, _, err := service.Claim(t.Context(), connected(t, service, helper), 1); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
 	kinds, listed := machineEvents(t, service)

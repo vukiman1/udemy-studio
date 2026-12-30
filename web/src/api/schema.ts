@@ -759,7 +759,7 @@ export interface paths {
         /** The machines that may help with compression, and what each is working on */
         get: operations["listCompressionMachines"];
         put?: never;
-        /** Add a machine; it can help once a token is made for it */
+        /** Add a machine; it can help once a command is made for it, run there and approved */
         post: operations["addCompressionMachine"];
         delete?: never;
         options?: never;
@@ -785,7 +785,7 @@ export interface paths {
         patch: operations["updateCompressionMachine"];
         trace?: never;
     };
-    "/api/compression/machines/{machineId}/token": {
+    "/api/compression/machines/{machineId}/command": {
         parameters: {
             query?: never;
             header?: never;
@@ -795,11 +795,47 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make the token a machine presents, replacing its earlier one; other machines keep theirs
-         * @description The token is shown only in this response; the server keeps its SHA-256.
+         * Make the setup token for the command that connects a machine, replacing one not used yet
+         * @description It works once, for 10 minutes, and only asks to be let in. What runs on the machine now carries on until the new run is approved.
          */
-        post: operations["createCompressionMachineToken"];
+        post: operations["createCompressionMachineCommand"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a waiting machine in for this run, or turn it away */
+        post: operations["answerCompressionRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the machine was let in; a request nobody asks about for 30 seconds is dropped */
+        get: operations["getCompressionSession"];
+        put?: never;
+        /** Use up a setup token to ask to be let in */
+        post: operations["requestCompressionSession"];
+        /** End the session at once and give back its videos, as when the machine quits */
+        delete: operations["endCompressionSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -890,23 +926,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/compression/shared-token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Turn off the one token every machine shared in earlier versions */
-        delete: operations["deleteCompressionSharedToken"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/compression/worker.sh": {
         parameters: {
             query?: never;
@@ -958,7 +977,7 @@ export interface paths {
         put?: never;
         /**
          * Lease a helping machine videos to encode, from the last chapter of the compression queue
-         * @description These routes need the token of a machine.
+         * @description These routes need the token of an approved session. It ends when the machine quits or was silent for 30 minutes.
          */
         post: operations["claimCompressionVideos"];
         delete?: never;
@@ -1505,18 +1524,37 @@ export interface components {
             /** @description Videos ffprobe cannot read, such as an unfinished download */
             unreadable: number;
         };
-        CompressionMachineToken: {
+        CompressionSetupCommand: {
             token: string;
+            expiresInSeconds: number;
         };
         CompressionMachineRequest: {
             /** @description Unique whatever its case, and kept in the history of each video the machine encodes */
             name: string;
         };
-        CompressionWorker: {
-            /** @description What the machine calls itself; counts only with the shared token, since any other token names its machine */
+        CompressionHost: {
+            /** @description The computer's own host name, shown for the learner to recognize it by */
             name: string;
-            os?: string;
-            cores?: number;
+            os: string;
+            cores: number;
+        };
+        /** @description A computer waiting to be let in */
+        CompressionConnectionRequest: {
+            id: string;
+            host: components["schemas"]["CompressionHost"];
+            /** Format: date-time */
+            requestedAt: string;
+        };
+        CompressionRequestAnswer: {
+            isApproved: boolean;
+        };
+        CompressionSession: {
+            token: string;
+            machineName: string;
+        };
+        CompressionSessionState: {
+            /** @enum {string} */
+            state: "waiting" | "approved" | "rejected";
         };
         CompressionMachineChange: {
             mergesAutomatically: boolean;
@@ -1531,7 +1569,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "connected" | "disconnected" | "compressed" | "skipped" | "failed" | "merged" | "discarded";
+            kind: "connected" | "disconnected" | "rejected" | "compressed" | "skipped" | "failed" | "merged" | "discarded";
             /** @description Absent when the event is about no video or several */
             lectureTitle?: string;
             videos: number;
@@ -1569,24 +1607,26 @@ export interface components {
             }[];
         };
         CompressionMachines: {
-            /** @description Whether the one token of earlier versions still lets in machines without a token of their own */
-            hasSharedToken: boolean;
             machines: components["schemas"]["CompressionMachine"][];
         };
         CompressionMachine: {
             id: string;
             name: string;
-            /** @description Whether it has a token of its own */
-            hasToken: boolean;
             /** @description Whether its verified encodes replace the originals at once instead of waiting to be merged */
             mergesAutomatically: boolean;
-            /** @description False once the machine was silent for as long as a lease lasts */
+            /** @description False once the machine quit or was silent for as long as a lease lasts */
             isOnline: boolean;
             /**
              * Format: date-time
-             * @description Absent until it first asks for work
+             * @description Absent until it is first let in
              */
             lastSeenAt?: string;
+            /**
+             * @description What became of the command last made for it; absent when there is none or it was used
+             * @enum {string}
+             */
+            command?: "unused" | "expired";
+            request?: components["schemas"]["CompressionConnectionRequest"];
             /** @description Its encodes that replaced their originals, over all courses */
             finished: number;
             /** Format: int64 */
@@ -1608,7 +1648,6 @@ export interface components {
             lengthSeconds: number;
         };
         CompressionClaimRequest: {
-            worker: components["schemas"]["CompressionWorker"];
             /** @description At most this many videos; the server also caps a claim at 15 videos and 2 GB */
             maxVideos?: number;
         };
@@ -3689,7 +3728,7 @@ export interface operations {
             503: components["responses"]["CompressionUnavailable"];
         };
     };
-    createCompressionMachineToken: {
+    createCompressionMachineCommand: {
         parameters: {
             query?: never;
             header?: never;
@@ -3700,17 +3739,110 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The new token */
+            /** @description The setup token, shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompressionMachineToken"];
+                    "application/json": components["schemas"]["CompressionSetupCommand"];
                 };
             };
             404: components["responses"]["NotFound"];
             503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    answerCompressionRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionRequestAnswer"];
+            };
+        };
+        responses: {
+            /** @description Answered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    getCompressionSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state of the session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionSessionState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestCompressionSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionHost"];
+            };
+        };
+        responses: {
+            /** @description The token of the session, which opens nothing until the request is approved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionSession"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    endCompressionSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token opens nothing any more */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     listCompressionMachineEvents: {
@@ -3836,25 +3968,6 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["NotFound"];
-        };
-    };
-    deleteCompressionSharedToken: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Machines without a token of their own are kept out */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            503: components["responses"]["CompressionUnavailable"];
         };
     };
     getCompressionWorkerScript: {
