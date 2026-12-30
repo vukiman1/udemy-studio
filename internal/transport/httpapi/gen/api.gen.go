@@ -558,6 +558,9 @@ type ArchivedCourse struct {
 	Changed  bool   `json:"changed"`
 	CourseId string `json:"courseId"`
 
+	// CoverUrl Where the course's cover image is served; absent when it was sent without one
+	CoverUrl *string `json:"coverUrl,omitempty"`
+
 	// IsHere Whether this machine has any chapter of the course
 	IsHere bool `json:"isHere"`
 

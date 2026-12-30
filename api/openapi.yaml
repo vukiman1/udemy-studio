@@ -2800,6 +2800,9 @@ components:
         isHere:
           type: boolean
           description: Whether this machine has any chapter of the course
+        coverUrl:
+          type: string
+          description: Where the course's cover image is served; absent when it was sent without one
 
     ArchiveRemoval:
       type: object

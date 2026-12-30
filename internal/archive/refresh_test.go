@@ -43,7 +43,7 @@ func TestCoursesOnDriveAreFoundOnANewMachine(t *testing.T) {
 	for deadline := time.Now().Add(waitLimit); len(machine.archived(t)) < 2 && time.Now().Before(deadline); time.Sleep(waitStep) {
 	}
 	want := map[string]archive.Summary{
-		"go":   {CourseID: sender.courseID, Title: "go", ArchivedChapters: 2, TotalChapters: 2, AwayChapters: 2, SizeBytes: 27},
+		"go":   {CourseID: sender.courseID, Title: "go", ArchivedChapters: 2, TotalChapters: 2, AwayChapters: 2, SizeBytes: 27, HasCover: true},
 		"rust": {CourseID: rust, Title: "rust", ArchivedChapters: 1, TotalChapters: 1, AwayChapters: 1, SizeBytes: 7},
 	}
 	if diff := cmp.Diff(want, machine.archived(t)); diff != "" {

@@ -69,6 +69,7 @@ type Summary struct {
 	AwayChapters     int
 	HasChanges       bool
 	IsHere           bool
+	HasCover         bool
 }
 
 type Store interface {
@@ -124,13 +125,17 @@ type Service struct {
 	jobs  []*job
 
 	removing map[string]bool
+
+	coverMutex sync.Mutex
+	// covers holds those fetched from Drive, by their MD5.
+	covers map[string][]byte
 }
 
 func NewService(deps Deps) *Service {
 	if deps.FileGate == nil {
 		deps.FileGate = &sync.RWMutex{}
 	}
-	return &Service{deps: deps, removing: map[string]bool{}, wake: map[Direction]chan struct{}{
+	return &Service{deps: deps, removing: map[string]bool{}, covers: map[string][]byte{}, wake: map[Direction]chan struct{}{
 		DirectionUpload:   make(chan struct{}, 1),
 		DirectionDownload: make(chan struct{}, 1),
 	}}
@@ -399,6 +404,7 @@ func (service *Service) update(running *job, change func(run *Run)) {
 func (catalog Catalog) summary() Summary {
 	chapters := len(catalog.Chapters())
 	summary := Summary{CourseID: catalog.Course.ID, Title: catalog.Course.Title, ArchivedChapters: chapters, TotalChapters: chapters, AwayChapters: chapters}
+	_, summary.HasCover = catalog.cover()
 	for _, file := range catalog.Files {
 		if coursefiles.ChapterOf(file.Path) != "" {
 			summary.SizeBytes += file.SizeBytes

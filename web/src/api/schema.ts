@@ -1824,6 +1824,8 @@ export interface components {
             awayChapters: number;
             /** @description Whether this machine has any chapter of the course */
             isHere: boolean;
+            /** @description Where the course's cover image is served; absent when it was sent without one */
+            coverUrl?: string;
         };
         ArchiveRemoval: {
             chapters: number;

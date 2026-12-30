@@ -27,6 +27,10 @@ func (server apiServer) ListArchivedCourses(ctx context.Context, _ gen.ListArchi
 			AwayChapters:     summary.AwayChapters,
 			IsHere:           summary.IsHere,
 		}
+		if summary.HasCover {
+			coverURL := coversPrefix + summary.CourseID
+			courses[position].CoverUrl = &coverURL
+		}
 	}
 	return courses, nil
 }
