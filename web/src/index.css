@@ -53,6 +53,15 @@
     }
   }
 
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+
   @keyframes fade-in {
     from {
       opacity: 0;
@@ -163,6 +172,28 @@
 }
 
 @layer components {
+  .skeleton {
+    border-radius: 6px;
+    background: linear-gradient(
+        100deg,
+        transparent 30%,
+        color-mix(in srgb, var(--ink) 12%, transparent) 50%,
+        transparent 70%
+      )
+      0 0 / 200% 100% color-mix(in srgb, var(--ink) 9%, transparent);
+  }
+
+  /* An answer that comes at once never shows the skeleton, only its space. */
+  .skeleton-reveal {
+    animation: fade-in 200ms ease-out 120ms both;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .skeleton {
+      animation: shimmer 1.8s linear infinite;
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .stagger-children > * {
       animation: var(--animate-rise);

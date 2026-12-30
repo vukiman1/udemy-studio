@@ -4,12 +4,10 @@ import type { ArchiveChapter, ArchivePlan } from '../../api/types'
 import { DialogBody, DialogFooter } from '../../app/Dialog'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { ChapterPicker } from '../../ui/ChapterPicker'
-import { ConfirmBox } from '../../ui/ConfirmBox'
 import { StatTile } from '../../ui/StatTile'
 import { formatBytes } from '../compression/format'
 import {
   canRemove,
-  chapterCount,
   fitsOnDrive,
   needsSending,
   selectedLocalBytes,
@@ -37,7 +35,6 @@ export function ArchivePlanForm({
   children,
 }: ArchivePlanFormProps): ReactElement {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
-  const [isConfirming, setIsConfirming] = useState(false)
   const toSend = plan.chapters.filter(needsSending)
   const toFree = plan.chapters.filter(canRemove)
   const isFreeing = toSend.length === 0 || toFree.some((chapter) => selected.has(chapter.dir))
@@ -50,7 +47,6 @@ export function ArchivePlanForm({
     // Only "All" with nothing picked yet can hold both kinds; it then means those left to send.
     const sending = toSend.map((chapter) => chapter.dir).filter((dir) => chapters.has(dir))
     setSelected(sending.length > 0 ? new Set(sending) : chapters)
-    setIsConfirming(false)
   }
 
   return (
@@ -80,19 +76,6 @@ export function ArchivePlanForm({
           selected={selected}
           onChange={choose}
         />
-        {isConfirming && (
-          <ConfirmBox
-            question={`Remove ${chapterCount(selected.size)} from this machine? The copy on Drive stays.`}
-            confirmLabel="Remove"
-            onCancel={() => {
-              setIsConfirming(false)
-            }}
-            onConfirm={() => {
-              setIsConfirming(false)
-              onRemove(chosen)
-            }}
-          />
-        )}
       </DialogBody>
       <DialogFooter>
         <Button onClick={onDismiss}>Cancel</Button>
@@ -101,9 +84,9 @@ export function ArchivePlanForm({
             variant={ButtonVariant.Primary}
             icon={Eraser}
             isLoading={isRemoving}
-            disabled={selected.size === 0 || isBusy || isConfirming}
+            disabled={selected.size === 0 || isBusy}
             onClick={() => {
-              setIsConfirming(true)
+              onRemove(chosen)
             }}
           >
             {freeUpLabel(localBytes, isRemoving)}

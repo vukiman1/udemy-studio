@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react'
 import { Languages } from 'lucide-react'
 import { useTranslationPlan } from '../../api/translation-queries'
 import { DialogBody, DialogFooter } from '../../app/Dialog'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { StatTile } from '../../ui/StatTile'
 import { formatUsd } from './format-usd'
@@ -33,7 +34,7 @@ export function TranslationPlanSummary({
             Could not plan the translation ({plan.error.message}).
           </p>
         )}
-        {plan.isPending && <p className="text-muted">Reading subtitles…</p>}
+        {plan.isPending && <DialogSkeleton label="Reading subtitles…" tiles={3} />}
         {plan.data !== undefined &&
           (lectures === 0 ? (
             <p>Nothing left to translate.</p>
