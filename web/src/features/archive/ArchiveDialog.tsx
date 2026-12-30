@@ -207,34 +207,51 @@ function TransferForm({
       {modes.length > 1 && <ArchiveModeSwitch modes={modes} mode={mode} onChange={setView} />}
     </>
   )
+  const remove = (chapters: readonly string[]): void => {
+    setView(undefined)
+    onRemove(chapters)
+  }
+  const start = (direction: ArchiveDirection, chapters: readonly string[]): void => {
+    setView(undefined)
+    onStart({ direction, chapters })
+  }
   if (mode === ArchiveMode.Remove)
     return (
       <RemoveChaptersForm
         plan={plan}
         isRemoving={isRemoving}
-        onRemove={(chapters) => {
-          setView(undefined)
-          onRemove(chapters)
-        }}
+        onRemove={remove}
         onDismiss={onDismiss}
       >
         {header}
       </RemoveChaptersForm>
     )
-  const isSending = mode === ArchiveMode.Send
-  const Form = isSending ? ArchivePlanForm : DownloadPlanForm
+  if (mode === ArchiveMode.Download)
+    return (
+      <DownloadPlanForm
+        plan={plan}
+        isStarting={isStarting || isRemoving}
+        onStart={(chapters) => {
+          start('download', chapters)
+        }}
+        onDismiss={onDismiss}
+      >
+        {header}
+      </DownloadPlanForm>
+    )
   return (
-    <Form
+    <ArchivePlanForm
       plan={plan}
-      isStarting={isStarting || isRemoving}
+      isStarting={isStarting}
+      isRemoving={isRemoving}
       onStart={(chapters) => {
-        setView(undefined)
-        onStart({ direction: isSending ? 'upload' : 'download', chapters })
+        start('upload', chapters)
       }}
+      onRemove={remove}
       onDismiss={onDismiss}
     >
       {header}
-    </Form>
+    </ArchivePlanForm>
   )
 }
 

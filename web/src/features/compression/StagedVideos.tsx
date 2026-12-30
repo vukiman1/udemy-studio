@@ -7,7 +7,7 @@ import type { CompressionStagedVideo } from '../../api/types'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { IconButton } from '../../ui/IconButton'
 import { CompareVideos } from './CompareVideos'
-import { ConfirmBox } from './ConfirmBox'
+import { ConfirmBox } from '../../ui/ConfirmBox'
 import { ErrorText } from './ErrorText'
 import { formatBytes } from './format'
 
