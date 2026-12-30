@@ -156,6 +156,8 @@ describe('Machines', () => {
         'curl -fsS https://studio.example.com/api/compression/worker.sh | bash -s -- --token SECRET',
       ),
     ).toBeInTheDocument()
+    click('Windows')
+    expect(screen.getByText(/worker\.ps1.* -Token SECRET/)).toBeInTheDocument()
     expect(changes).toEqual([
       'POST /api/compression/machines',
       'POST /api/compression/machines/new/token',
