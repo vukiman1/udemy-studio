@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-// fakeMachines keeps machines in memory with the same rules as the SQLite store.
+// fakeMachines keeps machines in memory with the same rules as the SQLite store, except that new ones merge
+// automatically; tests of staging turn that off.
 type fakeMachines struct {
 	mutex    sync.Mutex
 	machines []Machine
@@ -37,7 +38,7 @@ func (store *fakeMachines) Add(_ context.Context, id, name string) (bool, error)
 	}
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
-	store.machines = append(store.machines, Machine{ID: id, Name: name})
+	store.machines = append(store.machines, Machine{ID: id, Name: name, MergesAutomatically: true})
 	return true, nil
 }
 
@@ -66,6 +67,18 @@ func (store *fakeMachines) SetToken(_ context.Context, id, hash string) (bool, e
 		if store.machines[position].ID == id {
 			store.machines[position].HasToken = true
 			store.hashes[id] = hash
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (store *fakeMachines) SetMerging(_ context.Context, id string, isAutomatic bool) (bool, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	for position := range store.machines {
+		if store.machines[position].ID == id {
+			store.machines[position].MergesAutomatically = isAutomatic
 			return true, nil
 		}
 	}

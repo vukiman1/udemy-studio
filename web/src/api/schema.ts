@@ -781,7 +781,8 @@ export interface paths {
         delete: operations["removeCompressionMachine"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Choose whether a machine's next encodes replace the originals at once or wait to be merged */
+        patch: operations["updateCompressionMachine"];
         trace?: never;
     };
     "/api/compression/machines/{machineId}/token": {
@@ -798,6 +799,74 @@ export interface paths {
          * @description The token is shown only in this response; the server keeps its SHA-256.
          */
         post: operations["createCompressionMachineToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/staged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verified encodes waiting to be merged, in library order */
+        get: operations["listStagedCompressions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/staged/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the originals of the chosen encodes, which cannot be undone */
+        post: operations["mergeStagedCompressions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/staged/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete the chosen encodes and keep the originals; a running compression encodes them again on this server */
+        post: operations["discardStagedCompressions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/staged/{stagedId}/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A waiting encode, with Range support, to compare with the original */
+        get: operations["getStagedCompressionVideo"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -920,7 +989,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Send the H.265 encode of a leased video; it replaces the original only once verified */
+        /** Send the H.265 encode of a leased video; once verified it replaces the original or waits to be merged */
         put: operations["submitCompressionResult"];
         post?: never;
         delete?: never;
@@ -1361,6 +1430,8 @@ export interface components {
             pending: number;
             /** @description Videos not read yet, so pending may grow */
             unchecked: number;
+            /** @description Videos whose encode waits to be merged */
+            staged: number;
             run?: components["schemas"]["CompressionRun"];
         };
         CompressionRequest: {
@@ -1392,6 +1463,8 @@ export interface components {
             otherCodec: number;
             /** @description Videos an earlier run found not worth re-encoding */
             notWorthIt: number;
+            /** @description Videos whose encode waits to be merged */
+            staged: number;
             /** @description Videos ffprobe cannot read, such as an unfinished download */
             unreadable: number;
         };
@@ -1408,6 +1481,38 @@ export interface components {
             os?: string;
             cores?: number;
         };
+        CompressionMachineChange: {
+            mergesAutomatically: boolean;
+        };
+        CompressionStagedVideos: {
+            videos: components["schemas"]["CompressionStagedVideo"][];
+        };
+        CompressionStagedVideo: {
+            id: string;
+            machineName: string;
+            /** @description Absent, like lectureId, when the lecture left the library */
+            courseTitle?: string;
+            lectureId?: string;
+            chapter: string;
+            lectureTitle: string;
+            /** Format: date-time */
+            stagedAt: string;
+            /** Format: int64 */
+            bytesBefore: number;
+            /** Format: int64 */
+            bytesAfter: number;
+            /** @description Why it cannot be merged, such as an original that changed; it can only be discarded then */
+            problem?: string;
+        };
+        CompressionStagedChoice: {
+            ids: string[];
+        };
+        CompressionStagedResult: {
+            failures: {
+                id: string;
+                reason: string;
+            }[];
+        };
         CompressionMachines: {
             /** @description Whether the one token of earlier versions still lets in machines without a token of their own */
             hasSharedToken: boolean;
@@ -1418,6 +1523,8 @@ export interface components {
             name: string;
             /** @description Whether it has a token of its own */
             hasToken: boolean;
+            /** @description Whether its verified encodes replace the originals at once instead of waiting to be merged */
+            mergesAutomatically: boolean;
             /** @description False once the machine was silent for as long as a lease lasts */
             isOnline: boolean;
             /**
@@ -1425,7 +1532,7 @@ export interface components {
              * @description Absent until it first asks for work
              */
             lastSeenAt?: string;
-            /** @description Videos it compressed, over all courses */
+            /** @description Its encodes that replaced their originals, over all courses */
             finished: number;
             /** Format: int64 */
             bytesBefore: number;
@@ -1491,6 +1598,8 @@ export interface components {
             /** @enum {string} */
             state: "queued" | "running" | "done" | "cancelled";
             total: number;
+            /** @description Finished videos whose encode waits to be merged */
+            staged: number;
             finished: number;
             current?: components["schemas"]["CompressionCurrent"];
             /**
@@ -3492,6 +3601,32 @@ export interface operations {
             503: components["responses"]["CompressionUnavailable"];
         };
     };
+    updateCompressionMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionMachineChange"];
+            };
+        };
+        responses: {
+            /** @description Changed; encodes already waiting keep waiting */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
     createCompressionMachineToken: {
         parameters: {
             query?: never;
@@ -3514,6 +3649,107 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    listStagedCompressions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The encodes, including those of machines removed since */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionStagedVideos"];
+                };
+            };
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    mergeStagedCompressions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionStagedChoice"];
+            };
+        };
+        responses: {
+            /** @description Done, save for the failures listed, whose originals are untouched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionStagedResult"];
+                };
+            };
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    discardStagedCompressions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionStagedChoice"];
+            };
+        };
+        responses: {
+            /** @description Done, save for the failures listed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionStagedResult"];
+                };
+            };
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    getStagedCompressionVideo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stagedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whole file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": string;
+                };
+            };
+            /** @description Requested byte range */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     deleteCompressionSharedToken: {

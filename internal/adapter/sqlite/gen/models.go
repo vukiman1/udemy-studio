@@ -33,10 +33,11 @@ type CompressionLease struct {
 }
 
 type CompressionMachine struct {
-	ID          string
-	Name        string
-	TokenSha256 sql.NullString
-	LastSeenAt  sql.NullInt64
+	ID                  string
+	Name                string
+	TokenSha256         sql.NullString
+	LastSeenAt          sql.NullInt64
+	MergesAutomatically int64
 }
 
 type CompressionQueue struct {
@@ -56,6 +57,18 @@ type CompressionSkip struct {
 	VideoPath string
 	SizeBytes int64
 	Reason    string
+}
+
+type CompressionStaged struct {
+	ID          string
+	VideoPath   string
+	StagedPath  string
+	WorkerName  string
+	StagedAt    int64
+	SourceSize  int64
+	SourceMtime int64
+	BytesAfter  int64
+	SsimMin     float64
 }
 
 type CueIndex struct {

@@ -24,6 +24,7 @@ func (server apiServer) PlanCourseCompression(ctx context.Context, request gen.P
 		AlreadyHevc: plan.AlreadyHEVC,
 		OtherCodec:  plan.OtherCodec,
 		NotWorthIt:  plan.NotWorthIt,
+		Staged:      plan.Staged,
 		Unreadable:  plan.Unreadable,
 	}
 	if plan.ShareAfter > 0 {
@@ -93,6 +94,7 @@ func toCompressionRun(run transcode.Run) gen.CompressionRun {
 		State:       gen.CompressionRunState(run.State),
 		Total:       run.Total,
 		Finished:    run.Finished,
+		Staged:      run.Staged,
 		BytesBefore: run.BytesBefore,
 		BytesAfter:  run.BytesAfter,
 		Skipped:     toCompressionOutcomes(run.Skipped),

@@ -5,9 +5,10 @@ import {
   addMachine,
   turnOffSharedToken,
   useCompressionMachines,
+  useStagedCompressions,
 } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
-import type { CompressionMachine } from '../../api/types'
+import type { CompressionMachine, CompressionStagedVideo } from '../../api/types'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { LabeledField } from '../../ui/LabeledField'
 import { TEXT_FIELD } from '../../ui/text-field'
@@ -15,11 +16,13 @@ import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
 import { MachineDetail } from './MachineDetail'
 import { activeVideo, videoStatus } from './machine-progress'
+import { StagedVideos } from './StagedVideos'
 
 const MAX_NAME_LENGTH = 64
 
 export function Machines(): ReactElement | null {
   const machines = useCompressionMachines()
+  const staged = useStagedCompressions()
   const queryClient = useQueryClient()
   const refresh = (): Promise<void> =>
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines })
@@ -28,6 +31,9 @@ export function Machines(): ReactElement | null {
   if (machines.data === undefined)
     return machines.isError ? <ErrorText message={machines.error.message} /> : null
 
+  const waiting = staged.data ?? []
+  const names = new Set(machines.data.machines.map((machine) => machine.name))
+  const orphans = waiting.filter((video) => !names.has(video.machineName))
   const open = machines.data.machines.find((machine) => machine.id === openId)
   if (open !== undefined)
     return (
@@ -35,6 +41,7 @@ export function Machines(): ReactElement | null {
         key={open.id}
         machine={open}
         hasSharedToken={machines.data.hasSharedToken}
+        staged={waiting.filter((video) => video.machineName === open.name)}
         onChange={refresh}
         onBack={() => {
           setOpenId(undefined)
@@ -79,6 +86,7 @@ export function Machines(): ReactElement | null {
             <li key={machine.id}>
               <MachineRow
                 machine={machine}
+                staged={waiting.filter((video) => video.machineName === machine.name)}
                 onOpen={() => {
                   setOpenId(machine.id)
                 }}
@@ -86,6 +94,13 @@ export function Machines(): ReactElement | null {
             </li>
           ))}
         </ul>
+      )}
+      {staged.isError && <ErrorText message={staged.error.message} />}
+      {orphans.length > 0 && (
+        <div className="grid gap-2">
+          <p className="text-muted">From machines removed since:</p>
+          <StagedVideos videos={orphans} />
+        </div>
       )}
       {machines.data.hasSharedToken && <SharedTokenNote onChange={refresh} />}
     </section>
@@ -142,10 +157,11 @@ function AddMachineForm({ onAdded, onCancel }: AddMachineFormProps): ReactElemen
 
 interface MachineRowProps {
   readonly machine: CompressionMachine
+  readonly staged: readonly CompressionStagedVideo[]
   readonly onOpen: () => void
 }
 
-function MachineRow({ machine, onOpen }: MachineRowProps): ReactElement {
+function MachineRow({ machine, staged, onOpen }: MachineRowProps): ReactElement {
   const active = activeVideo(machine)
   return (
     <button
@@ -157,7 +173,12 @@ function MachineRow({ machine, onOpen }: MachineRowProps): ReactElement {
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-semibold wrap-anywhere">{machine.name}</span>
           <MachineBadge machine={machine} />
-          <span className="text-xs text-muted tabular-nums">{machine.finished} done</span>
+          <span className="text-xs text-muted tabular-nums">{machine.finished} merged</span>
+          {staged.length > 0 && (
+            <span className="text-xs text-accent-soft tabular-nums">
+              {staged.length} waiting to merge
+            </span>
+          )}
         </span>
         {active !== undefined && (
           <span className="wrap-anywhere text-muted">

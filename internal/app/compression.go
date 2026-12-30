@@ -47,6 +47,7 @@ func newCompression(options CompressionOptions, libraryDir string, media *os.Roo
 		// Machines helping with encoding use the same comparison and the same ffmpeg options as the server.
 		Comparer:        tools,
 		Machines:        sqlite.NewCompressionMachineStore(database),
+		Staged:          sqlite.NewCompressionStagedStore(database),
 		EncodeArguments: ffmpeg.EncodeArguments(),
 		Logger:          logger,
 

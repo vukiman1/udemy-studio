@@ -13,12 +13,15 @@ const (
 	// A re-encode is kept only when it plays as long as the original, give or take this.
 	durationTolerance = 500 * time.Millisecond
 	temporarySuffix   = ".h265.tmp"
+	stagingDirMode    = 0o755
 )
 
 type fileResultKind int
 
 const (
 	fileCompressed fileResultKind = iota
+	// fileStaged is an encode waiting to be merged, so nothing is saved yet.
+	fileStaged
 	fileNotWorthIt
 	fileFailed
 	fileCancelled
@@ -37,6 +40,8 @@ func (result fileResult) applyTo(run *Run, candidate Candidate) {
 	case fileCompressed:
 		run.BytesBefore += candidate.Media.SizeBytes
 		run.BytesAfter += result.bytesAfter
+	case fileStaged:
+		run.Staged++
 	case fileNotWorthIt:
 		run.Skipped = append(run.Skipped, Outcome{Path: candidate.Path, LectureTitle: candidate.LectureTitle, Reason: result.reason})
 	case fileFailed:
@@ -69,7 +74,16 @@ func (service *Service) compressUnlessElsewhere(ctx context.Context, courseID st
 	if service.isSettled(courseID, candidate.Path) {
 		return true
 	}
-	// A result may also land while the course is being planned, as just after a restart.
+	// A result may also land while the course is being planned, as just after a restart. Whether it waits is asked before
+	// the codec: one merged in between is then H.265 already, and is never encoded a second time.
+	switch isStaged, err := service.isStaged(ctx, candidate.Path); {
+	case err != nil:
+		service.settle(courseID, candidate, fileResult{kind: fileFailed, reason: err.Error()})
+		return true
+	case isStaged:
+		service.settle(courseID, candidate, fileResult{kind: fileStaged})
+		return true
+	}
 	if media, err := service.probe(ctx, candidate.Path); err == nil && media.Codec == HEVCCodec {
 		service.settle(courseID, candidate, fileResult{kind: fileNotWorthIt, reason: "already H.265"})
 		return true

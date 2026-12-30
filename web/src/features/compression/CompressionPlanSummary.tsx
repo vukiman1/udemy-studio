@@ -148,6 +148,7 @@ interface SkippedVideosProps {
   readonly alreadyHevc: number
   readonly otherCodec: number
   readonly notWorthIt: number
+  readonly staged: number
   readonly unreadable: number
 }
 
@@ -155,12 +156,14 @@ function SkippedVideos({
   alreadyHevc,
   otherCodec,
   notWorthIt,
+  staged,
   unreadable,
 }: SkippedVideosProps): ReactElement | null {
   const leftAlone = [
     alreadyHevc > 0 ? `${String(alreadyHevc)} already H.265` : '',
     otherCodec > 0 ? `${String(otherCodec)} other codec` : '',
     notWorthIt > 0 ? `${String(notWorthIt)} not smaller last time` : '',
+    staged > 0 ? `${String(staged)} waiting to merge` : '',
     unreadable > 0 ? `${String(unreadable)} unreadable (maybe still downloading)` : '',
   ].filter((part) => part !== '')
   if (leftAlone.length === 0) return null
