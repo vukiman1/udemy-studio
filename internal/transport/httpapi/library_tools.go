@@ -25,7 +25,7 @@ func (server apiServer) ListCourseTools(ctx context.Context, _ gen.ListCourseToo
 			if err != nil {
 				return nil, err
 			}
-			compression := gen.CompressionTools{Videos: summary.Videos, Pending: summary.Pending, Unchecked: summary.Unchecked}
+			compression := gen.CompressionTools{Videos: summary.Videos, Pending: summary.Pending, Unchecked: summary.Unchecked, Staged: summary.Staged}
 			if run, ok := server.deps.Compression.Status(course.ID); ok {
 				converted := toCompressionRun(run)
 				compression.Run = &converted

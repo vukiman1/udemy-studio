@@ -6,6 +6,8 @@ import type {
   CompressionMachines,
   CompressionPlan,
   CompressionRun,
+  CompressionStagedResult,
+  CompressionStagedVideo,
 } from './types'
 
 const MACHINES_POLL_MS = 5_000
@@ -75,6 +77,17 @@ export async function addMachine(name: string): Promise<CompressionMachine> {
   return data
 }
 
+export async function setMergesAutomatically(
+  machineId: string,
+  mergesAutomatically: boolean,
+): Promise<void> {
+  const { error, response } = await apiClient.PATCH('/api/compression/machines/{machineId}', {
+    params: { path: { machineId } },
+    body: { mergesAutomatically },
+  })
+  if (!response.ok) throw new ApiRequestError('change the machine', response.status, error?.detail)
+}
+
 export async function removeMachine(machineId: string): Promise<void> {
   const { error, response } = await apiClient.DELETE('/api/compression/machines/{machineId}', {
     params: { path: { machineId } },
@@ -95,4 +108,33 @@ export async function turnOffSharedToken(): Promise<void> {
   const { error, response } = await apiClient.DELETE('/api/compression/shared-token')
   if (!response.ok)
     throw new ApiRequestError('turn off the shared token', response.status, error?.detail)
+}
+
+export function useStagedCompressions(): UseQueryResult<readonly CompressionStagedVideo[]> {
+  return useQuery({
+    queryKey: QUERY_KEYS.compressionStaged,
+    refetchInterval: MACHINES_POLL_MS,
+    queryFn: async () => {
+      const { data, error, response } = await apiClient.GET('/api/compression/staged')
+      if (data === undefined)
+        throw new ApiRequestError('list videos waiting to merge', response.status, error.detail)
+      return data.videos
+    },
+  })
+}
+
+export async function mergeStaged(ids: readonly string[]): Promise<CompressionStagedResult> {
+  const { data, error, response } = await apiClient.POST('/api/compression/staged/merge', {
+    body: { ids: [...ids] },
+  })
+  if (data === undefined) throw new ApiRequestError('merge', response.status, error.detail)
+  return data
+}
+
+export async function discardStaged(ids: readonly string[]): Promise<CompressionStagedResult> {
+  const { data, error, response } = await apiClient.POST('/api/compression/staged/discard', {
+    body: { ids: [...ids] },
+  })
+  if (data === undefined) throw new ApiRequestError('discard', response.status, error.detail)
+  return data
 }

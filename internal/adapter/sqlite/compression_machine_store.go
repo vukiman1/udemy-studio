@@ -63,6 +63,18 @@ func (store *CompressionMachineStore) SetToken(ctx context.Context, id, hash str
 	return changed > 0, nil
 }
 
+func (store *CompressionMachineStore) SetMerging(ctx context.Context, id string, isAutomatic bool) (bool, error) {
+	params := gen.SetCompressionMachineMergingParams{ID: id}
+	if isAutomatic {
+		params.MergesAutomatically = 1
+	}
+	changed, err := store.queries.SetCompressionMachineMerging(ctx, params)
+	if err != nil {
+		return false, fmt.Errorf("save how compression machine %s merges: %w", id, err)
+	}
+	return changed > 0, nil
+}
+
 func (store *CompressionMachineStore) See(ctx context.Context, name string, at time.Time) error {
 	err := store.queries.SeeCompressionMachine(ctx, gen.SeeCompressionMachineParams{Name: name, LastSeenAt: sql.NullInt64{Int64: at.UnixMilli(), Valid: true}})
 	if err != nil {
@@ -107,7 +119,7 @@ func foundMachine(row gen.CompressionMachine, err error) (transcode.Machine, boo
 }
 
 func machineFromRow(row gen.CompressionMachine) transcode.Machine {
-	machine := transcode.Machine{ID: row.ID, Name: row.Name, HasToken: row.TokenSha256.Valid}
+	machine := transcode.Machine{ID: row.ID, Name: row.Name, HasToken: row.TokenSha256.Valid, MergesAutomatically: row.MergesAutomatically != 0}
 	if row.LastSeenAt.Valid {
 		machine.LastSeen = time.UnixMilli(row.LastSeenAt.Int64)
 	}

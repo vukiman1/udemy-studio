@@ -33,6 +33,15 @@ func TestMachinesAreFoundByNameAndTokenUntilDeleted(t *testing.T) {
 	if set, err := store.SetToken(t.Context(), "gone", "other"); err != nil || set {
 		t.Errorf("SetToken of an unknown machine = %v, %v; want false", set, err)
 	}
+	if machine, _, _ := store.Find(t.Context(), "1"); machine.MergesAutomatically {
+		t.Error("a new machine merges automatically; want its encodes to wait")
+	}
+	if set, err := store.SetMerging(t.Context(), "1", true); err != nil || !set {
+		t.Errorf("SetMerging = %v, %v", set, err)
+	}
+	if machine, _, _ := store.Find(t.Context(), "1"); !machine.MergesAutomatically {
+		t.Error("SetMerging was not kept")
+	}
 	seen := time.UnixMilli(1_800_000_000_000)
 	if err := store.See(t.Context(), "MacBook", seen); err != nil {
 		t.Fatalf("See: %v", err)

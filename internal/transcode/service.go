@@ -28,6 +28,8 @@ type Deps struct {
 	// Comparer and Machines serve the machines that help with encoding.
 	Comparer Comparer
 	Machines MachineStore
+	// Staged keeps the encodes waiting to be merged.
+	Staged StagedStore
 	// EncodeArguments are the ffmpeg output options a helping machine encodes with, the same as this server's.
 	EncodeArguments []string
 	Logger          *slog.Logger
@@ -57,6 +59,10 @@ type Service struct {
 	retryEvery time.Duration
 	// claims are what each machine works on, by the machine's name.
 	claims map[string]*machineClaim
+	// stagedIn is the run that counted each staged video, by its path, until it is merged or discarded.
+	stagedIn map[string]*Run
+	// staging makes staging, merging and discarding happen one at a time.
+	staging sync.Mutex
 	// uploads are the encodes machines are sending, or sent and may ask about again.
 	uploads map[uploadKey]*remoteUpload
 }
@@ -80,7 +86,7 @@ func NewService(deps Deps) *Service {
 	return &Service{
 		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
 		cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), remoteDone: make(chan struct{}, 1),
-		renewEvery: leaseRenewal, retryEvery: leaseRetry, claims: map[string]*machineClaim{},
+		renewEvery: leaseRenewal, retryEvery: leaseRetry, claims: map[string]*machineClaim{}, stagedIn: map[string]*Run{},
 		uploads: map[uploadKey]*remoteUpload{},
 	}
 }
@@ -128,6 +134,8 @@ func (service *Service) addToPlan(ctx context.Context, plan *Plan, lecture libra
 		plan.OtherCodec++
 	case videoNotWorthIt:
 		plan.NotWorthIt++
+	case videoStaged:
+		plan.Staged++
 	case videoPending:
 		plan.Candidates = append(plan.Candidates, Candidate{LectureID: lecture.ID, LectureTitle: lecture.Title, Path: lecture.VideoPath, Media: media})
 	}
@@ -141,6 +149,7 @@ const (
 	videoHEVC
 	videoOtherCodec
 	videoNotWorthIt
+	videoStaged
 	videoUnreadable
 )
 
@@ -160,6 +169,13 @@ func (service *Service) classify(ctx context.Context, path string, media Media, 
 	}
 	if found && skip.SizeBytes == media.SizeBytes {
 		return videoNotWorthIt, nil
+	}
+	isStaged, err := service.isStaged(ctx, path)
+	if err != nil {
+		return videoPending, err
+	}
+	if isStaged {
+		return videoStaged, nil
 	}
 	return videoPending, nil
 }
@@ -186,8 +202,12 @@ func (service *Service) Summarize(ctx context.Context, course library.Course) (S
 			if err != nil {
 				return Summary{}, err
 			}
-			if kind == videoPending {
+			switch kind {
+			case videoPending:
 				summary.Pending++
+			case videoStaged:
+				summary.Staged++
+			case videoHEVC, videoOtherCodec, videoNotWorthIt, videoUnreadable:
 			}
 		}
 	}
@@ -298,28 +318,41 @@ func (service *Service) nextCourse(ctx context.Context) (string, *courseWork, co
 }
 
 func (service *Service) compressCourse(ctx context.Context, courseID string, work *courseWork) {
-	var elsewhere []Candidate
 	for _, candidate := range work.plan.Candidates {
 		if ctx.Err() != nil {
 			break
 		}
-		if !service.compressUnlessElsewhere(ctx, courseID, candidate) {
-			elsewhere = append(elsewhere, candidate)
-		}
+		service.compressUnlessElsewhere(ctx, courseID, candidate)
 	}
-	// Another machine's results are counted as they come in; a video it gives up or lets expire is encoded here.
-	for len(elsewhere) > 0 && ctx.Err() == nil {
+	// Another machine's results are counted as they come in; a video it gives up or lets expire, or whose encode was
+	// discarded, is encoded here.
+	for {
+		elsewhere := service.unsettledOrFinish(ctx, courseID, work)
+		if len(elsewhere) == 0 {
+			return
+		}
+		for _, candidate := range elsewhere {
+			service.compressUnlessElsewhere(ctx, courseID, candidate)
+		}
+		if service.isAllSettled(work) {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 		case <-service.remoteDone:
 		case <-time.After(service.retryEvery):
 		}
-		elsewhere = slices.DeleteFunc(elsewhere, func(candidate Candidate) bool {
-			return service.compressUnlessElsewhere(ctx, courseID, candidate)
-		})
 	}
+}
+
+// unsettledOrFinish returns the videos without a result, or ends the run when there are none or it was cancelled. Both
+// happen under one lock, so a video discarded meanwhile either is seen or finds the run over.
+func (service *Service) unsettledOrFinish(ctx context.Context, courseID string, work *courseWork) []Candidate {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
+	if unsettled := work.unsettled(); len(unsettled) > 0 && ctx.Err() == nil {
+		return unsettled
+	}
 	run := service.runs[courseID]
 	run.Current = nil
 	run.State = StateDone
@@ -332,6 +365,17 @@ func (service *Service) compressCourse(ctx context.Context, courseID string, wor
 	service.running = ""
 	service.cancelRunning()
 	service.cancelRunning = nil
+	return nil
+}
+
+func (service *Service) isAllSettled(work *courseWork) bool {
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	return len(work.unsettled()) == 0
+}
+
+func (work *courseWork) unsettled() []Candidate {
+	return slices.DeleteFunc(slices.Clone(work.plan.Candidates), func(candidate Candidate) bool { return work.settled[candidate.Path] })
 }
 
 // settle counts a video's result in its run, once, whichever machine encoded it.
@@ -347,6 +391,9 @@ func (service *Service) settle(courseID string, candidate Candidate, result file
 	}
 	work.settled[candidate.Path] = true
 	result.applyTo(service.runs[courseID], candidate)
+	if result.kind == fileStaged {
+		service.stagedIn[candidate.Path] = service.runs[courseID]
+	}
 }
 
 func (service *Service) isSettled(courseID, path string) bool {

@@ -623,7 +623,7 @@ type CompressionMachine struct {
 	BytesAfter  int64 `json:"bytesAfter"`
 	BytesBefore int64 `json:"bytesBefore"`
 
-	// Finished Videos it compressed, over all courses
+	// Finished Its encodes that replaced their originals, over all courses
 	Finished int `json:"finished"`
 
 	// HasToken Whether it has a token of its own
@@ -635,10 +635,18 @@ type CompressionMachine struct {
 
 	// LastSeenAt Absent until it first asks for work
 	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
-	Name       string     `json:"name"`
+
+	// MergesAutomatically Whether its verified encodes replace the originals at once instead of waiting to be merged
+	MergesAutomatically bool   `json:"mergesAutomatically"`
+	Name                string `json:"name"`
 
 	// Videos The videos it holds now
 	Videos []CompressionMachineVideo `json:"videos"`
+}
+
+// CompressionMachineChange defines model for CompressionMachineChange.
+type CompressionMachineChange struct {
+	MergesAutomatically bool `json:"mergesAutomatically"`
 }
 
 // CompressionMachineRequest defines model for CompressionMachineRequest.
@@ -697,6 +705,9 @@ type CompressionPlan struct {
 	// OtherCodec Videos in neither H.264 nor H.265, left as they are
 	OtherCodec int `json:"otherCodec"`
 
+	// Staged Videos whose encode waits to be merged
+	Staged int `json:"staged"`
+
 	// Unreadable Videos ffprobe cannot read, such as an unfinished download
 	Unreadable int `json:"unreadable"`
 }
@@ -727,18 +738,60 @@ type CompressionRun struct {
 	Failed      []CompressionOutcome `json:"failed"`
 	Finished    int                  `json:"finished"`
 	Skipped     []CompressionOutcome `json:"skipped"`
-	State       CompressionRunState  `json:"state"`
-	Total       int                  `json:"total"`
+
+	// Staged Finished videos whose encode waits to be merged
+	Staged int                 `json:"staged"`
+	State  CompressionRunState `json:"state"`
+	Total  int                 `json:"total"`
 }
 
 // CompressionRunState defines model for CompressionRun.State.
 type CompressionRunState string
+
+// CompressionStagedChoice defines model for CompressionStagedChoice.
+type CompressionStagedChoice struct {
+	Ids []string `json:"ids"`
+}
+
+// CompressionStagedResult defines model for CompressionStagedResult.
+type CompressionStagedResult struct {
+	Failures []struct {
+		Id     string `json:"id"`
+		Reason string `json:"reason"`
+	} `json:"failures"`
+}
+
+// CompressionStagedVideo defines model for CompressionStagedVideo.
+type CompressionStagedVideo struct {
+	BytesAfter  int64  `json:"bytesAfter"`
+	BytesBefore int64  `json:"bytesBefore"`
+	Chapter     string `json:"chapter"`
+
+	// CourseTitle Absent, like lectureId, when the lecture left the library
+	CourseTitle  *string `json:"courseTitle,omitempty"`
+	Id           string  `json:"id"`
+	LectureId    *string `json:"lectureId,omitempty"`
+	LectureTitle string  `json:"lectureTitle"`
+	MachineName  string  `json:"machineName"`
+
+	// Problem Why it cannot be merged, such as an original that changed; it can only be discarded then
+	Problem  *string   `json:"problem,omitempty"`
+	StagedAt time.Time `json:"stagedAt"`
+}
+
+// CompressionStagedVideos defines model for CompressionStagedVideos.
+type CompressionStagedVideos struct {
+	Videos []CompressionStagedVideo `json:"videos"`
+}
 
 // CompressionTools defines model for CompressionTools.
 type CompressionTools struct {
 	// Pending H.264 videos still to compress, among those already read
 	Pending int             `json:"pending"`
 	Run     *CompressionRun `json:"run,omitempty"`
+
+	// Staged Videos whose encode waits to be merged
+	Staged int `json:"staged"`
 
 	// Unchecked Videos not read yet, so pending may grow
 	Unchecked int `json:"unchecked"`
@@ -1380,6 +1433,15 @@ type ReportCompressionFailureJSONRequestBody = CompressionFailure
 // AddCompressionMachineJSONRequestBody defines body for AddCompressionMachine for application/json ContentType.
 type AddCompressionMachineJSONRequestBody = CompressionMachineRequest
 
+// UpdateCompressionMachineJSONRequestBody defines body for UpdateCompressionMachine for application/json ContentType.
+type UpdateCompressionMachineJSONRequestBody = CompressionMachineChange
+
+// DiscardStagedCompressionsJSONRequestBody defines body for DiscardStagedCompressions for application/json ContentType.
+type DiscardStagedCompressionsJSONRequestBody = CompressionStagedChoice
+
+// MergeStagedCompressionsJSONRequestBody defines body for MergeStagedCompressions for application/json ContentType.
+type MergeStagedCompressionsJSONRequestBody = CompressionStagedChoice
+
 // StartCourseArchiveJSONRequestBody defines body for StartCourseArchive for application/json ContentType.
 type StartCourseArchiveJSONRequestBody = ArchiveRequest
 
@@ -1466,7 +1528,7 @@ type ServerInterface interface {
 	// ReportCompressionFailure Give back a leased video the machine could not encode; the server encodes it itself
 	// (POST /api/compression/claims/{claimId}/videos/{videoId}/failure)
 	ReportCompressionFailure(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId)
-	// SubmitCompressionResult Send the H.265 encode of a leased video; it replaces the original only once verified
+	// SubmitCompressionResult Send the H.265 encode of a leased video; once verified it replaces the original or waits to be merged
 	// (PUT /api/compression/claims/{claimId}/videos/{videoId}/result)
 	SubmitCompressionResult(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId, params SubmitCompressionResultParams)
 	// ListCompressionMachines The machines that may help with compression, and what each is working on
@@ -1478,12 +1540,24 @@ type ServerInterface interface {
 	// RemoveCompressionMachine Keep a machine out from now on and give the videos it holds to the others
 	// (DELETE /api/compression/machines/{machineId})
 	RemoveCompressionMachine(w http.ResponseWriter, r *http.Request, machineId MachineId)
+	// UpdateCompressionMachine Choose whether a machine's next encodes replace the originals at once or wait to be merged
+	// (PATCH /api/compression/machines/{machineId})
+	UpdateCompressionMachine(w http.ResponseWriter, r *http.Request, machineId MachineId)
 	// CreateCompressionMachineToken Make the token a machine presents, replacing its earlier one; other machines keep theirs
 	// (POST /api/compression/machines/{machineId}/token)
 	CreateCompressionMachineToken(w http.ResponseWriter, r *http.Request, machineId MachineId)
 	// DeleteCompressionSharedToken Turn off the one token every machine shared in earlier versions
 	// (DELETE /api/compression/shared-token)
 	DeleteCompressionSharedToken(w http.ResponseWriter, r *http.Request)
+	// ListStagedCompressions Verified encodes waiting to be merged, in library order
+	// (GET /api/compression/staged)
+	ListStagedCompressions(w http.ResponseWriter, r *http.Request)
+	// DiscardStagedCompressions Delete the chosen encodes and keep the originals; a running compression encodes them again on this server
+	// (POST /api/compression/staged/discard)
+	DiscardStagedCompressions(w http.ResponseWriter, r *http.Request)
+	// MergeStagedCompressions Replace the originals of the chosen encodes, which cannot be undone
+	// (POST /api/compression/staged/merge)
+	MergeStagedCompressions(w http.ResponseWriter, r *http.Request)
 	// GetContinue The lecture to open for "continue learning"
 	// (GET /api/continue)
 	GetContinue(w http.ResponseWriter, r *http.Request)
@@ -2081,6 +2155,32 @@ func (siw *ServerInterfaceWrapper) RemoveCompressionMachine(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateCompressionMachine operation middleware
+func (siw *ServerInterfaceWrapper) UpdateCompressionMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machineId" -------------
+	var machineId MachineId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machineId", r.PathValue("machineId"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machineId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateCompressionMachine(w, r, machineId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateCompressionMachineToken operation middleware
 func (siw *ServerInterfaceWrapper) CreateCompressionMachineToken(w http.ResponseWriter, r *http.Request) {
 
@@ -2112,6 +2212,48 @@ func (siw *ServerInterfaceWrapper) DeleteCompressionSharedToken(w http.ResponseW
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteCompressionSharedToken(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListStagedCompressions operation middleware
+func (siw *ServerInterfaceWrapper) ListStagedCompressions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListStagedCompressions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiscardStagedCompressions operation middleware
+func (siw *ServerInterfaceWrapper) DiscardStagedCompressions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiscardStagedCompressions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MergeStagedCompressions operation middleware
+func (siw *ServerInterfaceWrapper) MergeStagedCompressions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MergeStagedCompressions(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3632,7 +3774,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/machines", wrapper.ListCompressionMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/machines", wrapper.AddCompressionMachine)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/machines/{machineId}", wrapper.RemoveCompressionMachine)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/compression/machines/{machineId}", wrapper.UpdateCompressionMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/machines/{machineId}/token", wrapper.CreateCompressionMachineToken)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/staged", wrapper.ListStagedCompressions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/staged/merge", wrapper.MergeStagedCompressions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/staged/discard", wrapper.DiscardStagedCompressions)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/shared-token", wrapper.DeleteCompressionSharedToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/claims", wrapper.ClaimCompressionVideos)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/claims/{claimId}", wrapper.ReleaseCompressionClaim)
@@ -4479,6 +4625,55 @@ func (response RemoveCompressionMachine503ApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type UpdateCompressionMachineRequestObject struct {
+	MachineId MachineId `json:"machineId"`
+	Body      *UpdateCompressionMachineJSONRequestBody
+}
+
+type UpdateCompressionMachineResponseObject interface {
+	VisitUpdateCompressionMachineResponse(w http.ResponseWriter) error
+}
+
+type UpdateCompressionMachine204Response struct {
+}
+
+func (response UpdateCompressionMachine204Response) VisitUpdateCompressionMachineResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UpdateCompressionMachine404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateCompressionMachine404ApplicationProblemPlusJSONResponse) VisitUpdateCompressionMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateCompressionMachine503ApplicationProblemPlusJSONResponse struct {
+	CompressionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateCompressionMachine503ApplicationProblemPlusJSONResponse) VisitUpdateCompressionMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateCompressionMachineTokenRequestObject struct {
 	MachineId MachineId `json:"machineId"`
 }
@@ -4553,6 +4748,119 @@ type DeleteCompressionSharedToken503ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response DeleteCompressionSharedToken503ApplicationProblemPlusJSONResponse) VisitDeleteCompressionSharedTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListStagedCompressionsRequestObject struct {
+}
+
+type ListStagedCompressionsResponseObject interface {
+	VisitListStagedCompressionsResponse(w http.ResponseWriter) error
+}
+
+type ListStagedCompressions200JSONResponse CompressionStagedVideos
+
+func (response ListStagedCompressions200JSONResponse) VisitListStagedCompressionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListStagedCompressions503ApplicationProblemPlusJSONResponse struct {
+	CompressionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListStagedCompressions503ApplicationProblemPlusJSONResponse) VisitListStagedCompressionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscardStagedCompressionsRequestObject struct {
+	Body *DiscardStagedCompressionsJSONRequestBody
+}
+
+type DiscardStagedCompressionsResponseObject interface {
+	VisitDiscardStagedCompressionsResponse(w http.ResponseWriter) error
+}
+
+type DiscardStagedCompressions200JSONResponse CompressionStagedResult
+
+func (response DiscardStagedCompressions200JSONResponse) VisitDiscardStagedCompressionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscardStagedCompressions503ApplicationProblemPlusJSONResponse struct {
+	CompressionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DiscardStagedCompressions503ApplicationProblemPlusJSONResponse) VisitDiscardStagedCompressionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeStagedCompressionsRequestObject struct {
+	Body *MergeStagedCompressionsJSONRequestBody
+}
+
+type MergeStagedCompressionsResponseObject interface {
+	VisitMergeStagedCompressionsResponse(w http.ResponseWriter) error
+}
+
+type MergeStagedCompressions200JSONResponse CompressionStagedResult
+
+func (response MergeStagedCompressions200JSONResponse) VisitMergeStagedCompressionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeStagedCompressions503ApplicationProblemPlusJSONResponse struct {
+	CompressionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response MergeStagedCompressions503ApplicationProblemPlusJSONResponse) VisitMergeStagedCompressionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
@@ -7771,7 +8079,7 @@ type StrictServerInterface interface {
 	// ReportCompressionFailure Give back a leased video the machine could not encode; the server encodes it itself
 	// (POST /api/compression/claims/{claimId}/videos/{videoId}/failure)
 	ReportCompressionFailure(ctx context.Context, request ReportCompressionFailureRequestObject) (ReportCompressionFailureResponseObject, error)
-	// SubmitCompressionResult Send the H.265 encode of a leased video; it replaces the original only once verified
+	// SubmitCompressionResult Send the H.265 encode of a leased video; once verified it replaces the original or waits to be merged
 	// (PUT /api/compression/claims/{claimId}/videos/{videoId}/result)
 	SubmitCompressionResult(ctx context.Context, request SubmitCompressionResultRequestObject) (SubmitCompressionResultResponseObject, error)
 	// ListCompressionMachines The machines that may help with compression, and what each is working on
@@ -7783,12 +8091,24 @@ type StrictServerInterface interface {
 	// RemoveCompressionMachine Keep a machine out from now on and give the videos it holds to the others
 	// (DELETE /api/compression/machines/{machineId})
 	RemoveCompressionMachine(ctx context.Context, request RemoveCompressionMachineRequestObject) (RemoveCompressionMachineResponseObject, error)
+	// UpdateCompressionMachine Choose whether a machine's next encodes replace the originals at once or wait to be merged
+	// (PATCH /api/compression/machines/{machineId})
+	UpdateCompressionMachine(ctx context.Context, request UpdateCompressionMachineRequestObject) (UpdateCompressionMachineResponseObject, error)
 	// CreateCompressionMachineToken Make the token a machine presents, replacing its earlier one; other machines keep theirs
 	// (POST /api/compression/machines/{machineId}/token)
 	CreateCompressionMachineToken(ctx context.Context, request CreateCompressionMachineTokenRequestObject) (CreateCompressionMachineTokenResponseObject, error)
 	// DeleteCompressionSharedToken Turn off the one token every machine shared in earlier versions
 	// (DELETE /api/compression/shared-token)
 	DeleteCompressionSharedToken(ctx context.Context, request DeleteCompressionSharedTokenRequestObject) (DeleteCompressionSharedTokenResponseObject, error)
+	// ListStagedCompressions Verified encodes waiting to be merged, in library order
+	// (GET /api/compression/staged)
+	ListStagedCompressions(ctx context.Context, request ListStagedCompressionsRequestObject) (ListStagedCompressionsResponseObject, error)
+	// DiscardStagedCompressions Delete the chosen encodes and keep the originals; a running compression encodes them again on this server
+	// (POST /api/compression/staged/discard)
+	DiscardStagedCompressions(ctx context.Context, request DiscardStagedCompressionsRequestObject) (DiscardStagedCompressionsResponseObject, error)
+	// MergeStagedCompressions Replace the originals of the chosen encodes, which cannot be undone
+	// (POST /api/compression/staged/merge)
+	MergeStagedCompressions(ctx context.Context, request MergeStagedCompressionsRequestObject) (MergeStagedCompressionsResponseObject, error)
 	// GetContinue The lecture to open for "continue learning"
 	// (GET /api/continue)
 	GetContinue(ctx context.Context, request GetContinueRequestObject) (GetContinueResponseObject, error)
@@ -8499,6 +8819,39 @@ func (sh *strictHandler) RemoveCompressionMachine(w http.ResponseWriter, r *http
 	}
 }
 
+// UpdateCompressionMachine operation middleware
+func (sh *strictHandler) UpdateCompressionMachine(w http.ResponseWriter, r *http.Request, machineId MachineId) {
+	var request UpdateCompressionMachineRequestObject
+
+	request.MachineId = machineId
+
+	var body UpdateCompressionMachineJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateCompressionMachine(ctx, request.(UpdateCompressionMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateCompressionMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateCompressionMachineResponseObject); ok {
+		if err := validResponse.VisitUpdateCompressionMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateCompressionMachineToken operation middleware
 func (sh *strictHandler) CreateCompressionMachineToken(w http.ResponseWriter, r *http.Request, machineId MachineId) {
 	var request CreateCompressionMachineTokenRequestObject
@@ -8542,6 +8895,92 @@ func (sh *strictHandler) DeleteCompressionSharedToken(w http.ResponseWriter, r *
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DeleteCompressionSharedTokenResponseObject); ok {
 		if err := validResponse.VisitDeleteCompressionSharedTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListStagedCompressions operation middleware
+func (sh *strictHandler) ListStagedCompressions(w http.ResponseWriter, r *http.Request) {
+	var request ListStagedCompressionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListStagedCompressions(ctx, request.(ListStagedCompressionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListStagedCompressions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListStagedCompressionsResponseObject); ok {
+		if err := validResponse.VisitListStagedCompressionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiscardStagedCompressions operation middleware
+func (sh *strictHandler) DiscardStagedCompressions(w http.ResponseWriter, r *http.Request) {
+	var request DiscardStagedCompressionsRequestObject
+
+	var body DiscardStagedCompressionsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DiscardStagedCompressions(ctx, request.(DiscardStagedCompressionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscardStagedCompressions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiscardStagedCompressionsResponseObject); ok {
+		if err := validResponse.VisitDiscardStagedCompressionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MergeStagedCompressions operation middleware
+func (sh *strictHandler) MergeStagedCompressions(w http.ResponseWriter, r *http.Request) {
+	var request MergeStagedCompressionsRequestObject
+
+	var body MergeStagedCompressionsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MergeStagedCompressions(ctx, request.(MergeStagedCompressionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MergeStagedCompressions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MergeStagedCompressionsResponseObject); ok {
+		if err := validResponse.VisitMergeStagedCompressionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

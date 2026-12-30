@@ -85,6 +85,9 @@ Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims
 | `GET`, `POST /api/compression/machines` | Danh sách máy kèm tiến trình; thêm máy. |
 | `DELETE /api/compression/machines/{id}` | Xoá máy: token hết hiệu lực, video nó giữ trả về hàng chờ. |
 | `POST /api/compression/machines/{id}/token` | Tạo token cho một máy, thay token cũ của nó. Token chỉ trả về một lần. |
+| `PATCH /api/compression/machines/{id}` | Bật tắt tự merge cho một máy (mặc định tắt). |
+| `GET /api/compression/staged`, `GET /api/compression/staged/{id}/video` | Các bản nén chờ merge; phát một bản để so với bản gốc. |
+| `POST /api/compression/staged/merge`, `/discard` | Thay bản gốc bằng bản nén (không hoàn tác được); hoặc xoá bản nén, giữ bản gốc. |
 | `DELETE /api/compression/shared-token` | Tắt token dùng chung của bản cũ. |
 | `GET /api/compression/worker.sh` | Script máy nén, địa chỉ server đã điền sẵn. Không cần token. (Phase 3) |
 | `POST /api/compression/claims` | Body `{worker: {name, os, cores}, maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
@@ -120,7 +123,7 @@ Chất lượng đã được đảm bảo vì máy nén dùng đúng `ffmpegArg
 
 Bỏ cách so một khung hình (`-frames:v 1`) vì ffmpeg đôi khi thoát trước khi bộ lọc ssim ghi kết quả.
 
-**Chế độ "chờ duyệt"** (tuỳ chọn, mặc định tắt): bước 6 chuyển file vào `.compression-pending/` thay vì thay ngay. Trang Nén liệt kê các video đang chờ, có nút xem thử và nút Đồng ý hoặc Bỏ. Khi duyệt, server kiểm tra lại bước 4 rồi mới thay file.
+**Chờ merge** (mặc định): bước 6 chuyển bản nén vào chỗ chờ của máy thay vì thay ngay; `compression_savings` và `compression_history` chỉ ghi khi merge. Xem 3.6.
 
 ### 3.5 Script máy nén
 
@@ -160,7 +163,14 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 
 ### 3.6 Giao diện
 
-Mục **"Machines"** nằm trong hộp thoại Compress. Đã có: thêm máy, mở từng máy để xem tiến trình, tạo token kèm lệnh, xoá máy, tắt token dùng chung. Chưa có: tốc độ của từng máy và thư mục chờ merge cho từng máy (đợt 2).
+Mục **"Machines"** nằm trong hộp thoại Compress. Đã có: thêm máy, mở từng máy để xem tiến trình, tạo token kèm lệnh, xoá máy, tắt token dùng chung, merge các bản nén đang chờ. Chưa có: tốc độ của từng máy.
+
+**Chờ merge.** Bản nén của máy phụ qua đủ kiểm tra ở 3.4 thì vào `.compressed/<id máy>/` trong thư viện, bản gốc chưa bị đụng tới. Trong trang của máy có Compare, Discard và Merge all; bật Merge automatically thì bản nén thay bản gốc ngay. Video server tự nén vẫn thay ngay.
+
+- Merge chỉ chạy khi bản gốc còn đúng dung lượng và thời gian sửa như lúc nén; nếu không thì chỉ có thể Discard.
+- Video đang chờ merge không bị nén lại, kể cả sau khi khởi động lại. Discard khi khoá đang nén thì server nén lại video đó.
+- Xoá máy không xoá các bản đang chờ của nó.
+- Ổ đĩa chỉ nhẹ đi sau khi merge.
 
 - Tạo hoặc đổi token của từng máy. Token chỉ hiện một lần; server chỉ lưu bản băm SHA-256. Hiện kèm lệnh ở 3.5, có nút sao chép.
 - Danh sách máy: tên, lần cuối liên lạc, video đang làm, tốc độ, số video đã xong.

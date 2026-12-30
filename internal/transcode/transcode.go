@@ -46,6 +46,7 @@ type Files interface {
 	WriteFrom(path string, offset int64) (io.WriteCloser, error)
 	Rename(oldPath, newPath string) error
 	Remove(path string) error
+	MkdirAll(path string, mode fs.FileMode) error
 }
 
 // Summary is what is left to compress in a course, from the cache alone; Unchecked videos are not read yet.
@@ -53,6 +54,8 @@ type Summary struct {
 	Videos    int
 	Pending   int
 	Unchecked int
+	// Staged videos have an encode waiting to be merged.
+	Staged int
 }
 
 // Skip remembers a video whose H.265 encode was not worth keeping, until the file changes size.
@@ -80,6 +83,8 @@ type Plan struct {
 	// OtherCodec counts videos in neither H.264 nor H.265, left alone rather than re-encoded from another lossy format.
 	OtherCodec int
 	NotWorthIt int
+	// Staged counts videos whose encode waits to be merged.
+	Staged int
 	// Unreadable counts videos ffprobe cannot read, such as a download left unfinished.
 	Unreadable int
 	// ShareAfter is how much of the size earlier encodes kept; zero until one is recorded.
@@ -111,10 +116,12 @@ type Outcome struct {
 }
 
 type Run struct {
-	CourseID    string
-	State       State
-	Total       int
-	Finished    int
+	CourseID string
+	State    State
+	Total    int
+	Finished int
+	// Staged counts the finished videos whose encode waits to be merged.
+	Staged      int
 	Current     *Current
 	BytesBefore int64
 	BytesAfter  int64

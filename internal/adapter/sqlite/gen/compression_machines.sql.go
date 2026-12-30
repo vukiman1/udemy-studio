@@ -37,7 +37,7 @@ func (q *Queries) DeleteCompressionMachine(ctx context.Context, id string) error
 }
 
 const findCompressionMachine = `-- name: FindCompressionMachine :one
-SELECT id, name, token_sha256, last_seen_at FROM compression_machines WHERE id = ?
+SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compression_machines WHERE id = ?
 `
 
 func (q *Queries) FindCompressionMachine(ctx context.Context, id string) (CompressionMachine, error) {
@@ -48,12 +48,13 @@ func (q *Queries) FindCompressionMachine(ctx context.Context, id string) (Compre
 		&i.Name,
 		&i.TokenSha256,
 		&i.LastSeenAt,
+		&i.MergesAutomatically,
 	)
 	return i, err
 }
 
 const findCompressionMachineByName = `-- name: FindCompressionMachineByName :one
-SELECT id, name, token_sha256, last_seen_at FROM compression_machines WHERE name = ?
+SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compression_machines WHERE name = ?
 `
 
 func (q *Queries) FindCompressionMachineByName(ctx context.Context, name string) (CompressionMachine, error) {
@@ -64,12 +65,13 @@ func (q *Queries) FindCompressionMachineByName(ctx context.Context, name string)
 		&i.Name,
 		&i.TokenSha256,
 		&i.LastSeenAt,
+		&i.MergesAutomatically,
 	)
 	return i, err
 }
 
 const findCompressionMachineByToken = `-- name: FindCompressionMachineByToken :one
-SELECT id, name, token_sha256, last_seen_at FROM compression_machines WHERE token_sha256 = ?
+SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compression_machines WHERE token_sha256 = ?
 `
 
 func (q *Queries) FindCompressionMachineByToken(ctx context.Context, tokenSha256 sql.NullString) (CompressionMachine, error) {
@@ -80,12 +82,13 @@ func (q *Queries) FindCompressionMachineByToken(ctx context.Context, tokenSha256
 		&i.Name,
 		&i.TokenSha256,
 		&i.LastSeenAt,
+		&i.MergesAutomatically,
 	)
 	return i, err
 }
 
 const listCompressionMachines = `-- name: ListCompressionMachines :many
-SELECT id, name, token_sha256, last_seen_at FROM compression_machines ORDER BY name
+SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compression_machines ORDER BY name
 `
 
 func (q *Queries) ListCompressionMachines(ctx context.Context) ([]CompressionMachine, error) {
@@ -102,6 +105,7 @@ func (q *Queries) ListCompressionMachines(ctx context.Context) ([]CompressionMac
 			&i.Name,
 			&i.TokenSha256,
 			&i.LastSeenAt,
+			&i.MergesAutomatically,
 		); err != nil {
 			return nil, err
 		}
@@ -128,6 +132,23 @@ type SeeCompressionMachineParams struct {
 func (q *Queries) SeeCompressionMachine(ctx context.Context, arg SeeCompressionMachineParams) error {
 	_, err := q.db.ExecContext(ctx, seeCompressionMachine, arg.LastSeenAt, arg.Name)
 	return err
+}
+
+const setCompressionMachineMerging = `-- name: SetCompressionMachineMerging :execrows
+UPDATE compression_machines SET merges_automatically = ?1 WHERE id = ?2
+`
+
+type SetCompressionMachineMergingParams struct {
+	MergesAutomatically int64
+	ID                  string
+}
+
+func (q *Queries) SetCompressionMachineMerging(ctx context.Context, arg SetCompressionMachineMergingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setCompressionMachineMerging, arg.MergesAutomatically, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setCompressionMachineToken = `-- name: SetCompressionMachineToken :execrows

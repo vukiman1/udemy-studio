@@ -79,7 +79,7 @@ export function compressionStatus(tools: CourseTools['compression']): ToolStatus
       label: COMPRESS_LABEL,
       detail: 'ffmpeg not installed',
     }
-  const { run, pending, unchecked, videos } = tools
+  const { run, pending, unchecked, staged, videos } = tools
   if (run !== undefined && isCompressing(run)) {
     const current = run.current
     const currentShare =
@@ -99,6 +99,13 @@ export function compressionStatus(tools: CourseTools['compression']): ToolStatus
       progress: NOTHING_RUNNING,
       label: `Checking ${String(videos - unchecked)}/${String(videos)}`,
       detail: `Checking videos (${String(videos - unchecked)}/${String(videos)})`,
+    }
+  if (pending === 0 && staged > 0)
+    return {
+      state: ToolState.Idle,
+      progress: NOTHING_RUNNING,
+      label: `Merge ${String(staged)}`,
+      detail: `${String(staged)} compressed videos waiting to merge`,
     }
   if (pending === 0)
     return {
