@@ -48,6 +48,7 @@ func newCompression(options CompressionOptions, libraryDir string, media *os.Roo
 		Comparer:        tools,
 		Machines:        sqlite.NewCompressionMachineStore(database),
 		Staged:          sqlite.NewCompressionStagedStore(database),
+		Events:          sqlite.NewCompressionEventStore(database),
 		EncodeArguments: ffmpeg.EncodeArguments(),
 		Logger:          logger,
 

@@ -109,3 +109,22 @@ func (server apiServer) DeleteCompressionSharedToken(ctx context.Context, _ gen.
 	}
 	return gen.DeleteCompressionSharedToken204Response{}, nil
 }
+
+func (server apiServer) ListCompressionMachineEvents(ctx context.Context, request gen.ListCompressionMachineEventsRequestObject) (gen.ListCompressionMachineEventsResponseObject, error) {
+	if server.deps.Compression == nil {
+		return gen.ListCompressionMachineEvents503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
+	}
+	listed, err := server.deps.Compression.MachineEvents(ctx, request.Params.Machine)
+	if err != nil {
+		return nil, err
+	}
+	events := make([]gen.CompressionMachineEvent, len(listed))
+	for position, event := range listed {
+		events[position] = gen.CompressionMachineEvent{
+			At: event.At, Kind: gen.CompressionMachineEventKind(event.Kind), Videos: event.Videos,
+			BytesBefore: event.BytesBefore, BytesAfter: event.BytesAfter,
+			LectureTitle: optional(event.LectureTitle), Reason: optional(event.Reason),
+		}
+	}
+	return gen.ListCompressionMachineEvents200JSONResponse{Events: events}, nil
+}

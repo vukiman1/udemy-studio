@@ -1055,6 +1055,27 @@ paths:
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
+  /api/compression/events:
+    get:
+      operationId: listCompressionMachineEvents
+      summary: What a helping machine did, newest first
+      parameters:
+        - name: machine
+          in: query
+          required: true
+          description: The machine's name, so the history of a removed machine can still be read
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The latest events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionMachineEvents"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
   /api/compression/staged:
     get:
       operationId: listStagedCompressions
@@ -2196,6 +2217,40 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CompressionStagedVideo"
+
+    CompressionMachineEvents:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompressionMachineEvent"
+
+    CompressionMachineEvent:
+      type: object
+      required: [at, kind, videos, bytesBefore, bytesAfter]
+      properties:
+        at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+          enum: [connected, disconnected, compressed, skipped, failed, merged, discarded]
+        lectureTitle:
+          type: string
+          description: Absent when the event is about no video or several
+        videos:
+          type: integer
+        bytesBefore:
+          type: integer
+          format: int64
+        bytesAfter:
+          type: integer
+          format: int64
+        reason:
+          type: string
+          description: Why a video was skipped or failed
 
     CompressionStagedVideo:
       type: object

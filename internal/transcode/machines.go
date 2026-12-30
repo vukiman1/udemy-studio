@@ -275,7 +275,11 @@ func (service *Service) machineNamed(ctx context.Context, name string) (Machine,
 
 // sawMachine notes that a machine is there; failing to only makes it look offline.
 func (service *Service) sawMachine(ctx context.Context, name string) {
-	if err := service.deps.Machines.See(ctx, name, service.now()); err != nil {
+	now := service.now()
+	if machine, found, err := service.deps.Machines.FindByName(ctx, name); err == nil && found {
+		service.recordConnection(ctx, machine, now)
+	}
+	if err := service.deps.Machines.See(ctx, name, now); err != nil {
 		service.deps.Logger.Warn("could not note that a machine is online", "machine", name, "err", err)
 	}
 }

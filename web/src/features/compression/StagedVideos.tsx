@@ -25,6 +25,7 @@ export function StagedVideos({ videos }: StagedVideosProps): ReactElement | null
     Promise.all(
       [
         QUERY_KEYS.compressionStaged,
+        QUERY_KEYS.compressionEvents,
         QUERY_KEYS.compressionMachines,
         QUERY_KEYS.compressionPlans,
         QUERY_KEYS.courseTools,

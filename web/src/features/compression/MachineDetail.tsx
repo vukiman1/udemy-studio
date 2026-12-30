@@ -19,6 +19,7 @@ import { StatusBadge, StatusTone } from '../../ui/StatusBadge'
 import { ConfirmBox } from './ConfirmBox'
 import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
+import { MachineHistory } from './MachineHistory'
 import { MachineMenu } from './MachineMenu'
 import { activeVideo } from './machine-progress'
 import type { OpenMachine } from './Machines'
@@ -134,6 +135,7 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
         {staged.isError && <ErrorText message={staged.error.message} />}
         <StagedVideos videos={waiting} />
         {machine !== undefined && <MergeAutomatically machine={machine} />}
+        <MachineHistory machine={open.name} />
       </DialogBody>
     </>
   )

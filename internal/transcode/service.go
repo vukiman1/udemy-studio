@@ -33,6 +33,8 @@ type Deps struct {
 	Machines MachineStore
 	// Staged keeps the encodes waiting to be merged.
 	Staged StagedStore
+	// Events is the history of the machines helping.
+	Events EventStore
 	// EncodeArguments are the ffmpeg output options a helping machine encodes with, the same as this server's.
 	EncodeArguments []string
 	Logger          *slog.Logger

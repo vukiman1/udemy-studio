@@ -805,6 +805,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compression/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a helping machine did, newest first */
+        get: operations["listCompressionMachineEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compression/staged": {
         parameters: {
             query?: never;
@@ -1486,6 +1503,24 @@ export interface components {
         };
         CompressionStagedVideos: {
             videos: components["schemas"]["CompressionStagedVideo"][];
+        };
+        CompressionMachineEvents: {
+            events: components["schemas"]["CompressionMachineEvent"][];
+        };
+        CompressionMachineEvent: {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "connected" | "disconnected" | "compressed" | "skipped" | "failed" | "merged" | "discarded";
+            /** @description Absent when the event is about no video or several */
+            lectureTitle?: string;
+            videos: number;
+            /** Format: int64 */
+            bytesBefore: number;
+            /** Format: int64 */
+            bytesAfter: number;
+            /** @description Why a video was skipped or failed */
+            reason?: string;
         };
         CompressionStagedVideo: {
             id: string;
@@ -3653,6 +3688,30 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    listCompressionMachineEvents: {
+        parameters: {
+            query: {
+                /** @description The machine's name, so the history of a removed machine can still be read */
+                machine: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionMachineEvents"];
+                };
+            };
             503: components["responses"]["CompressionUnavailable"];
         };
     };
