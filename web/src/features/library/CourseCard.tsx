@@ -87,7 +87,7 @@ export function CourseCard({
           />
           <span className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
             {course.completedLectures} / {course.playableLectures} lectures ·{' '}
-            {formatBytes(course.sizeBytes)}
+            {formatBytes(course.sizeBytes)} on this machine
             {publish?.isPublished === true && (
               <span className={BADGE}>
                 <Cloud className="size-3.5" aria-hidden="true" />
@@ -176,7 +176,8 @@ export function CourseCard({
   )
 }
 
-function archiveBadge({ archivedChapters, totalChapters }: ArchivedCourse): string {
-  if (archivedChapters === totalChapters) return 'Drive'
-  return `Drive ${String(archivedChapters)}/${String(totalChapters)}`
+function archiveBadge({ archivedChapters, totalChapters, sizeBytes }: ArchivedCourse): string {
+  const size = formatBytes(sizeBytes)
+  if (archivedChapters === totalChapters) return `Drive · ${size}`
+  return `Drive ${String(archivedChapters)}/${String(totalChapters)} · ${size}`
 }
