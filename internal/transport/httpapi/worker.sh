@@ -25,8 +25,8 @@ usage() {
 	cat <<'USAGE'
 Usage: worker.sh --token TOKEN [options]
 
-  --token TOKEN      the worker token made on the Compression page (or env UDEMY_STUDIO_WORKER_TOKEN)
-  --name NAME        how this machine shows on the server (default: its host name)
+  --token TOKEN      this machine's token, made under Machines in the app (or env UDEMY_STUDIO_WORKER_TOKEN)
+  --name NAME        the name shown here (default: its host name)
   --server URL       the server to help (default: the one the script came from)
   --max-videos N     claim at most N videos at a time (the server caps a claim at 15 videos and 2 GB)
   --once             stop when there is nothing left instead of asking again every minute
@@ -118,7 +118,7 @@ parse_arguments() {
 		esac
 		shift
 	done
-	[ -n "$TOKEN" ] || fail "pass the worker token: --token <TOKEN>"
+	[ -n "$TOKEN" ] || fail "pass this machine's token: --token <TOKEN>"
 	case $MAX_VIDEOS in '' | *[!0-9]*) MAX_VIDEOS="" ;; esac
 	if [ -z "$NAME" ]; then
 		NAME=$(scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null || echo worker)
@@ -201,7 +201,7 @@ heartbeat_loop() {
 		if [ -s "$CLAIM_DIR/state" ]; then body="{\"videos\":[$(cat "$CLAIM_DIR/state")]}"; fi
 		status=$(api POST "/api/compression/claims/$CLAIM_ID/heartbeat" "$CLAIM_DIR/heartbeat.json" \
 			-H 'Content-Type: application/json' -d "$body")
-		if [ "$status" = 409 ]; then
+		if [ "$status" = 409 ] || [ "$status" = 401 ]; then
 			: >"$CLAIM_DIR/gone"
 			return
 		fi
@@ -353,7 +353,11 @@ upload() {
 		*)
 			log "  ✗ the server answered $status: $(problem_detail "$result")"
 			ui_video "$1" failed "the server answered $status"
-			if [ "$status" = 409 ]; then return 1; fi
+			case $status in
+			# The machine may come back with a new token and get this video again.
+			401) : >"$CLAIM_DIR/gone" && return 1 ;;
+			409) return 1 ;;
+			esac
 			rm -f "$target"
 			return 0
 			;;
@@ -416,7 +420,7 @@ work_on_claim() {
 		wait "$DOWNLOAD_PID"
 		local downloaded=$?
 		if claim_gone; then
-			log "the server took the claim back (its lease expired); asking for new work"
+			log "the server took these videos back; asking for new work"
 			break
 		fi
 		# The next video downloads while this one encodes, so the CPU never waits on the network.
@@ -755,7 +759,7 @@ work() {
 			log "nothing to compress; asking again in $IDLE_SECONDS s"
 			idle
 			;;
-		401) fail "the server refused the token: $(problem_detail "$response"). Make a new one on the Compression page." ;;
+		401) fail "the server refused this machine: $(problem_detail "$response"). Open it under Machines in the app and make a new token." ;;
 		302 | 403) fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/claims through" ;;
 		404) fail "the server does not take help: $(problem_detail "$response")" ;;
 		000)

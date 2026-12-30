@@ -78,6 +78,46 @@ func (q *Queries) FindCompressionLease(ctx context.Context, videoPath string) (C
 	return i, err
 }
 
+const listCompressionClaim = `-- name: ListCompressionClaim :many
+SELECT video_path, claim_id, worker_name, source_size, source_mtime, expires_at
+FROM compression_leases WHERE claim_id = ?1 AND expires_at > ?2 ORDER BY video_path
+`
+
+type ListCompressionClaimParams struct {
+	ClaimID string
+	Now     int64
+}
+
+func (q *Queries) ListCompressionClaim(ctx context.Context, arg ListCompressionClaimParams) ([]CompressionLease, error) {
+	rows, err := q.db.QueryContext(ctx, listCompressionClaim, arg.ClaimID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CompressionLease{}
+	for rows.Next() {
+		var i CompressionLease
+		if err := rows.Scan(
+			&i.VideoPath,
+			&i.ClaimID,
+			&i.WorkerName,
+			&i.SourceSize,
+			&i.SourceMtime,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseCompressionClaim = `-- name: ReleaseCompressionClaim :exec
 DELETE FROM compression_leases WHERE claim_id = ?
 `
@@ -98,6 +138,15 @@ type ReleaseCompressionLeaseParams struct {
 
 func (q *Queries) ReleaseCompressionLease(ctx context.Context, arg ReleaseCompressionLeaseParams) error {
 	_, err := q.db.ExecContext(ctx, releaseCompressionLease, arg.VideoPath, arg.ClaimID)
+	return err
+}
+
+const releaseCompressionWorker = `-- name: ReleaseCompressionWorker :exec
+DELETE FROM compression_leases WHERE worker_name = ?
+`
+
+func (q *Queries) ReleaseCompressionWorker(ctx context.Context, workerName string) error {
+	_, err := q.db.ExecContext(ctx, releaseCompressionWorker, workerName)
 	return err
 }
 

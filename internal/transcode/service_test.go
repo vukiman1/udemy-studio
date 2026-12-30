@@ -260,6 +260,39 @@ func (leases *fakeLeases) ReleaseClaim(_ context.Context, claimID string) error 
 	return nil
 }
 
+func (leases *fakeLeases) ReleaseWorker(_ context.Context, worker string) error {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	maps.DeleteFunc(leases.held, func(_ string, lease Lease) bool { return lease.Worker == worker })
+	return nil
+}
+
+func (leases *fakeLeases) ListClaim(_ context.Context, claimID string, now time.Time) ([]Lease, error) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	var claimed []Lease
+	for _, lease := range leases.held {
+		if lease.ClaimID == claimID && lease.ExpiresAt.After(now) {
+			claimed = append(claimed, lease)
+		}
+	}
+	return claimed, nil
+}
+
+func (leases *fakeLeases) TotalsByWorker(context.Context) (map[string]WorkerTotals, error) {
+	leases.mutex.Lock()
+	defer leases.mutex.Unlock()
+	totals := map[string]WorkerTotals{}
+	for _, entry := range leases.history {
+		total := totals[entry.Worker]
+		total.Videos++
+		total.BytesBefore += entry.BytesBefore
+		total.BytesAfter += entry.BytesAfter
+		totals[entry.Worker] = total
+	}
+	return totals, nil
+}
+
 func (leases *fakeLeases) Record(_ context.Context, entry HistoryEntry) error {
 	leases.mutex.Lock()
 	defer leases.mutex.Unlock()
@@ -307,25 +340,6 @@ func newFakeVideos() *fakeVideos {
 	}
 }
 
-// fakeTokens keeps the worker token's hash in memory.
-type fakeTokens struct {
-	mutex sync.Mutex
-	hash  string
-}
-
-func (tokens *fakeTokens) WorkerTokenHash(context.Context) (string, bool, error) {
-	tokens.mutex.Lock()
-	defer tokens.mutex.Unlock()
-	return tokens.hash, tokens.hash != "", nil
-}
-
-func (tokens *fakeTokens) SaveWorkerTokenHash(_ context.Context, hash string) error {
-	tokens.mutex.Lock()
-	defer tokens.mutex.Unlock()
-	tokens.hash = hash
-	return nil
-}
-
 func startService(t *testing.T, videos *fakeVideos, extraVideos ...string) (*Service, string) {
 	t.Helper()
 	return startServiceWithLeases(t, videos, newFakeLeases(), extraVideos...)
@@ -350,7 +364,7 @@ func runService(t *testing.T, videos *fakeVideos, leases *fakeLeases, queue *fak
 	}
 	service = NewService(Deps{
 		Catalog: catalog, Prober: videos, Encoder: videos, Files: videos, Skips: videos, Savings: fakeSavings{videos},
-		Leases: leases, History: leases, Comparer: videos, Tokens: &fakeTokens{}, EncodeArguments: []string{"-c:v", "libx265"},
+		Leases: leases, History: leases, Comparer: videos, Machines: newFakeMachines(), EncodeArguments: []string{"-c:v", "libx265"},
 		Queue: queue, Logger: slog.New(slog.DiscardHandler),
 	})
 	service.renewEvery = waitStep

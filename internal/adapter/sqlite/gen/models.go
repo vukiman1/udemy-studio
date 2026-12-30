@@ -32,6 +32,13 @@ type CompressionLease struct {
 	ExpiresAt   int64
 }
 
+type CompressionMachine struct {
+	ID          string
+	Name        string
+	TokenSha256 sql.NullString
+	LastSeenAt  sql.NullInt64
+}
+
 type CompressionQueue struct {
 	Position int64
 	CourseID string

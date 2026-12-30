@@ -25,9 +25,9 @@ type Deps struct {
 	History HistoryStore
 	// Queue remembers unfinished runs across restarts; nil forgets them.
 	Queue QueueStore
-	// Comparer and Tokens serve the machines that help with encoding.
+	// Comparer and Machines serve the machines that help with encoding.
 	Comparer Comparer
-	Tokens   TokenStore
+	Machines MachineStore
 	// EncodeArguments are the ffmpeg output options a helping machine encodes with, the same as this server's.
 	EncodeArguments []string
 	Logger          *slog.Logger
@@ -55,8 +55,8 @@ type Service struct {
 	// other machines checks for leases they let expire; tests shorten both.
 	renewEvery time.Duration
 	retryEvery time.Duration
-	// workers are the machines that asked for work, by name.
-	workers map[string]*workerEntry
+	// claims are what each machine works on, by the machine's name.
+	claims map[string]*machineClaim
 	// uploads are the encodes machines are sending, or sent and may ask about again.
 	uploads map[uploadKey]*remoteUpload
 }
@@ -80,7 +80,7 @@ func NewService(deps Deps) *Service {
 	return &Service{
 		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
 		cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), remoteDone: make(chan struct{}, 1),
-		renewEvery: leaseRenewal, retryEvery: leaseRetry, workers: map[string]*workerEntry{},
+		renewEvery: leaseRenewal, retryEvery: leaseRetry, claims: map[string]*machineClaim{},
 		uploads: map[uploadKey]*remoteUpload{},
 	}
 }
