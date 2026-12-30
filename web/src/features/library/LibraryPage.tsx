@@ -1,9 +1,10 @@
 import { Book, Download, WifiOff } from 'lucide-react'
-import { useState, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { refreshArchive } from '../../api/archive-queries'
 import { useCourseTools } from '../../api/library-tools-queries'
 import { ApiRequestError, useCourses } from '../../api/queries'
 import { refreshLibrary, useIsCloudCopy, useIsLibraryCopy } from '../../api/server-queries'
+import { DialogName, useOpenDialog } from '../../app/open-dialog'
 import { DOWNLOADS_PATH } from '../../app/paths'
 import { StaleDataNotice } from '../../app/StaleDataNotice'
 import { Button, ButtonVariant } from '../../ui/Button'
@@ -19,11 +20,6 @@ import { useCoursePublishing } from './use-course-publishing'
 
 const SKELETON_ROWS = ['first', 'second', 'third'] as const
 
-interface OpenArchive {
-  readonly courseId: string
-  readonly title: string
-}
-
 export function LibraryPage(): ReactElement {
   const courses = useCourses()
   const isLibraryCopy = useIsLibraryCopy()
@@ -31,7 +27,12 @@ export function LibraryPage(): ReactElement {
   const tools = useCourseTools(isLibraryCopy)
   const publishing = useCoursePublishing(isLibraryCopy)
   const archiving = useCourseArchiving(isLibraryCopy)
-  const [openArchive, setOpenArchive] = useState<OpenArchive | undefined>(undefined)
+  const dialog = useOpenDialog()
+  const driveCourseId = dialog.name === DialogName.Drive ? dialog.id : undefined
+  const drive = driveCourseId === undefined ? undefined : archiving.of(driveCourseId)
+  // A course may be here, on Drive or both, and moves between them while the dialog is open.
+  const driveTitle =
+    drive?.archived?.title ?? courses.data?.find((course) => course.id === driveCourseId)?.title
 
   return (
     <main className="grid gap-7 px-5 py-8 md:px-10 md:py-10">
@@ -81,7 +82,7 @@ export function LibraryPage(): ReactElement {
                     publish={publishing.of(course.id)}
                     archive={archiving.of(course.id)}
                     onOpenArchive={() => {
-                      setOpenArchive({ courseId: course.id, title: course.title })
+                      dialog.open(DialogName.Drive, course.id)
                     }}
                   />
                 </li>
@@ -100,17 +101,17 @@ export function LibraryPage(): ReactElement {
         <OnDriveSection
           courses={archiving.onlyOnDrive}
           runOf={(courseId) => archiving.of(courseId)?.run}
-          onOpen={setOpenArchive}
+          onOpen={(course) => {
+            dialog.open(DialogName.Drive, course.courseId)
+          }}
         />
       )}
-      {openArchive !== undefined && archiving.isSignedIn && (
+      {driveCourseId !== undefined && drive !== undefined && driveTitle !== undefined && (
         <ArchiveDialog
-          courseId={openArchive.courseId}
-          title={openArchive.title}
-          run={archiving.of(openArchive.courseId)?.run}
-          onClose={() => {
-            setOpenArchive(undefined)
-          }}
+          courseId={driveCourseId}
+          title={driveTitle}
+          run={drive.run}
+          onClose={dialog.close}
         />
       )}
     </main>

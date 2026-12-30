@@ -11,6 +11,7 @@ import {
 import { QUERY_KEYS } from '../../api/queries'
 import type { ArchiveDirection, ArchivePlan, ArchiveRemoval, ArchiveRun } from '../../api/types'
 import { Dialog, DialogBody, DialogFooter } from '../../app/Dialog'
+import { useDialogView } from '../../app/open-dialog'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
 import { TransferProgress } from '../../app/TransferProgress'
 import { TransferResult } from '../../app/TransferResult'
@@ -196,12 +197,14 @@ function TransferForm({
   onDismiss,
   children,
 }: TransferFormProps): ReactElement {
-  const [mode, setMode] = useState(() => initialMode(plan, lastDirection))
+  const [firstMode] = useState(() => initialMode(plan, lastDirection))
+  const [view, setView] = useDialogView()
   const modes = availableModes(plan)
+  const mode = modes.find((available) => available === view) ?? firstMode
   const header = (
     <>
       {children}
-      {modes.length > 1 && <ArchiveModeSwitch modes={modes} mode={mode} onChange={setMode} />}
+      {modes.length > 1 && <ArchiveModeSwitch modes={modes} mode={mode} onChange={setView} />}
     </>
   )
   if (mode === ArchiveMode.Remove)
@@ -209,7 +212,10 @@ function TransferForm({
       <RemoveChaptersForm
         plan={plan}
         isRemoving={isRemoving}
-        onRemove={onRemove}
+        onRemove={(chapters) => {
+          setView(undefined)
+          onRemove(chapters)
+        }}
         onDismiss={onDismiss}
       >
         {header}
@@ -222,6 +228,7 @@ function TransferForm({
       plan={plan}
       isStarting={isStarting || isRemoving}
       onStart={(chapters) => {
+        setView(undefined)
         onStart({ direction: isSending ? 'upload' : 'download', chapters })
       }}
       onDismiss={onDismiss}

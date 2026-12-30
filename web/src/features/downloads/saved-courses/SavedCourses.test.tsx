@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { Job } from '../../../api/types'
 import { upsertJob } from '../job-list'
+import { OpenJobDetail } from '../job-detail/OpenJobDetail'
 import { SavedCourses } from './SavedCourses'
 
 const COURSE_URL = 'https://acme.udemy.com/course/spring/'
@@ -38,7 +40,7 @@ const DETAIL = {
   ],
 }
 
-function renderCourses(onJobPosted: () => Response): QueryClient {
+function renderCourses(onJobPosted: () => Response, address = '/'): QueryClient {
   vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
     const request = input as Request
     const { pathname } = new URL(request.url)
@@ -55,7 +57,10 @@ function renderCourses(onJobPosted: () => Response): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <SavedCourses />
+      <MemoryRouter initialEntries={[address]}>
+        <SavedCourses />
+        <OpenJobDetail />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return client
@@ -81,6 +86,14 @@ describe('SavedCourses', () => {
       expect(screen.getAllByText('Queued')).toHaveLength(2)
     })
     expect(within(screen.getByRole('dialog')).getByText('Queued')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['job', 'stopped'],
+    ['download', '1'],
+  ])('opens the %s dialog again after a reload', async (name, id) => {
+    renderCourses(() => Response.json(QUEUED), `/?dialog=${name}&id=${id}`)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
   it('keeps a resumed job failed when its failure arrives before the response', async () => {
