@@ -13,8 +13,11 @@ SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compressi
 -- name: FindCompressionMachineByToken :one
 SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compression_machines WHERE token_sha256 = ?;
 
--- name: SetCompressionMachineToken :execrows
-UPDATE compression_machines SET token_sha256 = sqlc.arg(token_sha256) WHERE id = sqlc.arg(id);
+-- name: StartCompressionMachineSession :execrows
+UPDATE compression_machines SET token_sha256 = sqlc.arg(token_sha256), last_seen_at = sqlc.arg(last_seen_at) WHERE id = sqlc.arg(id);
+
+-- name: EndCompressionMachineSession :exec
+UPDATE compression_machines SET token_sha256 = NULL WHERE token_sha256 = sqlc.arg(token_sha256);
 
 -- name: SetCompressionMachineMerging :execrows
 UPDATE compression_machines SET merges_automatically = sqlc.arg(merges_automatically) WHERE id = sqlc.arg(id);

@@ -11,10 +11,7 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/transcode"
 )
 
-// Before machines had tokens of their own, one shared token let them all in; it works until it is turned off.
-// Tokens are stored only as their SHA-256, so a copy of the database does not let a machine in.
-const sharedWorkerTokenKey = "compression_worker_token_sha256"
-
+// CompressionMachineStore keeps tokens only as their SHA-256, so a copy of the database does not let a machine in.
 type CompressionMachineStore struct {
 	queries *gen.Queries
 }
@@ -55,12 +52,21 @@ func (store *CompressionMachineStore) FindByToken(ctx context.Context, hash stri
 	return foundMachine(store.queries.FindCompressionMachineByToken(ctx, sql.NullString{String: hash, Valid: true}))
 }
 
-func (store *CompressionMachineStore) SetToken(ctx context.Context, id, hash string) (bool, error) {
-	changed, err := store.queries.SetCompressionMachineToken(ctx, gen.SetCompressionMachineTokenParams{ID: id, TokenSha256: sql.NullString{String: hash, Valid: true}})
+func (store *CompressionMachineStore) StartSession(ctx context.Context, id, hash string, at time.Time) (bool, error) {
+	changed, err := store.queries.StartCompressionMachineSession(ctx, gen.StartCompressionMachineSessionParams{
+		ID: id, TokenSha256: sql.NullString{String: hash, Valid: true}, LastSeenAt: sql.NullInt64{Int64: at.UnixMilli(), Valid: true},
+	})
 	if err != nil {
-		return false, fmt.Errorf("save the token of compression machine %s: %w", id, err)
+		return false, fmt.Errorf("start the session of compression machine %s: %w", id, err)
 	}
 	return changed > 0, nil
+}
+
+func (store *CompressionMachineStore) EndSession(ctx context.Context, hash string) error {
+	if err := store.queries.EndCompressionMachineSession(ctx, sql.NullString{String: hash, Valid: true}); err != nil {
+		return fmt.Errorf("end the session of a compression machine: %w", err)
+	}
+	return nil
 }
 
 func (store *CompressionMachineStore) SetMerging(ctx context.Context, id string, isAutomatic bool) (bool, error) {
@@ -90,24 +96,6 @@ func (store *CompressionMachineStore) Delete(ctx context.Context, id string) err
 	return nil
 }
 
-func (store *CompressionMachineStore) SharedTokenHash(ctx context.Context) (string, bool, error) {
-	value, err := store.queries.GetSetting(ctx, sharedWorkerTokenKey)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("read setting %s: %w", sharedWorkerTokenKey, err)
-	}
-	return value, true, nil
-}
-
-func (store *CompressionMachineStore) DeleteSharedToken(ctx context.Context) error {
-	if err := store.queries.DeleteSetting(ctx, sharedWorkerTokenKey); err != nil {
-		return fmt.Errorf("delete setting %s: %w", sharedWorkerTokenKey, err)
-	}
-	return nil
-}
-
 func foundMachine(row gen.CompressionMachine, err error) (transcode.Machine, bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return transcode.Machine{}, false, nil
@@ -119,7 +107,7 @@ func foundMachine(row gen.CompressionMachine, err error) (transcode.Machine, boo
 }
 
 func machineFromRow(row gen.CompressionMachine) transcode.Machine {
-	machine := transcode.Machine{ID: row.ID, Name: row.Name, HasToken: row.TokenSha256.Valid, MergesAutomatically: row.MergesAutomatically != 0}
+	machine := transcode.Machine{ID: row.ID, Name: row.Name, HasSession: row.TokenSha256.Valid, MergesAutomatically: row.MergesAutomatically != 0}
 	if row.LastSeenAt.Valid {
 		machine.LastSeen = time.UnixMilli(row.LastSeenAt.Int64)
 	}

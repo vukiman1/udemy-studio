@@ -22,6 +22,10 @@ func badRequest(err error) gen.BadRequestApplicationProblemPlusJSONResponse {
 	return gen.BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))
 }
 
+func unauthorized(err error) gen.UnauthorizedApplicationProblemPlusJSONResponse {
+	return gen.UnauthorizedApplicationProblemPlusJSONResponse(problem(http.StatusUnauthorized, err.Error()))
+}
+
 func notFound(detail string) gen.NotFoundApplicationProblemPlusJSONResponse {
 	return gen.NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, detail))
 }

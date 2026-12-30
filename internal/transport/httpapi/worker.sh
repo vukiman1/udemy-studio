@@ -3,6 +3,8 @@
 #
 #   curl -fsS __SERVER_URL__/api/compression/worker.sh | bash -s -- --token <TOKEN>
 #
+# The token only asks to be let in. Once approved in the app, this run gets a token of its own, which ends with it.
+#
 # It claims one chapter at a time from the end of the server's compression queue, downloads each video,
 # encodes it with the server's own ffmpeg options and sends it back. The server checks every encode before it
 # replaces the original, so nothing here can damage the library. Ctrl+C gives unfinished videos back.
@@ -14,6 +16,7 @@ set -uo pipefail
 SERVER_URL='__SERVER_URL__'
 DOCKER_IMAGE='__DOCKER_IMAGE__'
 IDLE_SECONDS=60
+APPROVAL_SECONDS=3
 DOWNLOAD_ATTEMPTS=5
 UPLOAD_ATTEMPTS=5
 # Asked every 10 s, a server that is away for as long as a lease lasts still gets the encode.
@@ -27,8 +30,7 @@ usage() {
 	cat <<'USAGE'
 Usage: worker.sh --token TOKEN [options]
 
-  --token TOKEN      this machine's token, made under Machines in the app (or env UDEMY_STUDIO_WORKER_TOKEN)
-  --name NAME        the name shown here (default: its host name)
+  --token TOKEN      the token of the command made under Machines in the app; it works once (or env UDEMY_STUDIO_WORKER_TOKEN)
   --server URL       the server to help (default: the one the script came from)
   --max-videos N     claim at most N videos at a time (the server caps a claim at 15 videos and 2 GB)
   --once             stop when there is nothing left instead of asking again every minute
@@ -100,6 +102,7 @@ api() {
 parse_arguments() {
 	TOKEN=${UDEMY_STUDIO_WORKER_TOKEN:-}
 	NAME=""
+	SESSION_OPEN=0
 	MAX_VIDEOS=""
 	ONCE=0
 	USE_DOCKER=0
@@ -108,7 +111,6 @@ parse_arguments() {
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--token) TOKEN=${2:-} && shift ;;
-		--name) NAME=${2:-} && shift ;;
 		--server) SERVER_URL=${2%/} && shift ;;
 		--max-videos) MAX_VIDEOS=${2:-} && shift ;;
 		--work-dir) WORK_DIR=${2:-} && shift ;;
@@ -120,13 +122,71 @@ parse_arguments() {
 		esac
 		shift
 	done
-	[ -n "$TOKEN" ] || fail "pass this machine's token: --token <TOKEN>"
+	[ -n "$TOKEN" ] || fail "copy the whole command from the app; it ends with --token <TOKEN>"
 	case $MAX_VIDEOS in '' | *[!0-9]*) MAX_VIDEOS="" ;; esac
-	if [ -z "$NAME" ]; then
-		NAME=$(scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null || echo worker)
-	fi
-	# The name goes into JSON unquoted by any tool, so it keeps only characters that need no escaping.
-	NAME=$(printf '%s' "$NAME" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-64)
+}
+
+# request_session uses the command's token up to ask to be let in. TOKEN is then that of this run.
+request_session() {
+	local response="$WORK_DIR/session-$$.json" status host os cores
+	host=$(scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null || echo unknown)
+	os=$(uname -s | tr '[:upper:]' '[:lower:]')
+	cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 0)
+	(umask 077 && : >"$response")
+	status=$(api POST /api/compression/session "$response" -H 'Content-Type: application/json' \
+		-d "{\"name\":$(json_quote "$host"),\"os\":\"$os\",\"cores\":$cores}")
+	case $status in
+	201) ;;
+	401) rm -f "$response" && fail "this command was already used or has expired; make a new one in the app" ;;
+	302 | 403) rm -f "$response" && fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/session through" ;;
+	000) rm -f "$response" && fail "cannot reach $SERVER_URL" ;;
+	*) fail "the server answered $status: $(problem_detail "$response")" ;;
+	esac
+	TOKEN=$(json_strings token "$response" | head -1)
+	NAME=$(json_strings machineName "$response" | head -1)
+	rm -f "$response"
+	[ -n "$TOKEN" ] || fail "could not read the server's answer"
+	SESSION_OPEN=1
+}
+
+wait_for_approval() {
+	local response="$WORK_DIR/session-$$.json" status state
+	log "waiting for approval in the app…"
+	while :; do
+		status=$(api GET /api/compression/session "$response" --max-time 20)
+		state=""
+		if [ "$status" = 200 ]; then state=$(json_strings state "$response" | head -1); fi
+		rm -f "$response"
+		case "$status $state" in
+		'200 approved')
+			log "approved"
+			return
+			;;
+		'200 rejected')
+			SESSION_OPEN=0
+			fail "rejected in the app"
+			;;
+		401*)
+			SESSION_OPEN=0
+			fail "the server no longer knows this request; make a new command in the app"
+			;;
+		esac
+		sleep "$APPROVAL_SECONDS"
+	done
+}
+
+end_session() {
+	rm -f "$WORK_DIR/session-$$.json"
+	if [ "$SESSION_OPEN" = 0 ]; then return; fi
+	SESSION_OPEN=0
+	api DELETE /api/compression/session /dev/null --max-time 15 >/dev/null
+}
+
+on_leave_while_waiting() {
+	trap '' INT TERM HUP
+	trap - EXIT
+	end_session
+	exit 130
 }
 
 check_server() {
@@ -233,20 +293,19 @@ keep_awake() {
 
 stop_background() {
 	local pid
-	for pid in "${ENCODE_PID:-}" "${DOWNLOAD_PID:-}" "${HEARTBEAT_PID:-}"; do
+	for pid in "${ENCODE_PID:-}" "${DOWNLOAD_PID:-}" "${HEARTBEAT_PID:-}" "${IDLE_PID:-}"; do
 		# A paused encode has to run again to notice it was told to stop.
 		if [ -n "$pid" ]; then kill "$pid" 2>/dev/null && kill -CONT "$pid" 2>/dev/null; fi
 	done
-	ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID=""
+	ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" IDLE_PID=""
 }
 
 on_exit() {
-	trap - INT TERM EXIT
+	trap '' INT TERM HUP
+	trap - EXIT
 	stop_background
-	if [ -n "${CLAIM_ID:-}" ]; then
-		api DELETE "/api/compression/claims/$CLAIM_ID" /dev/null >/dev/null
-		log "gave the unfinished videos back to the server"
-	fi
+	end_session
+	if [ -n "${CLAIM_ID:-}" ]; then log "gave the unfinished videos back to the server"; fi
 	if [ -n "${CLAIM_DIR:-}" ]; then rm -rf "$CLAIM_DIR"; fi
 	rm -f "$WORK_DIR/claim.json"
 }
@@ -423,7 +482,7 @@ upload() {
 			log "  ✗ the server answered $status: $(problem_detail "$result")"
 			ui_video "$1" failed "the server answered $status"
 			case $status in
-			# The machine may come back with a new token and get this video again.
+			# The machine may be let in again and get this video again.
 			401) : >"$CLAIM_DIR/gone" && return 1 ;;
 			409) return 1 ;;
 			esac
@@ -728,7 +787,7 @@ ui_quit() {
 
 ui_close() {
 	trap - INT TERM HUP EXIT WINCH
-	if kill -0 "$WORKER_PID" 2>/dev/null; then ui_quit; fi
+	if [ "$QUIT" = 0 ] && kill -0 "$WORKER_PID" 2>/dev/null; then ui_quit; fi
 	wait "$WORKER_PID"
 	WORKER_STATUS=$?
 	printf '%s' "$CURSOR_SHOW$SCREEN_LEAVE"
@@ -756,7 +815,9 @@ run_with_ui() {
 	work </dev/null >>"$UI_DIR/log" 2>&1 3<&- &
 	WORKER_PID=$!
 	trap ui_close EXIT
-	trap 'exit 130' INT TERM HUP
+	trap 'exit 130' INT TERM
+	# Bash 3.2 keeps text a closed terminal refused, and would add it to the output of every $(command).
+	trap 'exec >/dev/null 2>&1; exit 130' HUP
 	trap ui_measure WINCH
 	# Ctrl+C arrives as a key, so it cannot stop ffmpeg before the videos are given back.
 	stty -echo -icanon -isig min 0 time 3 <&3
@@ -788,25 +849,32 @@ main() {
 	remove_leftovers
 	check_server
 	choose_ffmpeg
+	trap on_leave_while_waiting INT TERM
+	trap 'exec >/dev/null 2>&1; on_leave_while_waiting' HUP
+	trap end_session EXIT
+	request_session
+	wait_for_approval
 	if ui_wanted; then run_with_ui; else work; fi
 }
 
 idle() {
 	ui_put idle_until $(($(date +%s) + IDLE_SECONDS))
 	ui_put activity idle
-	sleep "$IDLE_SECONDS"
+	sleep "$IDLE_SECONDS" &
+	IDLE_PID=$!
+	wait "$IDLE_PID"
+	IDLE_PID=""
 }
 
 # work claims and encodes until there is nothing left or it is stopped.
 work() {
 	CLAIM_ID="" CLAIM_DIR="" ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" COMPRESSED=0 BYTES_BEFORE=0 BYTES_AFTER=0
-	trap on_interrupt INT TERM HUP
+	trap on_interrupt INT TERM
+	trap 'exec >/dev/null 2>&1; on_interrupt' HUP
 	trap on_exit EXIT
 	keep_awake
-	local cores os response status body
-	os=$(uname -s | tr '[:upper:]' '[:lower:]')
-	cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 0)
-	body="{\"worker\":{\"name\":\"$NAME\",\"os\":\"$os\",\"cores\":$cores}${MAX_VIDEOS:+,\"maxVideos\":$MAX_VIDEOS}}"
+	local response status body
+	body="{${MAX_VIDEOS:+\"maxVideos\":$MAX_VIDEOS}}"
 	response="$WORK_DIR/claim.json"
 	log "helping $SERVER_URL as $NAME; Ctrl+C to stop"
 	while ! stop_requested; do
@@ -828,7 +896,10 @@ work() {
 			log "nothing to compress; asking again in $IDLE_SECONDS s"
 			idle
 			;;
-		401) fail "the server refused this machine: $(problem_detail "$response"). Open it under Machines in the app and make a new token." ;;
+		401)
+			SESSION_OPEN=0
+			fail "this machine's access has ended; make a new command in the app"
+			;;
 		302 | 403) fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/claims through" ;;
 		404) fail "the server does not take help: $(problem_detail "$response")" ;;
 		000)

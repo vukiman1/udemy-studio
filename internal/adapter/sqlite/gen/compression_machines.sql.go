@@ -36,6 +36,15 @@ func (q *Queries) DeleteCompressionMachine(ctx context.Context, id string) error
 	return err
 }
 
+const endCompressionMachineSession = `-- name: EndCompressionMachineSession :exec
+UPDATE compression_machines SET token_sha256 = NULL WHERE token_sha256 = ?1
+`
+
+func (q *Queries) EndCompressionMachineSession(ctx context.Context, tokenSha256 sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, endCompressionMachineSession, tokenSha256)
+	return err
+}
+
 const findCompressionMachine = `-- name: FindCompressionMachine :one
 SELECT id, name, token_sha256, last_seen_at, merges_automatically FROM compression_machines WHERE id = ?
 `
@@ -151,17 +160,18 @@ func (q *Queries) SetCompressionMachineMerging(ctx context.Context, arg SetCompr
 	return result.RowsAffected()
 }
 
-const setCompressionMachineToken = `-- name: SetCompressionMachineToken :execrows
-UPDATE compression_machines SET token_sha256 = ?1 WHERE id = ?2
+const startCompressionMachineSession = `-- name: StartCompressionMachineSession :execrows
+UPDATE compression_machines SET token_sha256 = ?1, last_seen_at = ?2 WHERE id = ?3
 `
 
-type SetCompressionMachineTokenParams struct {
+type StartCompressionMachineSessionParams struct {
 	TokenSha256 sql.NullString
+	LastSeenAt  sql.NullInt64
 	ID          string
 }
 
-func (q *Queries) SetCompressionMachineToken(ctx context.Context, arg SetCompressionMachineTokenParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setCompressionMachineToken, arg.TokenSha256, arg.ID)
+func (q *Queries) StartCompressionMachineSession(ctx context.Context, arg StartCompressionMachineSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, startCompressionMachineSession, arg.TokenSha256, arg.LastSeenAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}

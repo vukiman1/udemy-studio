@@ -13,20 +13,26 @@ import (
 )
 
 const (
-	// workerRoutesPrefix starts every route for machines helping with compression; they present the worker token.
-	workerRoutesPrefix = apiPrefix + "compression/claims"
-	compressionSource  = "GET " + workerRoutesPrefix + "/{claimId}/videos/{videoId}/source"
-	bearerPrefix       = "Bearer "
-	workersOffDetail   = "compression is not available on this server"
+	// workerRoutesPrefix starts every route for machines helping with compression; they present the token of their session.
+	workerRoutesPrefix  = apiPrefix + "compression/claims"
+	sessionPath         = apiPrefix + "compression/session"
+	maxSessionBodyBytes = 4 << 10
+	compressionSource   = "GET " + workerRoutesPrefix + "/{claimId}/videos/{videoId}/source"
+	bearerPrefix        = "Bearer "
+	workersOffDetail    = "compression is not available on this server"
 )
 
-type machineKey struct{}
+type (
+	machineKey struct{}
+	tokenKey   struct{}
+)
 
 // requireMachineToken lets a machine reach the routes for helping machines only with a valid token, and passes on which
 // machine it is. The token is all that protects them where a proxy lets these routes past its login, as Cloudflare Access can.
 func requireMachineToken(compression *transcode.Service, logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if !strings.HasPrefix(request.URL.Path, workerRoutesPrefix) {
+		isSession := request.URL.Path == sessionPath
+		if !isSession && !strings.HasPrefix(request.URL.Path, workerRoutesPrefix) {
 			next.ServeHTTP(writer, request)
 			return
 		}
@@ -37,6 +43,11 @@ func requireMachineToken(compression *transcode.Service, logger *slog.Logger, ne
 		token, isBearer := strings.CutPrefix(request.Header.Get("Authorization"), bearerPrefix)
 		if !isBearer {
 			token = ""
+		}
+		if isSession {
+			request.Body = http.MaxBytesReader(writer, request.Body, maxSessionBodyBytes)
+			next.ServeHTTP(writer, request.WithContext(context.WithValue(request.Context(), tokenKey{}, token)))
+			return
 		}
 		machine, err := compression.Authenticate(request.Context(), token)
 		switch {
@@ -52,7 +63,7 @@ func requireMachineToken(compression *transcode.Service, logger *slog.Logger, ne
 }
 
 func isWorkerRoute(path string) bool {
-	return strings.HasPrefix(path, workerRoutesPrefix) || path == workerScriptPath || path == windowsWorkerScriptPath
+	return strings.HasPrefix(path, workerRoutesPrefix) || path == sessionPath || path == workerScriptPath || path == windowsWorkerScriptPath
 }
 
 // serveCompressionSource sends a helping machine the original of a video its claim holds, with Range support.
@@ -73,6 +84,50 @@ func (files libraryFiles) serveCompressionSource(compression *transcode.Service)
 	}
 }
 
+func (server apiServer) RequestCompressionSession(ctx context.Context, request gen.RequestCompressionSessionRequestObject) (gen.RequestCompressionSessionResponseObject, error) {
+	if server.deps.Compression == nil {
+		return gen.RequestCompressionSession404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
+	}
+	host := transcode.MachineHost{Name: request.Body.Name, OS: request.Body.Os, Cores: request.Body.Cores}
+	machine, token, err := server.deps.Compression.RequestConnection(ctx, presentedToken(ctx), host)
+	if errors.Is(err, transcode.ErrBadToken) {
+		return gen.RequestCompressionSession401ApplicationProblemPlusJSONResponse{UnauthorizedApplicationProblemPlusJSONResponse: unauthorized(err)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gen.RequestCompressionSession201JSONResponse{Token: token, MachineName: machine.Name}, nil
+}
+
+func (server apiServer) GetCompressionSession(ctx context.Context, _ gen.GetCompressionSessionRequestObject) (gen.GetCompressionSessionResponseObject, error) {
+	if server.deps.Compression == nil {
+		return gen.GetCompressionSession404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
+	}
+	state, err := server.deps.Compression.ConnectionState(ctx, presentedToken(ctx))
+	if errors.Is(err, transcode.ErrBadToken) {
+		return gen.GetCompressionSession401ApplicationProblemPlusJSONResponse{UnauthorizedApplicationProblemPlusJSONResponse: unauthorized(err)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetCompressionSession200JSONResponse{State: gen.CompressionSessionStateState(state)}, nil
+}
+
+func (server apiServer) EndCompressionSession(ctx context.Context, _ gen.EndCompressionSessionRequestObject) (gen.EndCompressionSessionResponseObject, error) {
+	if server.deps.Compression == nil {
+		return gen.EndCompressionSession404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
+	}
+	if err := server.deps.Compression.EndSession(ctx, presentedToken(ctx)); err != nil {
+		return nil, err
+	}
+	return gen.EndCompressionSession204Response{}, nil
+}
+
+func presentedToken(ctx context.Context) string {
+	token, _ := ctx.Value(tokenKey{}).(string)
+	return token
+}
+
 func (server apiServer) ClaimCompressionVideos(ctx context.Context, request gen.ClaimCompressionVideosRequestObject) (gen.ClaimCompressionVideosResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.ClaimCompressionVideos404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
@@ -82,10 +137,7 @@ func (server apiServer) ClaimCompressionVideos(ctx context.Context, request gen.
 		maxVideos = *request.Body.MaxVideos
 	}
 	machine, _ := ctx.Value(machineKey{}).(transcode.Machine)
-	claim, ok, err := server.deps.Compression.Claim(ctx, machine, request.Body.Worker.Name, maxVideos)
-	if errors.Is(err, transcode.ErrBadMachineName) {
-		return gen.ClaimCompressionVideos400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
-	}
+	claim, ok, err := server.deps.Compression.Claim(ctx, machine, maxVideos)
 	if err != nil {
 		return nil, err
 	}
