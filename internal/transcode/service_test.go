@@ -366,7 +366,7 @@ func runService(t *testing.T, videos *fakeVideos, leases *fakeLeases, queue *fak
 	}
 	service = NewService(Deps{
 		Catalog: catalog, Prober: videos, Encoder: videos, Files: videos, Skips: videos, Savings: fakeSavings{videos},
-		Leases: leases, History: leases, Comparer: videos, Machines: newFakeMachines(), Staged: &fakeStaged{}, EncodeArguments: []string{"-c:v", "libx265"},
+		Leases: leases, History: leases, Comparer: videos, Machines: newFakeMachines(), Staged: &fakeStaged{}, Events: &fakeEvents{}, EncodeArguments: []string{"-c:v", "libx265"},
 		Queue: queue, Logger: slog.New(slog.DiscardHandler),
 	})
 	service.renewEvery = waitStep

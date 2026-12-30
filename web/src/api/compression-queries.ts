@@ -3,6 +3,7 @@ import { apiClient } from './client'
 import { ApiRequestError, QUERY_KEYS } from './queries'
 import type {
   CompressionMachine,
+  CompressionMachineEvent,
   CompressionMachines,
   CompressionPlan,
   CompressionRun,
@@ -119,6 +120,23 @@ export function useStagedCompressions(): UseQueryResult<readonly CompressionStag
       if (data === undefined)
         throw new ApiRequestError('list videos waiting to merge', response.status, error.detail)
       return data.videos
+    },
+  })
+}
+
+export function useMachineEvents(
+  machine: string,
+): UseQueryResult<readonly CompressionMachineEvent[]> {
+  return useQuery({
+    queryKey: [...QUERY_KEYS.compressionEvents, machine],
+    refetchInterval: MACHINES_POLL_MS,
+    queryFn: async () => {
+      const { data, error, response } = await apiClient.GET('/api/compression/events', {
+        params: { query: { machine } },
+      })
+      if (data === undefined)
+        throw new ApiRequestError('read the history', response.status, error.detail)
+      return data.events
     },
   })
 }

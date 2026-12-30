@@ -45,6 +45,7 @@ export const QUERY_KEYS = {
   compressionPlan: (courseId: string) => ['compression-plan', courseId],
   compressionMachines: ['compression-machines'],
   compressionStaged: ['compression-staged'],
+  compressionEvents: ['compression-events'],
   aiProviders: ['ai-providers'],
   aiSettings: ['ai-settings'],
   storageSettings: ['storage-settings'],

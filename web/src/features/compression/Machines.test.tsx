@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CompressionMachine, CompressionStagedVideo } from '../../api/types'
+import type {
+  CompressionMachine,
+  CompressionMachineEvent,
+  CompressionStagedVideo,
+} from '../../api/types'
 import { useState, type ReactElement } from 'react'
 import { MachineDetail } from './MachineDetail'
 import { Machines, type OpenMachine } from './Machines'
@@ -67,6 +71,7 @@ function renderMachines(
   initial: readonly CompressionMachine[],
   hasSharedToken = false,
   waiting: readonly CompressionStagedVideo[] = [],
+  events: readonly CompressionMachineEvent[] = [],
 ): string[] {
   let staged = [...waiting]
   let machines = [...initial]
@@ -75,6 +80,7 @@ function renderMachines(
     const request = input as Request
     const { pathname } = new URL(request.url)
     if (pathname === '/api/compression/staged') return Response.json({ videos: staged })
+    if (pathname === '/api/compression/events') return Response.json({ events })
     if (request.method === 'GET') return Response.json({ hasSharedToken, machines })
     if (pathname.startsWith('/api/compression/staged/')) {
       const { ids } = (await request.json()) as { ids: string[] }
@@ -252,5 +258,29 @@ describe('Machines', () => {
     await vi.waitFor(() => {
       expect(changes).toEqual(['DELETE /api/compression/shared-token'])
     })
+  })
+
+  it('tells what the machine did, page by page', async () => {
+    const at = '2026-12-30T04:00:00Z'
+    const none = { at, videos: 0, bytesBefore: 0, bytesAfter: 0 }
+    renderMachines(
+      [MAC_MINI],
+      false,
+      [],
+      [
+        { ...none, kind: 'merged', videos: 8, bytesBefore: 2_000_000, bytesAfter: 1_000_000 },
+        { ...none, kind: 'failed', videos: 1, lectureTitle: 'Upper', reason: 'ffmpeg crashed' },
+        ...Array.from({ length: 8 }, () => ({ ...none, kind: 'disconnected' as const })),
+        { ...none, kind: 'connected' },
+      ],
+    )
+    await openMachine(/mac-mini/)
+    fireEvent.click(await screen.findByText('History'))
+    expect(screen.getByText('Merged 8 videos · 2 MB → 1 MB')).toBeInTheDocument()
+    expect(screen.getByText('Failed Upper: ffmpeg crashed')).toBeInTheDocument()
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument()
+    click('Older')
+    expect(screen.getByText('Connected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Older' })).toBeDisabled()
   })
 })

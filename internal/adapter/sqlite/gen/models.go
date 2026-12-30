@@ -14,6 +14,18 @@ type ArchivedCourse struct {
 	Catalog      string
 }
 
+type CompressionEvent struct {
+	ID          int64
+	WorkerName  string
+	HappenedAt  int64
+	Kind        string
+	VideoPath   sql.NullString
+	Videos      int64
+	BytesBefore int64
+	BytesAfter  int64
+	Reason      string
+}
+
 type CompressionHistory struct {
 	VideoPath   string
 	WorkerName  string
