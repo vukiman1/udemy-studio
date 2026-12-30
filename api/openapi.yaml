@@ -968,32 +968,82 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
-  /api/compression/worker-token:
+  /api/compression/machines:
+    get:
+      operationId: listCompressionMachines
+      summary: The machines that may help with compression, and what each is working on
+      responses:
+        "200":
+          description: The machines, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionMachines"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
     post:
-      operationId: createCompressionWorkerToken
-      summary: Make the token machines that help with encoding present, replacing any earlier one
-      description: The token is shown only in this response; the server keeps its SHA-256. Until one is made, the routes for helping machines answer 404.
+      operationId: addCompressionMachine
+      summary: Add a machine; it can help once a token is made for it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionMachineRequest"
+      responses:
+        "201":
+          description: The machine
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionMachine"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/machines/{machineId}:
+    delete:
+      operationId: removeCompressionMachine
+      summary: Keep a machine out from now on and give the videos it holds to the others
+      parameters:
+        - $ref: "#/components/parameters/MachineId"
+      responses:
+        "204":
+          description: Removed
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/machines/{machineId}/token:
+    post:
+      operationId: createCompressionMachineToken
+      summary: Make the token a machine presents, replacing its earlier one; other machines keep theirs
+      description: The token is shown only in this response; the server keeps its SHA-256.
+      parameters:
+        - $ref: "#/components/parameters/MachineId"
       responses:
         "201":
           description: The new token
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CompressionWorkerToken"
+                $ref: "#/components/schemas/CompressionMachineToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
-  /api/compression/workers:
-    get:
-      operationId: listCompressionWorkers
-      summary: The machines that asked to help with compression since the server started
+  /api/compression/shared-token:
+    delete:
+      operationId: deleteCompressionSharedToken
+      summary: Turn off the one token every machine shared in earlier versions
       responses:
-        "200":
-          description: The machines and what each is working on
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CompressionWorkers"
+        "204":
+          description: Machines without a token of their own are kept out
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
@@ -1020,7 +1070,7 @@ paths:
       operationId: claimCompressionVideos
       summary: Lease a helping machine videos to encode, from the last chapter of the compression queue
       description: >-
-        These routes answer 404 until a worker token is made, and then need that token.
+        These routes need the token of a machine.
       security:
         - workerToken: []
       requestBody:
@@ -1578,9 +1628,15 @@ components:
     workerToken:
       type: http
       scheme: bearer
-      description: The token made by createCompressionWorkerToken
+      description: The token made by createCompressionMachineToken
 
   parameters:
+    MachineId:
+      name: machineId
+      in: path
+      required: true
+      schema:
+        type: string
     ClaimId:
       name: claimId
       in: path
@@ -1669,7 +1725,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Unauthorized:
-      description: The worker token is missing or not the current one
+      description: The token is missing, was replaced, or belongs to a machine that was removed
       content:
         application/problem+json:
           schema:
@@ -1992,12 +2048,22 @@ components:
           type: integer
           description: Videos ffprobe cannot read, such as an unfinished download
 
-    CompressionWorkerToken:
+    CompressionMachineToken:
       type: object
       required: [token]
       properties:
         token:
           type: string
+
+    CompressionMachineRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Unique whatever its case, and kept in the history of each video the machine encodes
+          minLength: 1
+          maxLength: 64
 
     CompressionWorker:
       type: object
@@ -2005,7 +2071,7 @@ components:
       properties:
         name:
           type: string
-          description: Shown on the Compression page and kept in the history of each video it encodes
+          description: What the machine calls itself; counts only with the shared token, since any other token names its machine
           minLength: 1
           maxLength: 64
         os:
@@ -2013,39 +2079,52 @@ components:
         cores:
           type: integer
 
-    CompressionWorkers:
+    CompressionMachines:
       type: object
-      required: [isEnabled, workers]
+      required: [hasSharedToken, machines]
       properties:
-        isEnabled:
+        hasSharedToken:
           type: boolean
-          description: Whether a worker token was made, without which no machine may help
-        workers:
+          description: Whether the one token of earlier versions still lets in machines without a token of their own
+        machines:
           type: array
           items:
-            $ref: "#/components/schemas/CompressionWorkerStatus"
+            $ref: "#/components/schemas/CompressionMachine"
 
-    CompressionWorkerStatus:
+    CompressionMachine:
       type: object
-      required: [name, isOnline, lastSeenAt, finished, videos]
+      required: [id, name, hasToken, isOnline, finished, bytesBefore, bytesAfter, videos]
       properties:
+        id:
+          type: string
         name:
           type: string
+        hasToken:
+          type: boolean
+          description: Whether it has a token of its own
         isOnline:
           type: boolean
           description: False once the machine was silent for as long as a lease lasts
         lastSeenAt:
           type: string
           format: date-time
+          description: Absent until it first asks for work
         finished:
           type: integer
-          description: Videos it settled since the server started
+          description: Videos it compressed, over all courses
+        bytesBefore:
+          type: integer
+          format: int64
+        bytesAfter:
+          type: integer
+          format: int64
         videos:
           type: array
+          description: The videos it holds now
           items:
-            $ref: "#/components/schemas/CompressionWorkerVideo"
+            $ref: "#/components/schemas/CompressionMachineVideo"
 
-    CompressionWorkerVideo:
+    CompressionMachineVideo:
       type: object
       required: [courseId, chapter, lectureTitle, state, encodedSeconds, lengthSeconds]
       properties:

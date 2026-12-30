@@ -8,6 +8,7 @@ import { ChapterPicker } from '../../ui/ChapterPicker'
 import { StatTile } from '../../ui/StatTile'
 import { formatRoughDuration } from '../../app/rough-duration'
 import { formatBytes } from './format'
+import { Machines } from './Machines'
 import { estimatedSizeAfter, selectionTotals, type SizeEstimate } from './selection-totals'
 
 const NOTHING_SELECTED = '—'
@@ -53,6 +54,7 @@ export function CompressionPlanSummary({
             <SkippedVideos {...plan.data} />
           </>
         )}
+        <Machines />
       </DialogBody>
       <DialogFooter>
         <Button variant={ButtonVariant.Primary} onClick={actions.onDismiss}>
@@ -106,6 +108,7 @@ function CompressionPlanForm({
           onChange={setSelected}
         />
         <SkippedVideos {...plan} />
+        <Machines />
       </DialogBody>
       <DialogFooter>
         <Button onClick={onDismiss}>Cancel</Button>

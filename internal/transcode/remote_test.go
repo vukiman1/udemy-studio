@@ -37,7 +37,7 @@ func startHelped(t *testing.T) (*Service, string, *fakeVideos, *fakeLeases) {
 
 func claim(t *testing.T, service *Service, maxVideos int) Claim {
 	t.Helper()
-	claimed, ok, err := service.Claim(t.Context(), Worker{Name: helper, OS: "darwin", Cores: 10}, maxVideos)
+	claimed, ok, err := service.Claim(t.Context(), Machine{}, helper, maxVideos)
 	if err != nil || !ok {
 		t.Fatalf("Claim = %+v, %v, %v; want videos", claimed, ok, err)
 	}
@@ -70,7 +70,7 @@ func TestAMachineClaimsTheQueueChapterByChapterFromTheEnd(t *testing.T) {
 	if titles := lectureTitles(rest); !slices.Equal(titles, []string{"Drifts"}) {
 		t.Fatalf("third claim = %v; want only what neither the server nor another claim holds", titles)
 	}
-	if extra, ok, err := service.Claim(t.Context(), Worker{Name: "macbook"}, 0); err != nil || ok {
+	if extra, ok, err := service.Claim(t.Context(), Machine{}, "macbook", 0); err != nil || ok {
 		t.Errorf("claim with nothing left = %+v, %v, %v; want none", extra, ok, err)
 	}
 	if held, _ := leases.snapshot(); held[deep].ClaimID != last.ID || held[deep].Worker != helper || held[shrinks].ClaimID != serverClaim {
@@ -156,7 +156,7 @@ func TestAnEncodeWhoseFramesDifferIsEncodedAgainByTheServer(t *testing.T) {
 	if files := videos.snapshot(); files[deep].Codec != h264Codec {
 		t.Fatalf("%s = %+v; want the original kept", deep, files[deep])
 	}
-	again, ok, _ := service.Claim(t.Context(), Worker{Name: "macbook"}, 0)
+	again, ok, _ := service.Claim(t.Context(), Machine{}, "macbook", 0)
 	if ok && slices.Contains(lectureTitles(again), "Deep") {
 		t.Errorf("claim after the failure = %v; want the video left to the server", lectureTitles(again))
 	}
@@ -234,23 +234,6 @@ func TestTheSourceIsServedOnlyToTheClaimHoldingIt(t *testing.T) {
 	}
 	if _, err := service.SourcePath(t.Context(), claimed.ID, claimed.Videos[0].LectureID); !errors.Is(err, ErrNotLeased) {
 		t.Errorf("SourcePath after ReleaseClaim = %v; want ErrNotLeased", err)
-	}
-}
-
-func TestOnlyTheLatestWorkerTokenLetsAMachineIn(t *testing.T) {
-	service, _ := startService(t, newFakeVideos())
-	if enabled, _, err := service.CheckWorkerToken(t.Context(), "anything"); err != nil || enabled {
-		t.Fatalf("CheckWorkerToken before any token = %v, %v; want machines not enabled", enabled, err)
-	}
-	first, err := service.NewWorkerToken(t.Context())
-	if err != nil {
-		t.Fatalf("NewWorkerToken: %v", err)
-	}
-	second, _ := service.NewWorkerToken(t.Context())
-	for token, want := range map[string]bool{first: false, second: true, "": false} {
-		if enabled, valid, err := service.CheckWorkerToken(t.Context(), token); err != nil || !enabled || valid != want {
-			t.Errorf("CheckWorkerToken(%q) = %v, %v, %v; want valid %v", token, enabled, valid, err, want)
-		}
 	}
 }
 

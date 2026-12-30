@@ -749,7 +749,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/compression/worker-token": {
+    "/api/compression/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The machines that may help with compression, and what each is working on */
+        get: operations["listCompressionMachines"];
+        put?: never;
+        /** Add a machine; it can help once a token is made for it */
+        post: operations["addCompressionMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/machines/{machineId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Keep a machine out from now on and give the videos it holds to the others */
+        delete: operations["removeCompressionMachine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compression/machines/{machineId}/token": {
         parameters: {
             query?: never;
             header?: never;
@@ -759,28 +794,28 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make the token machines that help with encoding present, replacing any earlier one
-         * @description The token is shown only in this response; the server keeps its SHA-256. Until one is made, the routes for helping machines answer 404.
+         * Make the token a machine presents, replacing its earlier one; other machines keep theirs
+         * @description The token is shown only in this response; the server keeps its SHA-256.
          */
-        post: operations["createCompressionWorkerToken"];
+        post: operations["createCompressionMachineToken"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/compression/workers": {
+    "/api/compression/shared-token": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The machines that asked to help with compression since the server started */
-        get: operations["listCompressionWorkers"];
+        get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Turn off the one token every machine shared in earlier versions */
+        delete: operations["deleteCompressionSharedToken"];
         options?: never;
         head?: never;
         patch?: never;
@@ -817,7 +852,7 @@ export interface paths {
         put?: never;
         /**
          * Lease a helping machine videos to encode, from the last chapter of the compression queue
-         * @description These routes answer 404 until a worker token is made, and then need that token.
+         * @description These routes need the token of a machine.
          */
         post: operations["claimCompressionVideos"];
         delete?: never;
@@ -1360,31 +1395,46 @@ export interface components {
             /** @description Videos ffprobe cannot read, such as an unfinished download */
             unreadable: number;
         };
-        CompressionWorkerToken: {
+        CompressionMachineToken: {
             token: string;
         };
+        CompressionMachineRequest: {
+            /** @description Unique whatever its case, and kept in the history of each video the machine encodes */
+            name: string;
+        };
         CompressionWorker: {
-            /** @description Shown on the Compression page and kept in the history of each video it encodes */
+            /** @description What the machine calls itself; counts only with the shared token, since any other token names its machine */
             name: string;
             os?: string;
             cores?: number;
         };
-        CompressionWorkers: {
-            /** @description Whether a worker token was made, without which no machine may help */
-            isEnabled: boolean;
-            workers: components["schemas"]["CompressionWorkerStatus"][];
+        CompressionMachines: {
+            /** @description Whether the one token of earlier versions still lets in machines without a token of their own */
+            hasSharedToken: boolean;
+            machines: components["schemas"]["CompressionMachine"][];
         };
-        CompressionWorkerStatus: {
+        CompressionMachine: {
+            id: string;
             name: string;
+            /** @description Whether it has a token of its own */
+            hasToken: boolean;
             /** @description False once the machine was silent for as long as a lease lasts */
             isOnline: boolean;
-            /** Format: date-time */
-            lastSeenAt: string;
-            /** @description Videos it settled since the server started */
+            /**
+             * Format: date-time
+             * @description Absent until it first asks for work
+             */
+            lastSeenAt?: string;
+            /** @description Videos it compressed, over all courses */
             finished: number;
-            videos: components["schemas"]["CompressionWorkerVideo"][];
+            /** Format: int64 */
+            bytesBefore: number;
+            /** Format: int64 */
+            bytesAfter: number;
+            /** @description The videos it holds now */
+            videos: components["schemas"]["CompressionMachineVideo"][];
         };
-        CompressionWorkerVideo: {
+        CompressionMachineVideo: {
             courseId: string;
             chapter: string;
             lectureTitle: string;
@@ -1974,7 +2024,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The worker token is missing or not the current one */
+        /** @description The token is missing, was replaced, or belongs to a machine that was removed */
         Unauthorized: {
             headers: {
                 [name: string]: unknown;
@@ -1994,6 +2044,7 @@ export interface components {
         };
     };
     parameters: {
+        MachineId: string;
         ClaimId: string;
         /** @description The lecture id of the video */
         VideoId: string;
@@ -3371,11 +3422,83 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
-    createCompressionWorkerToken: {
+    listCompressionMachines: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machines, by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionMachines"];
+                };
+            };
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    addCompressionMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionMachineRequest"];
+            };
+        };
+        responses: {
+            /** @description The machine */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionMachine"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    removeCompressionMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["CompressionUnavailable"];
+        };
+    };
+    createCompressionMachineToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["MachineId"];
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -3386,13 +3509,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompressionWorkerToken"];
+                    "application/json": components["schemas"]["CompressionMachineToken"];
                 };
             };
+            404: components["responses"]["NotFound"];
             503: components["responses"]["CompressionUnavailable"];
         };
     };
-    listCompressionWorkers: {
+    deleteCompressionSharedToken: {
         parameters: {
             query?: never;
             header?: never;
@@ -3401,14 +3525,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The machines and what each is working on */
-            200: {
+            /** @description Machines without a token of their own are kept out */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["CompressionWorkers"];
-                };
+                content?: never;
             };
             503: components["responses"]["CompressionUnavailable"];
         };

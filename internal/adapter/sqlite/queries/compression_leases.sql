@@ -29,3 +29,10 @@ DELETE FROM compression_leases WHERE video_path = ? AND claim_id = ?;
 
 -- name: ReleaseCompressionClaim :exec
 DELETE FROM compression_leases WHERE claim_id = ?;
+
+-- name: ReleaseCompressionWorker :exec
+DELETE FROM compression_leases WHERE worker_name = ?;
+
+-- name: ListCompressionClaim :many
+SELECT video_path, claim_id, worker_name, source_size, source_mtime, expires_at
+FROM compression_leases WHERE claim_id = sqlc.arg(claim_id) AND expires_at > sqlc.arg(now) ORDER BY video_path;
