@@ -1609,6 +1609,11 @@ export interface components {
             bytesBefore: number;
             /** Format: int64 */
             bytesAfter: number;
+            /**
+             * Format: double
+             * @description Rough time left at the pace so far of all machines; absent until known
+             */
+            remainingSeconds?: number;
             skipped: components["schemas"]["CompressionOutcome"][];
             failed: components["schemas"]["CompressionOutcome"][];
         };

@@ -127,4 +127,6 @@ type Run struct {
 	BytesAfter  int64
 	Skipped     []Outcome
 	Failed      []Outcome
+	// Remaining is a guess from the pace so far of all machines together; zero until there is enough to go by.
+	Remaining time.Duration
 }

@@ -100,6 +100,10 @@ func toCompressionRun(run transcode.Run) gen.CompressionRun {
 		Skipped:     toCompressionOutcomes(run.Skipped),
 		Failed:      toCompressionOutcomes(run.Failed),
 	}
+	if run.Remaining > 0 {
+		seconds := run.Remaining.Seconds()
+		converted.RemainingSeconds = &seconds
+	}
 	if run.Current != nil {
 		converted.Current = &gen.CompressionCurrent{
 			Chapter:        run.Current.Chapter,
