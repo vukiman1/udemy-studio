@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CompressionMachine, CompressionStagedVideo } from '../../api/types'
-import { Machines } from './Machines'
+import { useState, type ReactElement } from 'react'
+import { MachineDetail } from './MachineDetail'
+import { Machines, type OpenMachine } from './Machines'
 
 const MAC_MINI: CompressionMachine = {
   id: 'mini',
@@ -44,6 +46,20 @@ const WAITING: CompressionStagedVideo = {
   stagedAt: '2026-12-30T01:00:00Z',
   bytesBefore: 95_000_000,
   bytesAfter: 12_000_000,
+}
+
+function MachinePages(): ReactElement {
+  const [open, setOpen] = useState<OpenMachine>()
+  if (open === undefined) return <Machines onOpen={setOpen} />
+  return (
+    <MachineDetail
+      open={open}
+      onBack={() => {
+        setOpen(undefined)
+      }}
+      onClose={vi.fn()}
+    />
+  )
 }
 
 // renderMachines serves the API from memory and returns the requests that changed something.
@@ -91,7 +107,7 @@ function renderMachines(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <Machines />
+      <MachinePages />
     </QueryClientProvider>,
   )
   return changes
@@ -101,26 +117,31 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+async function openMachine(name: RegExp): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name }))
+  await screen.findByRole('button', { name: 'All machines' })
+}
+
+function click(name: string): void {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+
 describe('Machines', () => {
-  it('opens a machine to show its progress', async () => {
+  it('opens a machine to show its progress, and goes back', async () => {
     renderMachines([MAC_MINI])
-    expect(await screen.findByText('09 - Joins · Inner join (25%)')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /mac-mini/ }))
+    expect(await screen.findByText('Inner join')).toBeInTheDocument()
+    await openMachine(/mac-mini/)
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
-    expect(screen.getByText('Next on this machine: 1')).toBeInTheDocument()
-    expect(screen.getByText('7 merged: 1 GB → 150 MB')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Machines' }))
+    expect(screen.getByText('09 - Joins')).toBeInTheDocument()
+    click('All machines')
     expect(screen.getByRole('button', { name: 'Add a machine' })).toBeInTheDocument()
   })
 
-  it('adds a machine, then makes its token inside it', async () => {
-    const changes = renderMachines([MAC_MINI])
+  it('adds a machine and shows its command right away', async () => {
+    const changes = renderMachines([MAC_MINI], true)
     fireEvent.click(await screen.findByRole('button', { name: 'Add a machine' }))
-    fireEvent.change(screen.getByLabelText('Name of the machine'), {
-      target: { value: 'MacBook' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Create token' }))
+    fireEvent.change(screen.getByLabelText('Name of the machine'), { target: { value: 'PC' } })
+    click('Add')
     fireEvent.change(await screen.findByLabelText('Server address'), {
       target: { value: 'https://studio.example.com' },
     })
@@ -135,15 +156,33 @@ describe('Machines', () => {
     ])
   })
 
+  it('makes a new command only after asking, and keeps it until the machine is seen again', async () => {
+    const changes = renderMachines([MAC_MINI])
+    await openMachine(/mac-mini/)
+    expect(screen.queryByText('Shown only once')).not.toBeInTheDocument()
+    click('More')
+    click('New command')
+    expect(changes).toEqual([])
+    click('Make new command')
+    fireEvent.change(await screen.findByLabelText('Server address'), {
+      target: { value: 'https://studio.example.com' },
+    })
+    expect(await screen.findByText(/--token SECRET/)).toBeInTheDocument()
+    expect(changes).toEqual(['POST /api/compression/machines/mini/token'])
+  })
+
   it('removes a machine only after asking', async () => {
     const changes = renderMachines([MAC_MINI])
-    fireEvent.click(await screen.findByRole('button', { name: /mac-mini/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await openMachine(/mac-mini/)
+    click('More')
+    click('Remove')
     expect(changes).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Remove machine' }))
+    click('Remove')
     expect(await screen.findByRole('button', { name: 'Add a machine' })).toBeInTheDocument()
     expect(changes).toEqual(['DELETE /api/compression/machines/mini'])
-    expect(screen.queryByText('mac-mini')).not.toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(screen.queryByText('mac-mini')).not.toBeInTheDocument()
+    })
   })
 
   it('merges only what can be merged, after asking', async () => {
@@ -154,44 +193,62 @@ describe('Machines', () => {
       problem: 'the original changed',
     }
     const changes = renderMachines([MAC_MINI], false, [WAITING, changed])
-    expect(await screen.findByText('2 waiting to merge')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /mac-mini/ }))
+    expect(await screen.findByText('2 to merge')).toBeInTheDocument()
+    await openMachine(/mac-mini/)
+    expect(screen.getByText('1 video ready to merge')).toBeInTheDocument()
     expect(screen.getByText('Cannot merge: the original changed')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Merge all' }))
+    click('Merge all')
     expect(screen.getByText('Replace 1 original? This cannot be undone.')).toBeInTheDocument()
     expect(changes).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
-    expect(await screen.findByText('Waiting to merge: 1')).toBeInTheDocument()
+    click('Replace')
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Trim')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('Upper')).toBeInTheDocument()
     expect(changes).toEqual(['/api/compression/staged/merge staged-1'])
   })
 
-  it('compares both versions and discards one encode', async () => {
+  it('compares both versions and discards one encode after asking', async () => {
     const changes = renderMachines([MAC_MINI], false, [WAITING])
-    fireEvent.click(await screen.findByRole('button', { name: /mac-mini/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+    await openMachine(/mac-mini/)
+    click('Compare')
     expect(screen.getByLabelText('Compressed video')).toHaveAttribute(
       'src',
       '/api/compression/staged/staged-1/video',
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Original' }))
+    click('Original')
     expect(screen.getByLabelText('Original video')).toHaveAttribute('src', '/media/lecture-1')
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Discard it' }))
+    click('Discard Trim')
+    expect(changes).toEqual([])
+    click('Discard')
     await vi.waitFor(() => {
       expect(screen.queryByText('Trim')).not.toBeInTheDocument()
     })
     expect(changes).toEqual(['/api/compression/staged/discard staged-1'])
   })
 
-  it('keeps showing what a removed machine left waiting', async () => {
+  it('keeps what a removed machine left to merge', async () => {
     renderMachines([], false, [WAITING])
-    expect(await screen.findByText('From machines removed since:')).toBeInTheDocument()
+    expect(await screen.findByText('Removed')).toBeInTheDocument()
+    await openMachine(/mac-mini/)
     expect(screen.getByRole('button', { name: 'Merge all' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
   })
 
-  it('offers to turn off the shared token only while it works', async () => {
+  it('turns merging automatically on for one machine', async () => {
+    const changes = renderMachines([MAC_MINI])
+    await openMachine(/mac-mini/)
+    fireEvent.click(screen.getByRole('switch', { name: 'Merge automatically' }))
+    await vi.waitFor(() => {
+      expect(changes).toEqual(['PATCH /api/compression/machines/mini'])
+    })
+  })
+
+  it('turns off the shared token only after asking', async () => {
     const changes = renderMachines([{ ...MAC_MINI, hasToken: false }], true)
     fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
+    expect(changes).toEqual([])
+    click('Turn off')
     await vi.waitFor(() => {
       expect(changes).toEqual(['DELETE /api/compression/shared-token'])
     })

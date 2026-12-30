@@ -1,14 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Columns2, GitMerge, Trash2 } from 'lucide-react'
+import { Check, Columns2, Trash2 } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { discardStaged, mergeStaged } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
 import type { CompressionStagedVideo } from '../../api/types'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
+import { IconButton } from '../../ui/IconButton'
 import { CompareVideos } from './CompareVideos'
-import { ConfirmedButton } from './ConfirmedButton'
+import { ConfirmBox } from './ConfirmBox'
 import { ErrorText } from './ErrorText'
 import { formatBytes } from './format'
+
+const PERCENT = 100
+const MERGE_ALL = 'merge-all'
 
 interface StagedVideosProps {
   readonly videos: readonly CompressionStagedVideo[]
@@ -29,6 +33,8 @@ export function StagedVideos({ videos }: StagedVideosProps): ReactElement | null
   const merge = useMutation({ mutationFn: mergeStaged, onSettled: refresh })
   const discard = useMutation({ mutationFn: discardStaged, onSettled: refresh })
   const [comparedId, setComparedId] = useState<string>()
+  // What is being asked about: merging all, or the id of the video to discard.
+  const [asked, setAsked] = useState<string>()
   const isPending = merge.isPending || discard.isPending
   const error = merge.error ?? discard.error
   const failures = [...(merge.data?.failures ?? []), ...(discard.data?.failures ?? [])]
@@ -36,35 +42,50 @@ export function StagedVideos({ videos }: StagedVideosProps): ReactElement | null
 
   const mergeable = videos.filter((video) => video.problem === undefined)
   const compared = mergeable.find((video) => video.id === comparedId)
-  const bytesBefore = sum(mergeable, (video) => video.bytesBefore)
-  const bytesAfter = sum(mergeable, (video) => video.bytesAfter)
+  const hasSeveralCourses = new Set(videos.map((video) => video.courseTitle)).size > 1
+  const stopAsking = (): void => {
+    setAsked(undefined)
+  }
   return (
-    <div className="grid gap-2 rounded-lg bg-page p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p>
-          <span className="font-semibold">Waiting to merge: {videos.length}</span>
-          {mergeable.length > 0 && (
-            <span className="text-muted tabular-nums">
-              {' '}
-              · {formatBytes(bytesBefore)} → {formatBytes(bytesAfter)}
-            </span>
+    <section className="grid gap-3" aria-label="Ready to merge">
+      {mergeable.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid gap-0.5">
+            <h3 className="text-[15px] font-semibold">
+              {countOf(mergeable.length, 'video')} ready to merge
+            </h3>
+            <p className="text-[13px] text-muted tabular-nums">
+              {formatBytes(sum(mergeable, (video) => video.bytesBefore))} →{' '}
+              {formatBytes(sum(mergeable, (video) => video.bytesAfter))}
+            </p>
+          </div>
+          {asked !== MERGE_ALL && (
+            <Button
+              variant={ButtonVariant.Primary}
+              icon={Check}
+              isLoading={merge.isPending}
+              disabled={isPending}
+              onClick={() => {
+                setAsked(MERGE_ALL)
+              }}
+            >
+              Merge all
+            </Button>
           )}
-        </p>
-        {mergeable.length > 0 && (
-          <ConfirmedButton
-            label="Merge all"
-            icon={GitMerge}
-            variant={ButtonVariant.Primary}
-            question={`Replace ${originals(mergeable.length)}? This cannot be undone.`}
-            confirmLabel="Merge"
-            isPending={isPending}
-            onConfirm={() => {
-              discard.reset()
-              merge.mutate(mergeable.map((video) => video.id))
-            }}
-          />
-        )}
-      </div>
+        </div>
+      )}
+      {asked === MERGE_ALL && mergeable.length > 0 && (
+        <ConfirmBox
+          question={`Replace ${countOf(mergeable.length, 'original')}? This cannot be undone.`}
+          confirmLabel="Replace"
+          onCancel={stopAsking}
+          onConfirm={() => {
+            stopAsking()
+            discard.reset()
+            merge.mutate(mergeable.map((video) => video.id))
+          }}
+        />
+      )}
       {error !== null && <ErrorText message={error.message} />}
       {failures.length > 0 && (
         <ErrorText
@@ -77,21 +98,23 @@ export function StagedVideos({ videos }: StagedVideosProps): ReactElement | null
           <CompareVideos key={compared.id} lectureId={compared.lectureId} stagedId={compared.id} />
         </div>
       )}
-      <ul className="grid max-h-72 gap-2 overflow-y-auto">
+      <ul className="max-h-80 divide-y divide-line overflow-y-auto border-y border-line">
         {videos.map((video) => (
-          <li key={video.id} className="grid gap-1.5">
-            <div className="flex flex-wrap items-center gap-2">
+          <li key={video.id} className="grid gap-2 py-2">
+            <div className="flex items-center gap-1">
               <span className="min-w-0 flex-1 wrap-anywhere">
-                {video.lectureTitle}
-                <span className="block text-xs text-muted tabular-nums">
-                  {video.courseTitle !== undefined && `${video.courseTitle} · `}
-                  {video.chapter} · {formatBytes(video.bytesBefore)} →{' '}
-                  {formatBytes(video.bytesAfter)}
+                <span className="font-semibold">{video.lectureTitle}</span>
+                <span className="block text-[13px] text-muted tabular-nums">
+                  {hasSeveralCourses &&
+                    video.courseTitle !== undefined &&
+                    `${video.courseTitle} · `}
+                  {formatBytes(video.bytesBefore)} → {formatBytes(video.bytesAfter)} ·{' '}
+                  {Math.round(PERCENT * (1 - video.bytesAfter / video.bytesBefore))}% smaller
                 </span>
               </span>
               {video.lectureId !== undefined && video.problem === undefined && (
                 <Button
-                  size={ButtonSize.Small}
+                  size={ButtonSize.Large}
                   variant={ButtonVariant.Ghost}
                   icon={Columns2}
                   aria-expanded={comparedId === video.id}
@@ -102,31 +125,39 @@ export function StagedVideos({ videos }: StagedVideosProps): ReactElement | null
                   Compare
                 </Button>
               )}
-              <ConfirmedButton
-                label="Discard"
+              <IconButton
                 icon={Trash2}
-                variant={ButtonVariant.Ghost}
-                question="Delete this encode and keep the original?"
-                confirmLabel="Discard it"
-                isPending={isPending}
-                onConfirm={() => {
-                  merge.reset()
-                  discard.mutate([video.id])
+                label={`Discard ${video.lectureTitle}`}
+                disabled={isPending}
+                onClick={() => {
+                  setAsked(video.id)
                 }}
               />
             </div>
             {video.problem !== undefined && (
               <ErrorText message={`Cannot merge: ${video.problem}`} />
             )}
+            {asked === video.id && (
+              <ConfirmBox
+                question="Delete this encode and keep the original?"
+                confirmLabel="Discard"
+                onCancel={stopAsking}
+                onConfirm={() => {
+                  stopAsking()
+                  merge.reset()
+                  discard.mutate([video.id])
+                }}
+              />
+            )}
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   )
 }
 
-function originals(count: number): string {
-  return count === 1 ? '1 original' : `${String(count)} originals`
+function countOf(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? '' : 's'}`
 }
 
 function sum<Item>(items: readonly Item[], valueOf: (item: Item) => number): number {

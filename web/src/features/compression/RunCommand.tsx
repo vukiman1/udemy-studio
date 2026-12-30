@@ -1,8 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { Copy } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
-import { Button, ButtonSize } from '../../ui/Button'
-import { LabeledField } from '../../ui/LabeledField'
+import { Button, ButtonVariant } from '../../ui/Button'
 import { TEXT_FIELD } from '../../ui/text-field'
 import { reachableOrigin, workerCommand } from './worker-command'
 
@@ -19,10 +18,34 @@ export function RunCommand({ token }: RunCommandProps): ReactElement {
 
   return (
     <div className="grid gap-2">
-      <LabeledField label="Server address">
+      {command !== undefined && (
+        <>
+          <div className="flex flex-wrap items-center justify-end gap-3 rounded-xl bg-page py-3 pr-3 pl-4">
+            <code className="min-w-0 flex-1 basis-60 font-mono text-xs leading-relaxed wrap-anywhere select-all">
+              {command}
+            </code>
+            {/* Browsers offer the clipboard only over https or on localhost. */}
+            {window.isSecureContext && (
+              <Button
+                variant={ButtonVariant.Primary}
+                icon={Copy}
+                onClick={() => {
+                  copy.mutate(command)
+                }}
+              >
+                {copy.isSuccess ? 'Copied' : 'Copy'}
+              </Button>
+            )}
+          </div>
+          <p className="text-xs text-muted">Shown only once</p>
+        </>
+      )}
+      <details className="text-xs text-muted" open={command === undefined ? true : undefined}>
+        <summary className="cursor-pointer py-1">Server address</summary>
         <input
-          className={`${TEXT_FIELD} font-mono`}
+          className={`${TEXT_FIELD} mt-1 w-full font-mono`}
           type="url"
+          aria-label="Server address"
           autoComplete="off"
           spellCheck={false}
           placeholder={ADDRESS_PLACEHOLDER}
@@ -31,31 +54,7 @@ export function RunCommand({ token }: RunCommandProps): ReactElement {
             setAddress(event.target.value)
           }}
         />
-      </LabeledField>
-      {command !== undefined && (
-        <>
-          <p className="text-xs text-muted">
-            Run this in a terminal on this machine only, and add another machine for the next
-            computer. The token is shown only once.
-          </p>
-          <code className="rounded-lg bg-surface-raised p-3 font-mono text-[11px] wrap-anywhere select-all">
-            {command}
-          </code>
-          {/* Browsers offer the clipboard only over https or on localhost. */}
-          {window.isSecureContext && (
-            <Button
-              className="justify-self-start"
-              size={ButtonSize.Small}
-              icon={Copy}
-              onClick={() => {
-                copy.mutate(command)
-              }}
-            >
-              {copy.isSuccess ? 'Copied' : 'Copy'}
-            </Button>
-          )}
-        </>
-      )}
+      </details>
     </div>
   )
 }

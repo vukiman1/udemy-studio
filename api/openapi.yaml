@@ -2427,6 +2427,10 @@ components:
         bytesAfter:
           type: integer
           format: int64
+        remainingSeconds:
+          type: number
+          format: double
+          description: Rough time left at the pace so far of all machines; absent until known
         skipped:
           type: array
           items:

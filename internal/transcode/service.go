@@ -14,6 +14,9 @@ import (
 // Measured with libx265 -preset fast on Apple Silicon: 1080p lectures encode at 3.5–4x realtime.
 const assumedRealtimeSpeed = 3.5
 
+// paceKnownAfter is how long a run goes before its pace says how long the rest takes.
+const paceKnownAfter = 10 * time.Minute
+
 type Deps struct {
 	Catalog *library.Catalog
 	Prober  Prober
@@ -74,6 +77,9 @@ type courseWork struct {
 	settled map[string]bool
 	// serverOnly are videos a helping machine failed on, so this server encodes them itself.
 	serverOnly map[string]bool
+	// startedAt is when the course left the queue, with settledAtStart of video done by other machines before.
+	startedAt      time.Time
+	settledAtStart time.Duration
 }
 
 func NewService(deps Deps) *Service {
@@ -280,7 +286,11 @@ func (service *Service) Status(courseID string) (Run, bool) {
 	if !ok {
 		return Run{}, false
 	}
-	return cloneRun(run), true
+	clone := cloneRun(run)
+	if work, ok := service.work[courseID]; ok && run.State == StateRunning {
+		clone.Remaining = work.remaining(service.now())
+	}
+	return clone, true
 }
 
 func (service *Service) Run(ctx context.Context) error {
@@ -314,7 +324,10 @@ func (service *Service) nextCourse(ctx context.Context) (string, *courseWork, co
 	service.cancelRunning = cancel
 	service.running = courseID
 	service.runs[courseID].State = StateRunning
-	return courseID, service.work[courseID], runCtx, true
+	work := service.work[courseID]
+	work.startedAt = service.now()
+	work.settledAtStart, _ = work.lengths()
+	return courseID, work, runCtx, true
 }
 
 func (service *Service) compressCourse(ctx context.Context, courseID string, work *courseWork) {
@@ -372,6 +385,28 @@ func (service *Service) isAllSettled(work *courseWork) bool {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	return len(work.unsettled()) == 0
+}
+
+// lengths sums how long the settled videos play, and all of them.
+func (work *courseWork) lengths() (settled, all time.Duration) {
+	for _, candidate := range work.plan.Candidates {
+		all += candidate.Media.Duration
+		if work.settled[candidate.Path] {
+			settled += candidate.Media.Duration
+		}
+	}
+	return settled, all
+}
+
+// remaining guesses how long the rest takes at the pace since the start, or gives zero while it is too early to tell.
+func (work *courseWork) remaining(now time.Time) time.Duration {
+	elapsed := now.Sub(work.startedAt)
+	settled, all := work.lengths()
+	done := settled - work.settledAtStart
+	if elapsed < paceKnownAfter || done <= 0 {
+		return 0
+	}
+	return time.Duration(float64(elapsed) * float64(all-settled) / float64(done))
 }
 
 func (work *courseWork) unsettled() []Candidate {

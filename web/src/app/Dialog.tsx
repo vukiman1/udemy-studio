@@ -1,4 +1,6 @@
+import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
+import { IconButton } from '../ui/IconButton'
 
 export enum DialogWidth {
   Narrow = 'narrow',
@@ -33,10 +35,40 @@ export function Dialog({
       ref={dialogRef}
       onClose={onClose}
       aria-label={label}
-      className={`m-auto ${WIDTH_CLASSES[width]} overflow-hidden rounded-[20px] bg-card p-0 text-ink shadow-[0_30px_106px_rgba(0,0,0,0.6)] backdrop:bg-black/50 motion-safe:animate-dialog-in motion-safe:backdrop:animate-fade-in max-md:mb-0 max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:motion-safe:animate-sheet-up`}
+      className={`m-auto ${WIDTH_CLASSES[width]} overflow-x-hidden overflow-y-auto rounded-[20px] bg-card p-0 text-ink shadow-[0_30px_106px_rgba(0,0,0,0.6)] backdrop:bg-black/50 motion-safe:animate-dialog-in motion-safe:backdrop:animate-fade-in max-md:mb-0 max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:motion-safe:animate-sheet-up`}
     >
       {children}
     </dialog>
+  )
+}
+
+interface DialogHeaderProps {
+  readonly title: string
+  readonly detail: ReactNode
+  readonly start?: ReactNode
+  readonly actions?: ReactNode
+  readonly onClose: () => void
+}
+
+export function DialogHeader({
+  title,
+  detail,
+  start,
+  actions,
+  onClose,
+}: DialogHeaderProps): ReactElement {
+  return (
+    <header
+      className={`flex items-center gap-2 pt-4 pr-4 pb-1 ${start === undefined ? 'pl-6' : 'pl-4'}`}
+    >
+      {start}
+      <div className="grid min-w-0 flex-1 gap-1">
+        <h2 className="text-lg leading-snug font-bold wrap-anywhere">{title}</h2>
+        <div className="text-[13px] text-muted">{detail}</div>
+      </div>
+      {actions}
+      <IconButton icon={X} label="Close" onClick={onClose} />
+    </header>
   )
 }
 
