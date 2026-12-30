@@ -86,7 +86,7 @@ func NewHandler(deps Deps) http.Handler {
 	if deps.Frontend != nil {
 		mux.Handle("GET /", spaHandler(deps.Frontend))
 	}
-	handler := requireWorkerToken(deps.Compression, mux)
+	handler := requireMachineToken(deps.Compression, deps.Logger, mux)
 	if deps.IsCloud {
 		handler = RejectLibraryOnlyRoutes(handler)
 	}

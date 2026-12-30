@@ -42,6 +42,10 @@ type LeaseStore interface {
 	Find(ctx context.Context, path string) (Lease, bool, error)
 	Release(ctx context.Context, path, claimID string) error
 	ReleaseClaim(ctx context.Context, claimID string) error
+	// ReleaseWorker gives back everything a machine holds.
+	ReleaseWorker(ctx context.Context, worker string) error
+	// ListClaim returns the unexpired leases of a claim.
+	ListClaim(ctx context.Context, claimID string, now time.Time) ([]Lease, error)
 }
 
 // HistoryEntry records who replaced a video and when, so the encodes of one machine can be found again.
@@ -55,8 +59,16 @@ type HistoryEntry struct {
 	SSIMMin float64
 }
 
+// WorkerTotals is what one machine compressed, over all courses.
+type WorkerTotals struct {
+	Videos      int
+	BytesBefore int64
+	BytesAfter  int64
+}
+
 type HistoryStore interface {
 	Record(ctx context.Context, entry HistoryEntry) error
+	TotalsByWorker(ctx context.Context) (map[string]WorkerTotals, error)
 }
 
 func (service *Service) now() time.Time {

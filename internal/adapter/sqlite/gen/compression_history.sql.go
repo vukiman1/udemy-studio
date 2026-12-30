@@ -58,3 +58,44 @@ func (q *Queries) RecordCompressionHistory(ctx context.Context, arg RecordCompre
 	)
 	return err
 }
+
+const totalCompressionHistory = `-- name: TotalCompressionHistory :many
+SELECT worker_name, COUNT(*) AS videos,
+    CAST(SUM(bytes_before) AS INTEGER) AS bytes_before, CAST(SUM(bytes_after) AS INTEGER) AS bytes_after
+FROM compression_history GROUP BY worker_name
+`
+
+type TotalCompressionHistoryRow struct {
+	WorkerName  string
+	Videos      int64
+	BytesBefore int64
+	BytesAfter  int64
+}
+
+func (q *Queries) TotalCompressionHistory(ctx context.Context) ([]TotalCompressionHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, totalCompressionHistory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TotalCompressionHistoryRow{}
+	for rows.Next() {
+		var i TotalCompressionHistoryRow
+		if err := rows.Scan(
+			&i.WorkerName,
+			&i.Videos,
+			&i.BytesBefore,
+			&i.BytesAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -1,9 +1,14 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { apiClient } from './client'
 import { ApiRequestError, QUERY_KEYS } from './queries'
-import type { CompressionPlan, CompressionRun, CompressionWorkers } from './types'
+import type {
+  CompressionMachine,
+  CompressionMachines,
+  CompressionPlan,
+  CompressionRun,
+} from './types'
 
-const WORKERS_POLL_MS = 5_000
+const MACHINES_POLL_MS = 5_000
 
 export function isCompressing(run: CompressionRun | undefined): boolean {
   return run?.state === 'queued' || run?.state === 'running'
@@ -48,22 +53,46 @@ export async function cancelCompression(courseId: string): Promise<void> {
     throw new ApiRequestError(`cancel compression of ${courseId}`, response.status, error?.detail)
 }
 
-export function useCompressionWorkers(): UseQueryResult<CompressionWorkers> {
+export function useCompressionMachines(): UseQueryResult<CompressionMachines> {
   return useQuery({
-    queryKey: QUERY_KEYS.compressionWorkers,
-    refetchInterval: WORKERS_POLL_MS,
+    queryKey: QUERY_KEYS.compressionMachines,
+    refetchInterval: MACHINES_POLL_MS,
     queryFn: async () => {
-      const { data, error, response } = await apiClient.GET('/api/compression/workers')
+      const { data, error, response } = await apiClient.GET('/api/compression/machines')
       if (data === undefined)
-        throw new ApiRequestError('list helping machines', response.status, error.detail)
+        throw new ApiRequestError('list machines', response.status, error.detail)
       return data
     },
   })
 }
 
-export async function createWorkerToken(): Promise<string> {
-  const { data, error, response } = await apiClient.POST('/api/compression/worker-token')
+export async function addMachine(name: string): Promise<CompressionMachine> {
+  const { data, error, response } = await apiClient.POST('/api/compression/machines', {
+    body: { name },
+  })
   if (data === undefined)
-    throw new ApiRequestError('make a worker token', response.status, error.detail)
+    throw new ApiRequestError(`add machine ${name}`, response.status, error.detail)
+  return data
+}
+
+export async function removeMachine(machineId: string): Promise<void> {
+  const { error, response } = await apiClient.DELETE('/api/compression/machines/{machineId}', {
+    params: { path: { machineId } },
+  })
+  if (!response.ok) throw new ApiRequestError('remove the machine', response.status, error?.detail)
+}
+
+export async function createMachineToken(machineId: string): Promise<string> {
+  const { data, error, response } = await apiClient.POST(
+    '/api/compression/machines/{machineId}/token',
+    { params: { path: { machineId } } },
+  )
+  if (data === undefined) throw new ApiRequestError('make a token', response.status, error.detail)
   return data.token
+}
+
+export async function turnOffSharedToken(): Promise<void> {
+  const { error, response } = await apiClient.DELETE('/api/compression/shared-token')
+  if (!response.ok)
+    throw new ApiRequestError('turn off the shared token', response.status, error?.detail)
 }

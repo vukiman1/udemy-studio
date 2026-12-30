@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -13,17 +14,17 @@ import (
 
 const (
 	// workerRoutesPrefix starts every route for machines helping with compression; they present the worker token.
-	workerRoutesPrefix  = apiPrefix + "compression/claims"
-	compressionSource   = "GET " + workerRoutesPrefix + "/{claimId}/videos/{videoId}/source"
-	bearerPrefix        = "Bearer "
-	maxWorkerNameLength = 64
-	workersOffDetail    = "no machine may help with compression until a worker token is made"
-	workerTokenDetail   = "the worker token is missing or not the current one"
+	workerRoutesPrefix = apiPrefix + "compression/claims"
+	compressionSource  = "GET " + workerRoutesPrefix + "/{claimId}/videos/{videoId}/source"
+	bearerPrefix       = "Bearer "
+	workersOffDetail   = "compression is not available on this server"
 )
 
-// requireWorkerToken lets a machine reach the routes for helping machines only with the current worker token. The token is
-// all that protects them where a proxy lets these routes past its login, as Cloudflare Access can.
-func requireWorkerToken(compression *transcode.Service, next http.Handler) http.Handler {
+type machineKey struct{}
+
+// requireMachineToken lets a machine reach the routes for helping machines only with a valid token, and passes on which
+// machine it is. The token is all that protects them where a proxy lets these routes past its login, as Cloudflare Access can.
+func requireMachineToken(compression *transcode.Service, logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if !strings.HasPrefix(request.URL.Path, workerRoutesPrefix) {
 			next.ServeHTTP(writer, request)
@@ -33,17 +34,19 @@ func requireWorkerToken(compression *transcode.Service, next http.Handler) http.
 			writeProblem(writer, http.StatusNotFound, workersOffDetail)
 			return
 		}
-		token, hasToken := strings.CutPrefix(request.Header.Get("Authorization"), bearerPrefix)
-		enabled, valid, err := compression.CheckWorkerToken(request.Context(), token)
+		token, isBearer := strings.CutPrefix(request.Header.Get("Authorization"), bearerPrefix)
+		if !isBearer {
+			token = ""
+		}
+		machine, err := compression.Authenticate(request.Context(), token)
 		switch {
+		case errors.Is(err, transcode.ErrBadToken):
+			writeProblem(writer, http.StatusUnauthorized, err.Error())
 		case err != nil:
-			writeProblem(writer, http.StatusInternalServerError, "could not check the worker token")
-		case !enabled:
-			writeProblem(writer, http.StatusNotFound, workersOffDetail)
-		case !hasToken || !valid:
-			writeProblem(writer, http.StatusUnauthorized, workerTokenDetail)
+			logger.Error("could not check a machine's token", "err", err)
+			writeProblem(writer, http.StatusInternalServerError, "could not check the token")
 		default:
-			next.ServeHTTP(writer, request)
+			next.ServeHTTP(writer, request.WithContext(context.WithValue(request.Context(), machineKey{}, machine)))
 		}
 	})
 }
@@ -70,61 +73,19 @@ func (files libraryFiles) serveCompressionSource(compression *transcode.Service)
 	}
 }
 
-func (server apiServer) CreateCompressionWorkerToken(ctx context.Context, _ gen.CreateCompressionWorkerTokenRequestObject) (gen.CreateCompressionWorkerTokenResponseObject, error) {
-	if server.deps.Compression == nil {
-		return gen.CreateCompressionWorkerToken503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
-	}
-	token, err := server.deps.Compression.NewWorkerToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return gen.CreateCompressionWorkerToken201JSONResponse{Token: token}, nil
-}
-
-func (server apiServer) ListCompressionWorkers(ctx context.Context, _ gen.ListCompressionWorkersRequestObject) (gen.ListCompressionWorkersResponseObject, error) {
-	if server.deps.Compression == nil {
-		return gen.ListCompressionWorkers503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
-	}
-	statuses, isEnabled, err := server.deps.Compression.Workers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	workers := make([]gen.CompressionWorkerStatus, len(statuses))
-	for position, status := range statuses {
-		videos := make([]gen.CompressionWorkerVideo, len(status.Videos))
-		for index, video := range status.Videos {
-			videos[index] = gen.CompressionWorkerVideo{
-				CourseId: video.CourseID, Chapter: video.Chapter, LectureTitle: video.LectureTitle,
-				State:          gen.CompressionWorkerVideoState(video.State),
-				EncodedSeconds: video.Encoded.Seconds(), LengthSeconds: video.Length.Seconds(),
-			}
-		}
-		workers[position] = gen.CompressionWorkerStatus{
-			Name: status.Name, IsOnline: status.IsOnline, LastSeenAt: status.LastSeen, Finished: status.Finished, Videos: videos,
-		}
-	}
-	return gen.ListCompressionWorkers200JSONResponse{IsEnabled: isEnabled, Workers: workers}, nil
-}
-
 func (server apiServer) ClaimCompressionVideos(ctx context.Context, request gen.ClaimCompressionVideosRequestObject) (gen.ClaimCompressionVideosResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.ClaimCompressionVideos404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
-	}
-	worker := transcode.Worker{Name: strings.TrimSpace(request.Body.Worker.Name)}
-	if worker.Name == "" || len(worker.Name) > maxWorkerNameLength || worker.Name == transcode.ServerWorker {
-		return gen.ClaimCompressionVideos400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(errBadWorkerName)}, nil
-	}
-	if request.Body.Worker.Os != nil {
-		worker.OS = *request.Body.Worker.Os
-	}
-	if request.Body.Worker.Cores != nil {
-		worker.Cores = *request.Body.Worker.Cores
 	}
 	maxVideos := 0
 	if request.Body.MaxVideos != nil {
 		maxVideos = *request.Body.MaxVideos
 	}
-	claim, ok, err := server.deps.Compression.Claim(ctx, worker, maxVideos)
+	machine, _ := ctx.Value(machineKey{}).(transcode.Machine)
+	claim, ok, err := server.deps.Compression.Claim(ctx, machine, request.Body.Worker.Name, maxVideos)
+	if errors.Is(err, transcode.ErrBadMachineName) {
+		return gen.ClaimCompressionVideos400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -145,8 +106,6 @@ func (server apiServer) ClaimCompressionVideos(ctx context.Context, request gen.
 		Videos:           videos,
 	}, nil
 }
-
-var errBadWorkerName = errors.New("worker.name must be 1 to 64 characters and not \"server\"")
 
 func (server apiServer) HeartbeatCompressionClaim(ctx context.Context, request gen.HeartbeatCompressionClaimRequestObject) (gen.HeartbeatCompressionClaimResponseObject, error) {
 	if server.deps.Compression == nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -50,19 +49,6 @@ type Comparer interface {
 	CompareFrames(ctx context.Context, original, encoded string, at []time.Duration) ([]float64, error)
 }
 
-// TokenStore keeps the SHA-256 of the token helping machines present.
-type TokenStore interface {
-	WorkerTokenHash(ctx context.Context) (string, bool, error)
-	SaveWorkerTokenHash(ctx context.Context, hash string) error
-}
-
-// Worker describes a machine helping with encoding.
-type Worker struct {
-	Name  string
-	OS    string
-	Cores int
-}
-
 type ClaimedVideo struct {
 	LectureID    string
 	Chapter      string
@@ -95,8 +81,16 @@ type RemoteOutcome struct {
 }
 
 // Claim leases a machine the last chapter of the queue that still has videos nobody holds, so it works
-// from the end while this server works from the start. It reports false when nothing is left.
-func (service *Service) Claim(ctx context.Context, worker Worker, maxVideos int) (Claim, bool, error) {
+// from the end while this server works from the start. It reports false when nothing is left. The machine is the one
+// Authenticate found, and reportedName what it calls itself, which counts only when the shared token was presented.
+func (service *Service) Claim(ctx context.Context, machine Machine, reportedName string, maxVideos int) (Claim, bool, error) {
+	if machine.ID == "" {
+		var err error
+		if machine, err = service.machineNamed(ctx, reportedName); err != nil {
+			return Claim{}, false, err
+		}
+	}
+	service.sawMachine(ctx, machine.Name)
 	if maxVideos <= 0 || maxVideos > claimMaxVideos {
 		maxVideos = claimMaxVideos
 	}
@@ -111,7 +105,7 @@ func (service *Service) Claim(ctx context.Context, worker Worker, maxVideos int)
 		work := service.work[courseID]
 		chapters := byChapter(work.plan.Candidates)
 		for _, chapter := range slices.Backward(chapters) {
-			taken, err := service.leaseFromEnd(ctx, claim.ID, worker.Name, work, chapter, maxVideos)
+			taken, err := service.leaseFromEnd(ctx, claim.ID, machine.Name, work, chapter, maxVideos)
 			if err != nil {
 				return Claim{}, false, errors.Join(err, service.deps.Leases.ReleaseClaim(context.WithoutCancel(ctx), claim.ID))
 			}
@@ -124,12 +118,12 @@ func (service *Service) Claim(ctx context.Context, worker Worker, maxVideos int)
 					SizeBytes: candidate.Media.SizeBytes, Duration: candidate.Media.Duration,
 				})
 			}
-			service.sawWorker(worker, courseID, claim)
-			service.deps.Logger.Info("videos leased to another machine", "worker", worker.Name, "claim", claim.ID, "chapter", chapterOf(taken[0].Path), "videos", len(taken))
+			service.claims[machine.Name] = &machineClaim{id: claim.ID, videos: machineVideos(courseID, taken)}
+			service.deps.Logger.Info("videos leased to another machine", "worker", machine.Name, "claim", claim.ID, "chapter", chapterOf(taken[0].Path), "videos", len(taken))
 			return claim, true, nil
 		}
 	}
-	service.sawWorker(worker, "", Claim{})
+	delete(service.claims, machine.Name)
 	return Claim{}, false, nil
 }
 
@@ -188,7 +182,14 @@ func (service *Service) Heartbeat(ctx context.Context, claimID string, progress 
 	if held == 0 {
 		return ErrClaimGone
 	}
-	service.noteProgress(claimID, progress)
+	// The machine keeps its videos even if its progress cannot be shown.
+	leases, err := service.deps.Leases.ListClaim(ctx, claimID, now)
+	if err != nil || len(leases) == 0 {
+		service.deps.Logger.Warn("progress of a machine not noted", "claim", claimID, "err", err)
+		return nil
+	}
+	service.sawMachine(ctx, leases[0].Worker)
+	service.noteProgress(leases[0].Worker, claimID, leases, progress)
 	return nil
 }
 
@@ -218,7 +219,7 @@ func (service *Service) ReleaseClaim(ctx context.Context, claimID string) error 
 	if err := service.deps.Leases.ReleaseClaim(ctx, claimID); err != nil {
 		return err
 	}
-	service.updateWorker(claimID, func(status *WorkerStatus) { status.Videos = nil })
+	service.forgetClaim(claimID)
 	service.forgetUploads(claimID)
 	service.signalRemote()
 	return nil
@@ -231,7 +232,7 @@ func (service *Service) ReportFailure(ctx context.Context, claimID, lectureID, r
 		return err
 	}
 	service.deps.Logger.Warn("another machine could not encode a video; encoding it here", "path", path, "claim", claimID, "reason", reason)
-	service.noteVideoDone(claimID, lectureID, false)
+	service.noteVideoDone(claimID, lectureID)
 	service.giveBack(ctx, path, claimID)
 	return nil
 }
@@ -397,7 +398,7 @@ func (service *Service) settleRemote(ctx context.Context, claimID, lectureID str
 		}
 	}
 	service.deps.Logger.Info("another machine's encode received", "path", path, "worker", lease.Worker, "outcome", outcome.Kind, "reason", outcome.Reason, "ssim_min", ssimMin)
-	service.noteVideoDone(claimID, lectureID, outcome.Kind != RemoteFailed)
+	service.noteVideoDone(claimID, lectureID)
 	switch outcome.Kind {
 	case RemoteCompressed:
 		service.settle(courseID, candidate, fileResult{kind: fileCompressed, bytesAfter: service.sizeAfter(path)})
@@ -542,27 +543,4 @@ func meanAndMin(scores []float64) (float64, float64) {
 		sum += score
 	}
 	return sum / float64(len(scores)), slices.Min(scores)
-}
-
-// NewWorkerToken makes the token helping machines present, replacing any earlier one; only its hash is kept.
-func (service *Service) NewWorkerToken(ctx context.Context) (string, error) {
-	token := rand.Text()
-	if err := service.deps.Tokens.SaveWorkerTokenHash(ctx, tokenHash(token)); err != nil {
-		return "", err
-	}
-	return token, nil
-}
-
-// CheckWorkerToken reports whether helping machines are enabled at all, by a token having been made, and whether this one is it.
-func (service *Service) CheckWorkerToken(ctx context.Context, token string) (enabled, valid bool, err error) {
-	hash, found, err := service.deps.Tokens.WorkerTokenHash(ctx)
-	if err != nil || !found {
-		return false, false, err
-	}
-	return true, subtle.ConstantTimeCompare([]byte(tokenHash(token)), []byte(hash)) == 1, nil
-}
-
-func tokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
 }

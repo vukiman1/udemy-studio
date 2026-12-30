@@ -114,6 +114,25 @@ func (store *CompressionLeaseStore) ReleaseClaim(ctx context.Context, claimID st
 	return nil
 }
 
+func (store *CompressionLeaseStore) ReleaseWorker(ctx context.Context, worker string) error {
+	if err := store.queries.ReleaseCompressionWorker(ctx, worker); err != nil {
+		return fmt.Errorf("release the leases of %q: %w", worker, err)
+	}
+	return nil
+}
+
+func (store *CompressionLeaseStore) ListClaim(ctx context.Context, claimID string, now time.Time) ([]transcode.Lease, error) {
+	rows, err := store.queries.ListCompressionClaim(ctx, gen.ListCompressionClaimParams{ClaimID: claimID, Now: now.UnixMilli()})
+	if err != nil {
+		return nil, fmt.Errorf("list the leases of claim %q: %w", claimID, err)
+	}
+	leases := make([]transcode.Lease, len(rows))
+	for position, row := range rows {
+		leases[position] = leaseFromRow(row)
+	}
+	return leases, nil
+}
+
 func leaseFromRow(row gen.CompressionLease) transcode.Lease {
 	return transcode.Lease{
 		Path:          row.VideoPath,

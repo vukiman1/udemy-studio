@@ -138,6 +138,9 @@ func TestAHeartbeatRenewsOnlyTheClaimsUnexpiredLeases(t *testing.T) {
 	if renewed, err := store.RenewClaim(t.Context(), "mac", later.Add(3*time.Minute), later); err != nil || renewed != 1 {
 		t.Fatalf("RenewClaim = %d, %v; want only the unexpired lease renewed", renewed, err)
 	}
+	if leases, err := store.ListClaim(t.Context(), "mac", later); err != nil || len(leases) != 1 || leases[0].Path != leasedVideo {
+		t.Errorf("ListClaim = %+v, %v; want only the unexpired lease", leases, err)
+	}
 	lease, found, err := store.Find(t.Context(), leasedVideo)
 	if err != nil || !found || !lease.ExpiresAt.Equal(later.Add(3*time.Minute)) {
 		t.Errorf("Find = %+v, %v, %v; want the renewed expiry", lease, found, err)
@@ -150,22 +153,23 @@ func TestAHeartbeatRenewsOnlyTheClaimsUnexpiredLeases(t *testing.T) {
 	}
 }
 
-func TestTheWorkerTokenIsKeptAsItsHashOnly(t *testing.T) {
-	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "app.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	store := NewCompressionTokenStore(database)
-	if _, found, err := store.WorkerTokenHash(t.Context()); err != nil || found {
-		t.Fatalf("WorkerTokenHash before any = %v, %v", found, err)
-	}
-	for _, hash := range []string{"first", "second"} {
-		if err := store.SaveWorkerTokenHash(t.Context(), hash); err != nil {
-			t.Fatalf("SaveWorkerTokenHash: %v", err)
+func TestAMachinesLeasesAreReleasedTogetherAndNoOtherMachines(t *testing.T) {
+	store := openLeaseStore(t)
+	now := time.UnixMilli(1_800_000_000_000)
+	other := leaseFor("other", now.Add(time.Minute))
+	other.Path = "course/01 - Intro/002 Setup.mp4"
+	for _, lease := range []transcode.Lease{leaseFor("mac", now.Add(time.Minute)), other} {
+		if _, acquired, err := store.Acquire(t.Context(), lease, now); err != nil || !acquired {
+			t.Fatalf("Acquire %s = %v, %v", lease.Path, acquired, err)
 		}
 	}
-	if hash, found, err := store.WorkerTokenHash(t.Context()); err != nil || !found || hash != "second" {
-		t.Errorf("WorkerTokenHash = %q, %v, %v; want the latest", hash, found, err)
+	if err := store.ReleaseWorker(t.Context(), "mac-machine"); err != nil {
+		t.Fatalf("ReleaseWorker: %v", err)
+	}
+	if _, found, err := store.Find(t.Context(), leasedVideo); err != nil || found {
+		t.Errorf("Find of a released lease = %v, %v; want none", found, err)
+	}
+	if _, found, err := store.Find(t.Context(), other.Path); err != nil || !found {
+		t.Errorf("Find of the other machine's lease = %v, %v; want it kept", found, err)
 	}
 }

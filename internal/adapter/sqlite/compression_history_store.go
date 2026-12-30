@@ -50,3 +50,15 @@ func (store *CompressionHistoryStore) Find(ctx context.Context, path string) (tr
 		BytesBefore: row.BytesBefore, BytesAfter: row.BytesAfter, SSIMMin: row.SsimMin.Float64,
 	}, true, nil
 }
+
+func (store *CompressionHistoryStore) TotalsByWorker(ctx context.Context) (map[string]transcode.WorkerTotals, error) {
+	rows, err := store.queries.TotalCompressionHistory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("add up what each machine compressed: %w", err)
+	}
+	totals := make(map[string]transcode.WorkerTotals, len(rows))
+	for _, row := range rows {
+		totals[row.WorkerName] = transcode.WorkerTotals{Videos: int(row.Videos), BytesBefore: row.BytesBefore, BytesAfter: row.BytesAfter}
+	}
+	return totals, nil
+}
