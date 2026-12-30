@@ -38,7 +38,7 @@ Thư viện hiện có 981 video, 67 GB. Ước lượng thô: server nén một
 - **Máy nén không bao giờ ghi vào bản gốc.** Nó chỉ tải về một bản sao. Server nhận kết quả vào file tạm ẩn (`.<tên>.h265.remote.tmp`, đã bị lệnh quét thư viện bỏ qua), kiểm tra đạt mới `rename` đè lên bản gốc. Đây là cách `compressFile` đang làm cho bước nén trên server.
 - **Không bao giờ nén trùng.** Mỗi video phải có khoá trong SQLite thì mới được nén, kể cả bước nén trên server.
 - **Lỗi ở đâu cũng không mất bản gốc.** Mac tắt, mất mạng, ffmpeg lỗi hay gửi file hỏng: khoá hết hạn, video quay lại hàng chờ, bản gốc giữ nguyên.
-- **API máy nén chỉ được bảo vệ bằng token.** Mỗi máy có token riêng trong bảng `compression_machines` (chỉ lưu SHA-256); thêm máy hay đổi token của một máy không ảnh hưởng máy khác. Từ 2026-12-29 máy nén đi được qua domain: Cloudflare Access bỏ qua đăng nhập cho đúng `/api/compression/claims` và `/api/compression/worker.sh`; trang web và các route quản lý máy vẫn phải đăng nhập. Ai có token thì tải được video đang giữ khoá và gửi kết quả lên, nên lộ token thì xoá máy đó hoặc tạo token mới cho nó.
+- **API máy nén chỉ được bảo vệ bằng token.** Mỗi máy có token riêng trong bảng `compression_machines` (chỉ lưu SHA-256); thêm máy hay đổi token của một máy không ảnh hưởng máy khác. Từ 2026-12-29 máy nén đi được qua domain: Cloudflare Access bỏ qua đăng nhập cho đúng `/api/compression/claims`, `/api/compression/worker.sh` và `/api/compression/worker.ps1`; trang web và các route quản lý máy vẫn phải đăng nhập. Ai có token thì tải được video đang giữ khoá và gửi kết quả lên, nên lộ token thì xoá máy đó hoặc tạo token mới cho nó.
 - **Token dùng chung của bản cũ** vẫn chạy cho tới khi bấm Turn off. Máy dùng token này hiện theo tên nó tự khai.
 - **Tắt mặc định.** Chưa thêm máy và tạo token thì mọi request vào API máy nén đều bị trả 401.
 
@@ -90,6 +90,7 @@ Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims
 | `POST /api/compression/staged/merge`, `/discard` | Thay bản gốc bằng bản nén (không hoàn tác được); hoặc xoá bản nén, giữ bản gốc. |
 | `DELETE /api/compression/shared-token` | Tắt token dùng chung của bản cũ. |
 | `GET /api/compression/worker.sh` | Script máy nén, địa chỉ server đã điền sẵn. Không cần token. (Phase 3) |
+| `GET /api/compression/worker.ps1` | Như trên, cho Windows (PowerShell 5.1 trở lên, cần ffmpeg cài sẵn) |
 | `POST /api/compression/claims` | Body `{worker: {name, os, cores}, maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
 | `GET /api/compression/claims/{claimId}/videos/{videoId}/source` | Tải bản gốc qua `http.ServeContent`, hỗ trợ `Range` để tải tiếp khi đứt mạng. |
 | `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn mọi khoá của claim; trả 409 khi claim không còn giữ video nào. Phase 4 dùng phần tiến độ để hiện trên trang Nén. |

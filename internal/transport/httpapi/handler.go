@@ -81,7 +81,8 @@ func NewHandler(deps Deps) http.Handler {
 	if deps.Compression != nil {
 		mux.HandleFunc(compressionSource, files.serveCompressionSource(deps.Compression))
 		mux.HandleFunc(stagedVideoRoute, files.serveStagedVideo(deps.Compression))
-		mux.HandleFunc("GET "+workerScriptPath, serveWorkerScript(deps.Version))
+		mux.HandleFunc("GET "+workerScriptPath, serveWorkerScript(workerScript, shellContentType, deps.Version))
+		mux.HandleFunc("GET "+windowsWorkerScriptPath, serveWorkerScript(windowsWorkerScript, powerShellContentType, deps.Version))
 	}
 
 	if deps.Frontend != nil {

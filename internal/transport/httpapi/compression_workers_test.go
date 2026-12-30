@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/vukiman1/udemy-studio/internal/adapter/sqlite"
 	"github.com/vukiman1/udemy-studio/internal/transcode"
@@ -189,6 +190,14 @@ func TestTheWorkerScriptPointsBackAtTheServerItCameFrom(t *testing.T) {
 	status, script = app.send(t, http.MethodGet, "/api/compression/worker.sh", "", "", map[string]string{"X-Forwarded-Proto": "https"})
 	if status != http.StatusOK || !strings.Contains(string(script), "SERVER_URL='https://"+host+"'") {
 		t.Errorf("script behind an https proxy = %d, want it to call back over https", status)
+	}
+	status, script = app.send(t, http.MethodGet, "/api/compression/worker.ps1", "", "", nil)
+	if status != http.StatusOK || !strings.Contains(string(script), "$Server = 'http://"+host+"'") || strings.Contains(string(script), "__") {
+		t.Errorf("script for Windows = %d, want it filled in with %s:\n%.400s", status, host, script)
+	}
+	// Windows PowerShell 5.1 may read it as another encoding.
+	if strings.ContainsFunc(string(script), func(character rune) bool { return character > unicode.MaxASCII }) {
+		t.Error("the script for Windows holds more than ASCII")
 	}
 }
 

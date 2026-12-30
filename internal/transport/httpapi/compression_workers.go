@@ -52,7 +52,7 @@ func requireMachineToken(compression *transcode.Service, logger *slog.Logger, ne
 }
 
 func isWorkerRoute(path string) bool {
-	return strings.HasPrefix(path, workerRoutesPrefix) || path == workerScriptPath
+	return strings.HasPrefix(path, workerRoutesPrefix) || path == workerScriptPath || path == windowsWorkerScriptPath
 }
 
 // serveCompressionSource sends a helping machine the original of a video its claim holds, with Range support.
