@@ -3,19 +3,26 @@ import { useState, type ReactElement } from 'react'
 import { createJob, useJobDetail } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { Job } from '../../../api/types'
-import { Dialog, DialogBody, DialogFooter, DialogWidth } from '../../../app/Dialog'
+import { Dialog, DialogBody, DialogHeader, DialogWidth } from '../../../app/Dialog'
 import { DialogSkeleton } from '../../../app/DialogSkeleton'
-import { Button, ButtonVariant } from '../../../ui/Button'
 import { upsertJob } from '../job-list'
+import { DownloadHistory } from './DownloadHistory'
 import { JobChapterList } from './JobChapterList'
 import { UnavailableSummary } from './UnavailableSummary'
 
 interface JobDetailDialogProps {
   readonly job: Job
+  readonly attempts: readonly Job[]
+  readonly onShowAttempt: (jobId: string) => void
   readonly onClose: () => void
 }
 
-export function JobDetailDialog({ job, onClose }: JobDetailDialogProps): ReactElement {
+export function JobDetailDialog({
+  job,
+  attempts,
+  onShowAttempt,
+  onClose,
+}: JobDetailDialogProps): ReactElement {
   const queryClient = useQueryClient()
   const detail = useJobDetail(job.id, job.status)
   const [retryQueued, setRetryQueued] = useState<ReadonlySet<number>>(new Set())
@@ -36,7 +43,24 @@ export function JobDetailDialog({ job, onClose }: JobDetailDialogProps): ReactEl
       width={DialogWidth.Wide}
       onClose={onClose}
     >
+      <DialogHeader
+        title={job.progress.courseTitle || job.courseUrl}
+        detail={
+          <a
+            className="wrap-anywhere hover:underline"
+            href={job.courseUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {job.courseUrl}
+          </a>
+        }
+        onClose={onClose}
+      />
       <DialogBody>
+        {attempts.length > 1 && (
+          <DownloadHistory jobs={attempts} shownId={job.id} onShow={onShowAttempt} />
+        )}
         {detail.data !== undefined && <UnavailableSummary detail={detail.data} />}
         {detail.data !== undefined && (
           <JobChapterList
@@ -59,11 +83,6 @@ export function JobDetailDialog({ job, onClose }: JobDetailDialogProps): ReactEl
           </p>
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant={ButtonVariant.Ghost} onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
     </Dialog>
   )
 }

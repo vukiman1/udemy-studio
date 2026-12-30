@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { LoginStatus, PastedLogin } from '../../api/types'
-import { courseHost, LoginSourceKind, resolveLoginSource } from './login-source'
+import type { Job, LoginStatus, PastedLogin } from '../../api/types'
+import {
+  courseHost,
+  LoginNeed,
+  loginNeed,
+  LoginSourceKind,
+  resolveLoginSource,
+} from './login-source'
 
 const HOST = 'acme.udemy.com'
 const PASTED: PastedLogin = {
@@ -34,5 +40,36 @@ describe('courseHost', () => {
   it('reads the portal from a course link and ignores text that is not a link', () => {
     expect(courseHost(' https://Acme.udemy.com/course/go/learn/ ')).toBe(HOST)
     expect(courseHost('not a link')).toBeUndefined()
+  })
+})
+
+describe('loginNeed', () => {
+  const rejected: Job = {
+    id: 'job',
+    courseUrl: `https://${HOST}/course/go/`,
+    status: 'failed',
+    errorKind: 'login',
+    createdAt: '2026-12-20T00:00:00Z',
+    failures: [],
+    progress: {
+      courseTitle: '',
+      totalLectures: 0,
+      finishedCount: 0,
+      pendingSeconds: 0,
+      doneSeconds: 0,
+    },
+  }
+
+  it('asks for a login when none is usable', () => {
+    const expired = { ...CHROME_STATUS, hosts: [{ host: HOST, isExpired: true }] }
+    expect(loginNeed([], undefined, undefined)).toBe(LoginNeed.Missing)
+    expect(loginNeed([], expired, undefined)).toBe(LoginNeed.Missing)
+    expect(loginNeed([], CHROME_STATUS, undefined)).toBeUndefined()
+  })
+
+  it('asks again after Udemy turned a download away, until the token is replaced', () => {
+    expect(loginNeed([PASTED], undefined, rejected)).toBe(LoginNeed.Rejected)
+    const replaced = { ...PASTED, savedAt: '2026-12-21T00:00:00Z' }
+    expect(loginNeed([replaced], undefined, rejected)).toBeUndefined()
   })
 })
