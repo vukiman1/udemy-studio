@@ -1,10 +1,13 @@
-import type { ReactElement } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useState, type ReactElement } from 'react'
 import { useMachineEvents } from '../../api/compression-queries'
 import type { CompressionMachineEvent } from '../../api/types'
 import { DISPLAY_LOCALE } from '../../app/display-locale'
+import { IconButton } from '../../ui/IconButton'
 import { ErrorText } from './ErrorText'
 import { formatBytes } from './format'
 
+const EVENTS_PER_PAGE = 10
 const TIME_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
   day: '2-digit',
   month: '2-digit',
@@ -28,38 +31,66 @@ interface MachineHistoryProps {
 
 export function MachineHistory({ machine }: MachineHistoryProps): ReactElement | null {
   const events = useMachineEvents(machine)
+  const [chosenPage, setPage] = useState(0)
   if (events.isError) return <ErrorText message={events.error.message} />
   if (events.data === undefined || events.data.length === 0) return null
+  const pages = Math.ceil(events.data.length / EVENTS_PER_PAGE)
+  const page = Math.min(chosenPage, pages - 1)
+  const start = page * EVENTS_PER_PAGE
   return (
-    <section className="grid gap-2" aria-label="History">
-      <h3 className="text-[15px] font-semibold">History</h3>
-      <ol className="max-h-64 divide-y divide-line overflow-y-auto border-y border-line text-[13px]">
-        {events.data.map((event, position) => (
-          <li
-            // Newest first, so counting from the end keeps each event's key as others arrive.
-            key={`${event.at}-${event.kind}-${event.lectureTitle ?? ''}-${String(events.data.length - position)}`}
-            className="flex gap-3 py-2"
-          >
-            <time className="w-24 shrink-0 text-muted tabular-nums" dateTime={event.at}>
+    <details className="group text-[13px]">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 font-semibold [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          className="size-4 text-muted transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        History
+      </summary>
+      <ol className="grid gap-1.5 pt-1.5 pl-[22px]" aria-label="History">
+        {events.data.slice(start, start + EVENTS_PER_PAGE).map((event, position) => (
+          <li key={start + position} className="flex gap-3">
+            <time className="shrink-0 text-muted tabular-nums" dateTime={event.at}>
               {TIME_FORMAT.format(new Date(event.at))}
             </time>
-            <span className="min-w-0 flex-1 wrap-anywhere">
-              <span className={event.kind === 'failed' ? 'text-danger' : undefined}>
-                {LABELS[event.kind]}
-              </span>
-              {event.videos > 0 && ` ${event.lectureTitle ?? `${String(event.videos)} videos`}`}
-              {event.reason !== undefined && (
-                <span className="block text-muted">{event.reason}</span>
-              )}
+            <span
+              className={`min-w-0 wrap-anywhere ${event.kind === 'failed' ? 'text-danger' : ''}`}
+            >
+              {describe(event)}
             </span>
-            {(event.kind === 'compressed' || event.kind === 'merged') && (
-              <span className="shrink-0 text-muted tabular-nums">
-                {formatBytes(event.bytesBefore)} → {formatBytes(event.bytesAfter)}
-              </span>
-            )}
           </li>
         ))}
       </ol>
-    </section>
+      {pages > 1 && (
+        <div className="flex items-center justify-end gap-1 text-muted tabular-nums">
+          <IconButton
+            icon={ChevronLeft}
+            label="Newer"
+            disabled={page === 0}
+            onClick={() => {
+              setPage(page - 1)
+            }}
+          />
+          {page + 1} / {pages}
+          <IconButton
+            icon={ChevronRight}
+            label="Older"
+            disabled={page === pages - 1}
+            onClick={() => {
+              setPage(page + 1)
+            }}
+          />
+        </div>
+      )}
+    </details>
   )
+}
+
+function describe(event: CompressionMachineEvent): string {
+  const { kind, videos, lectureTitle, reason, bytesBefore, bytesAfter } = event
+  const subject = videos === 0 ? '' : ` ${lectureTitle ?? `${String(videos)} videos`}`
+  const sizes =
+    kind === 'compressed' || kind === 'merged'
+      ? ` · ${formatBytes(bytesBefore)} → ${formatBytes(bytesAfter)}`
+      : ''
+  return `${LABELS[kind]}${subject}${sizes}${reason === undefined ? '' : `: ${reason}`}`
 }

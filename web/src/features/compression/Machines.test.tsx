@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   CompressionMachine,
@@ -260,7 +260,7 @@ describe('Machines', () => {
     })
   })
 
-  it('tells what the machine did', async () => {
+  it('tells what the machine did, page by page', async () => {
     const at = '2026-12-30T04:00:00Z'
     const none = { at, videos: 0, bytesBefore: 0, bytesAfter: 0 }
     renderMachines(
@@ -270,14 +270,17 @@ describe('Machines', () => {
       [
         { ...none, kind: 'merged', videos: 8, bytesBefore: 2_000_000, bytesAfter: 1_000_000 },
         { ...none, kind: 'failed', videos: 1, lectureTitle: 'Upper', reason: 'ffmpeg crashed' },
+        ...Array.from({ length: 8 }, () => ({ ...none, kind: 'disconnected' as const })),
         { ...none, kind: 'connected' },
       ],
     )
     await openMachine(/mac-mini/)
-    const history = await screen.findByRole('region', { name: 'History' })
-    const [merged, failed, connected] = within(history).getAllByRole('listitem')
-    expect(merged).toHaveTextContent('Merged 8 videos2 MB → 1 MB')
-    expect(failed).toHaveTextContent('Failed Upperffmpeg crashed')
-    expect(connected).toHaveTextContent(/Connected$/)
+    fireEvent.click(await screen.findByText('History'))
+    expect(screen.getByText('Merged 8 videos · 2 MB → 1 MB')).toBeInTheDocument()
+    expect(screen.getByText('Failed Upper: ffmpeg crashed')).toBeInTheDocument()
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument()
+    click('Older')
+    expect(screen.getByText('Connected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Older' })).toBeDisabled()
   })
 })
