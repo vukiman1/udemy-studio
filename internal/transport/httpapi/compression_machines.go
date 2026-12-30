@@ -12,7 +12,7 @@ func (server apiServer) ListCompressionMachines(ctx context.Context, _ gen.ListC
 	if server.deps.Compression == nil {
 		return gen.ListCompressionMachines503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
 	}
-	statuses, hasSharedToken, err := server.deps.Compression.Machines(ctx)
+	statuses, err := server.deps.Compression.Machines(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -20,7 +20,7 @@ func (server apiServer) ListCompressionMachines(ctx context.Context, _ gen.ListC
 	for position, status := range statuses {
 		machines[position] = machineResponse(status)
 	}
-	return gen.ListCompressionMachines200JSONResponse{HasSharedToken: hasSharedToken, Machines: machines}, nil
+	return gen.ListCompressionMachines200JSONResponse{Machines: machines}, nil
 }
 
 func machineResponse(status transcode.MachineStatus) gen.CompressionMachine {
@@ -33,11 +33,21 @@ func machineResponse(status transcode.MachineStatus) gen.CompressionMachine {
 		}
 	}
 	machine := gen.CompressionMachine{
-		Id: status.ID, Name: status.Name, HasToken: status.HasToken, MergesAutomatically: status.MergesAutomatically, IsOnline: status.IsOnline,
+		Id: status.ID, Name: status.Name, MergesAutomatically: status.MergesAutomatically, IsOnline: status.IsOnline,
 		Finished: status.Totals.Videos, BytesBefore: status.Totals.BytesBefore, BytesAfter: status.Totals.BytesAfter, Videos: videos,
 	}
 	if !status.LastSeen.IsZero() {
 		machine.LastSeenAt = &status.LastSeen
+	}
+	if status.Command != "" {
+		command := gen.CompressionMachineCommand(status.Command)
+		machine.Command = &command
+	}
+	if request := status.Request; request != nil {
+		machine.Request = &gen.CompressionConnectionRequest{
+			Id: request.ID, RequestedAt: request.RequestedAt,
+			Host: gen.CompressionHost{Name: request.Host.Name, Os: request.Host.OS, Cores: request.Host.Cores},
+		}
 	}
 	return machine
 }
@@ -86,28 +96,36 @@ func (server apiServer) RemoveCompressionMachine(ctx context.Context, request ge
 	return gen.RemoveCompressionMachine204Response{}, nil
 }
 
-func (server apiServer) CreateCompressionMachineToken(ctx context.Context, request gen.CreateCompressionMachineTokenRequestObject) (gen.CreateCompressionMachineTokenResponseObject, error) {
+func (server apiServer) CreateCompressionMachineCommand(ctx context.Context, request gen.CreateCompressionMachineCommandRequestObject) (gen.CreateCompressionMachineCommandResponseObject, error) {
 	if server.deps.Compression == nil {
-		return gen.CreateCompressionMachineToken503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
+		return gen.CreateCompressionMachineCommand503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
 	}
-	token, err := server.deps.Compression.NewMachineToken(ctx, request.MachineId)
+	token, err := server.deps.Compression.NewCommand(ctx, request.MachineId)
 	if errors.Is(err, transcode.ErrMachineNotFound) {
-		return gen.CreateCompressionMachineToken404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+		return gen.CreateCompressionMachineCommand404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return gen.CreateCompressionMachineToken201JSONResponse{Token: token}, nil
+	return gen.CreateCompressionMachineCommand201JSONResponse{Token: token, ExpiresInSeconds: int(transcode.CommandLifetime.Seconds())}, nil
 }
 
-func (server apiServer) DeleteCompressionSharedToken(ctx context.Context, _ gen.DeleteCompressionSharedTokenRequestObject) (gen.DeleteCompressionSharedTokenResponseObject, error) {
+func (server apiServer) AnswerCompressionRequest(ctx context.Context, request gen.AnswerCompressionRequestRequestObject) (gen.AnswerCompressionRequestResponseObject, error) {
 	if server.deps.Compression == nil {
-		return gen.DeleteCompressionSharedToken503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
+		return gen.AnswerCompressionRequest503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
 	}
-	if err := server.deps.Compression.ForgetSharedToken(ctx); err != nil {
+	answer := server.deps.Compression.RejectRequest
+	if request.Body.IsApproved {
+		answer = server.deps.Compression.ApproveRequest
+	}
+	err := answer(ctx, request.RequestId)
+	if errors.Is(err, transcode.ErrRequestGone) || errors.Is(err, transcode.ErrMachineNotFound) {
+		return gen.AnswerCompressionRequest404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	return gen.DeleteCompressionSharedToken204Response{}, nil
+	return gen.AnswerCompressionRequest204Response{}, nil
 }
 
 func (server apiServer) ListCompressionMachineEvents(ctx context.Context, request gen.ListCompressionMachineEventsRequestObject) (gen.ListCompressionMachineEventsResponseObject, error) {

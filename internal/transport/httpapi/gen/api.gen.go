@@ -80,6 +80,24 @@ func (e ArchiveRunState) Valid() bool {
 	}
 }
 
+// Defines values for CompressionMachineCommand.
+const (
+	Expired CompressionMachineCommand = "expired"
+	Unused  CompressionMachineCommand = "unused"
+)
+
+// Valid indicates whether the value is a known member of the CompressionMachineCommand enum.
+func (e CompressionMachineCommand) Valid() bool {
+	switch e {
+	case Expired:
+		return true
+	case Unused:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompressionMachineEventKind.
 const (
 	CompressionMachineEventKindCompressed   CompressionMachineEventKind = "compressed"
@@ -88,6 +106,7 @@ const (
 	CompressionMachineEventKindDisconnected CompressionMachineEventKind = "disconnected"
 	CompressionMachineEventKindFailed       CompressionMachineEventKind = "failed"
 	CompressionMachineEventKindMerged       CompressionMachineEventKind = "merged"
+	CompressionMachineEventKindRejected     CompressionMachineEventKind = "rejected"
 	CompressionMachineEventKindSkipped      CompressionMachineEventKind = "skipped"
 )
 
@@ -105,6 +124,8 @@ func (e CompressionMachineEventKind) Valid() bool {
 	case CompressionMachineEventKindFailed:
 		return true
 	case CompressionMachineEventKindMerged:
+		return true
+	case CompressionMachineEventKindRejected:
 		return true
 	case CompressionMachineEventKindSkipped:
 		return true
@@ -176,6 +197,27 @@ func (e CompressionRunState) Valid() bool {
 	case CompressionRunStateQueued:
 		return true
 	case CompressionRunStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CompressionSessionStateState.
+const (
+	CompressionSessionStateStateApproved CompressionSessionStateState = "approved"
+	CompressionSessionStateStateRejected CompressionSessionStateState = "rejected"
+	CompressionSessionStateStateWaiting  CompressionSessionStateState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the CompressionSessionStateState enum.
+func (e CompressionSessionStateState) Valid() bool {
+	switch e {
+	case CompressionSessionStateStateApproved:
+		return true
+	case CompressionSessionStateStateRejected:
+		return true
+	case CompressionSessionStateStateWaiting:
 		return true
 	default:
 		return false
@@ -623,8 +665,7 @@ type CompressionClaim struct {
 // CompressionClaimRequest defines model for CompressionClaimRequest.
 type CompressionClaimRequest struct {
 	// MaxVideos At most this many videos; the server also caps a claim at 15 videos and 2 GB
-	MaxVideos *int              `json:"maxVideos,omitempty"`
-	Worker    CompressionWorker `json:"worker"`
+	MaxVideos *int `json:"maxVideos,omitempty"`
 }
 
 // CompressionClaimedVideo defines model for CompressionClaimedVideo.
@@ -634,6 +675,13 @@ type CompressionClaimedVideo struct {
 	Id              string  `json:"id"`
 	LectureTitle    string  `json:"lectureTitle"`
 	SizeBytes       int64   `json:"sizeBytes"`
+}
+
+// CompressionConnectionRequest A computer waiting to be let in
+type CompressionConnectionRequest struct {
+	Host        CompressionHost `json:"host"`
+	Id          string          `json:"id"`
+	RequestedAt time.Time       `json:"requestedAt"`
 }
 
 // CompressionCurrent defines model for CompressionCurrent.
@@ -654,31 +702,46 @@ type CompressionHeartbeat struct {
 	Videos []CompressionVideoProgress `json:"videos"`
 }
 
+// CompressionHost defines model for CompressionHost.
+type CompressionHost struct {
+	Cores int `json:"cores"`
+
+	// Name The computer's own host name, shown for the learner to recognize it by
+	Name string `json:"name"`
+	Os   string `json:"os"`
+}
+
 // CompressionMachine defines model for CompressionMachine.
 type CompressionMachine struct {
 	BytesAfter  int64 `json:"bytesAfter"`
 	BytesBefore int64 `json:"bytesBefore"`
 
-	// Finished Its encodes that replaced their originals, over all courses
-	Finished int `json:"finished"`
+	// Command What became of the command last made for it; absent when there is none or it was used
+	Command *CompressionMachineCommand `json:"command,omitempty"`
 
-	// HasToken Whether it has a token of its own
-	HasToken bool   `json:"hasToken"`
+	// Finished Its encodes that replaced their originals, over all courses
+	Finished int    `json:"finished"`
 	Id       string `json:"id"`
 
-	// IsOnline False once the machine was silent for as long as a lease lasts
+	// IsOnline False once the machine quit or was silent for as long as a lease lasts
 	IsOnline bool `json:"isOnline"`
 
-	// LastSeenAt Absent until it first asks for work
+	// LastSeenAt Absent until it is first let in
 	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
 
 	// MergesAutomatically Whether its verified encodes replace the originals at once instead of waiting to be merged
 	MergesAutomatically bool   `json:"mergesAutomatically"`
 	Name                string `json:"name"`
 
+	// Request A computer waiting to be let in
+	Request *CompressionConnectionRequest `json:"request,omitempty"`
+
 	// Videos The videos it holds now
 	Videos []CompressionMachineVideo `json:"videos"`
 }
+
+// CompressionMachineCommand What became of the command last made for it; absent when there is none or it was used
+type CompressionMachineCommand string
 
 // CompressionMachineChange defines model for CompressionMachineChange.
 type CompressionMachineChange struct {
@@ -714,11 +777,6 @@ type CompressionMachineRequest struct {
 	Name string `json:"name"`
 }
 
-// CompressionMachineToken defines model for CompressionMachineToken.
-type CompressionMachineToken struct {
-	Token string `json:"token"`
-}
-
 // CompressionMachineVideo defines model for CompressionMachineVideo.
 type CompressionMachineVideo struct {
 	Chapter        string                       `json:"chapter"`
@@ -734,9 +792,7 @@ type CompressionMachineVideoState string
 
 // CompressionMachines defines model for CompressionMachines.
 type CompressionMachines struct {
-	// HasSharedToken Whether the one token of earlier versions still lets in machines without a token of their own
-	HasSharedToken bool                 `json:"hasSharedToken"`
-	Machines       []CompressionMachine `json:"machines"`
+	Machines []CompressionMachine `json:"machines"`
 }
 
 // CompressionOutcome defines model for CompressionOutcome.
@@ -777,6 +833,11 @@ type CompressionRequest struct {
 	Chapters []string `json:"chapters"`
 }
 
+// CompressionRequestAnswer defines model for CompressionRequestAnswer.
+type CompressionRequestAnswer struct {
+	IsApproved bool `json:"isApproved"`
+}
+
 // CompressionResult defines model for CompressionResult.
 type CompressionResult struct {
 	// Outcome failed leaves the video to the server, which encodes it itself
@@ -809,6 +870,26 @@ type CompressionRun struct {
 
 // CompressionRunState defines model for CompressionRun.State.
 type CompressionRunState string
+
+// CompressionSession defines model for CompressionSession.
+type CompressionSession struct {
+	MachineName string `json:"machineName"`
+	Token       string `json:"token"`
+}
+
+// CompressionSessionState defines model for CompressionSessionState.
+type CompressionSessionState struct {
+	State CompressionSessionStateState `json:"state"`
+}
+
+// CompressionSessionStateState defines model for CompressionSessionState.State.
+type CompressionSessionStateState string
+
+// CompressionSetupCommand defines model for CompressionSetupCommand.
+type CompressionSetupCommand struct {
+	ExpiresInSeconds int    `json:"expiresInSeconds"`
+	Token            string `json:"token"`
+}
 
 // CompressionStagedChoice defines model for CompressionStagedChoice.
 type CompressionStagedChoice struct {
@@ -869,15 +950,6 @@ type CompressionVideoProgress struct {
 
 // CompressionVideoProgressState defines model for CompressionVideoProgress.State.
 type CompressionVideoProgressState string
-
-// CompressionWorker defines model for CompressionWorker.
-type CompressionWorker struct {
-	Cores *int `json:"cores,omitempty"`
-
-	// Name What the machine calls itself; counts only with the shared token, since any other token names its machine
-	Name string  `json:"name"`
-	Os   *string `json:"os,omitempty"`
-}
 
 // ContinueTarget defines model for ContinueTarget.
 type ContinueTarget struct {
@@ -1504,6 +1576,12 @@ type AddCompressionMachineJSONRequestBody = CompressionMachineRequest
 // UpdateCompressionMachineJSONRequestBody defines body for UpdateCompressionMachine for application/json ContentType.
 type UpdateCompressionMachineJSONRequestBody = CompressionMachineChange
 
+// AnswerCompressionRequestJSONRequestBody defines body for AnswerCompressionRequest for application/json ContentType.
+type AnswerCompressionRequestJSONRequestBody = CompressionRequestAnswer
+
+// RequestCompressionSessionJSONRequestBody defines body for RequestCompressionSession for application/json ContentType.
+type RequestCompressionSessionJSONRequestBody = CompressionHost
+
 // DiscardStagedCompressionsJSONRequestBody defines body for DiscardStagedCompressions for application/json ContentType.
 type DiscardStagedCompressionsJSONRequestBody = CompressionStagedChoice
 
@@ -1605,7 +1683,7 @@ type ServerInterface interface {
 	// ListCompressionMachines The machines that may help with compression, and what each is working on
 	// (GET /api/compression/machines)
 	ListCompressionMachines(w http.ResponseWriter, r *http.Request)
-	// AddCompressionMachine Add a machine; it can help once a token is made for it
+	// AddCompressionMachine Add a machine; it can help once a command is made for it, run there and approved
 	// (POST /api/compression/machines)
 	AddCompressionMachine(w http.ResponseWriter, r *http.Request)
 	// RemoveCompressionMachine Keep a machine out from now on and give the videos it holds to the others
@@ -1614,12 +1692,21 @@ type ServerInterface interface {
 	// UpdateCompressionMachine Choose whether a machine's next encodes replace the originals at once or wait to be merged
 	// (PATCH /api/compression/machines/{machineId})
 	UpdateCompressionMachine(w http.ResponseWriter, r *http.Request, machineId MachineId)
-	// CreateCompressionMachineToken Make the token a machine presents, replacing its earlier one; other machines keep theirs
-	// (POST /api/compression/machines/{machineId}/token)
-	CreateCompressionMachineToken(w http.ResponseWriter, r *http.Request, machineId MachineId)
-	// DeleteCompressionSharedToken Turn off the one token every machine shared in earlier versions
-	// (DELETE /api/compression/shared-token)
-	DeleteCompressionSharedToken(w http.ResponseWriter, r *http.Request)
+	// CreateCompressionMachineCommand Make the setup token for the command that connects a machine, replacing one not used yet
+	// (POST /api/compression/machines/{machineId}/command)
+	CreateCompressionMachineCommand(w http.ResponseWriter, r *http.Request, machineId MachineId)
+	// AnswerCompressionRequest Let a waiting machine in for this run, or turn it away
+	// (POST /api/compression/requests/{requestId})
+	AnswerCompressionRequest(w http.ResponseWriter, r *http.Request, requestId string)
+	// EndCompressionSession End the session at once and give back its videos, as when the machine quits
+	// (DELETE /api/compression/session)
+	EndCompressionSession(w http.ResponseWriter, r *http.Request)
+	// GetCompressionSession Whether the machine was let in; a request nobody asks about for 30 seconds is dropped
+	// (GET /api/compression/session)
+	GetCompressionSession(w http.ResponseWriter, r *http.Request)
+	// RequestCompressionSession Use up a setup token to ask to be let in
+	// (POST /api/compression/session)
+	RequestCompressionSession(w http.ResponseWriter, r *http.Request)
 	// ListStagedCompressions Verified encodes waiting to be merged, in library order
 	// (GET /api/compression/staged)
 	ListStagedCompressions(w http.ResponseWriter, r *http.Request)
@@ -2285,8 +2372,8 @@ func (siw *ServerInterfaceWrapper) UpdateCompressionMachine(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
-// CreateCompressionMachineToken operation middleware
-func (siw *ServerInterfaceWrapper) CreateCompressionMachineToken(w http.ResponseWriter, r *http.Request) {
+// CreateCompressionMachineCommand operation middleware
+func (siw *ServerInterfaceWrapper) CreateCompressionMachineCommand(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -2301,7 +2388,7 @@ func (siw *ServerInterfaceWrapper) CreateCompressionMachineToken(w http.Response
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateCompressionMachineToken(w, r, machineId)
+		siw.Handler.CreateCompressionMachineCommand(w, r, machineId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2311,11 +2398,65 @@ func (siw *ServerInterfaceWrapper) CreateCompressionMachineToken(w http.Response
 	handler.ServeHTTP(w, r)
 }
 
-// DeleteCompressionSharedToken operation middleware
-func (siw *ServerInterfaceWrapper) DeleteCompressionSharedToken(w http.ResponseWriter, r *http.Request) {
+// AnswerCompressionRequest operation middleware
+func (siw *ServerInterfaceWrapper) AnswerCompressionRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "requestId" -------------
+	var requestId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "requestId", r.PathValue("requestId"), &requestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "requestId", Err: err})
+		return
+	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteCompressionSharedToken(w, r)
+		siw.Handler.AnswerCompressionRequest(w, r, requestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndCompressionSession operation middleware
+func (siw *ServerInterfaceWrapper) EndCompressionSession(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndCompressionSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCompressionSession operation middleware
+func (siw *ServerInterfaceWrapper) GetCompressionSession(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCompressionSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestCompressionSession operation middleware
+func (siw *ServerInterfaceWrapper) RequestCompressionSession(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestCompressionSession(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3879,12 +4020,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/machines", wrapper.AddCompressionMachine)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/machines/{machineId}", wrapper.RemoveCompressionMachine)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/compression/machines/{machineId}", wrapper.UpdateCompressionMachine)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/machines/{machineId}/token", wrapper.CreateCompressionMachineToken)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/machines/{machineId}/command", wrapper.CreateCompressionMachineCommand)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/requests/{requestId}", wrapper.AnswerCompressionRequest)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/session", wrapper.EndCompressionSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/session", wrapper.GetCompressionSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/session", wrapper.RequestCompressionSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/events", wrapper.ListCompressionMachineEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/staged", wrapper.ListStagedCompressions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/staged/merge", wrapper.MergeStagedCompressions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/staged/discard", wrapper.DiscardStagedCompressions)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/shared-token", wrapper.DeleteCompressionSharedToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/claims", wrapper.ClaimCompressionVideos)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/claims/{claimId}", wrapper.ReleaseCompressionClaim)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/claims/{claimId}/heartbeat", wrapper.HeartbeatCompressionClaim)
@@ -4817,17 +4961,17 @@ func (response UpdateCompressionMachine503ApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
-type CreateCompressionMachineTokenRequestObject struct {
+type CreateCompressionMachineCommandRequestObject struct {
 	MachineId MachineId `json:"machineId"`
 }
 
-type CreateCompressionMachineTokenResponseObject interface {
-	VisitCreateCompressionMachineTokenResponse(w http.ResponseWriter) error
+type CreateCompressionMachineCommandResponseObject interface {
+	VisitCreateCompressionMachineCommandResponse(w http.ResponseWriter) error
 }
 
-type CreateCompressionMachineToken201JSONResponse CompressionMachineToken
+type CreateCompressionMachineCommand201JSONResponse CompressionSetupCommand
 
-func (response CreateCompressionMachineToken201JSONResponse) VisitCreateCompressionMachineTokenResponse(w http.ResponseWriter) error {
+func (response CreateCompressionMachineCommand201JSONResponse) VisitCreateCompressionMachineCommandResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -4839,11 +4983,11 @@ func (response CreateCompressionMachineToken201JSONResponse) VisitCreateCompress
 	return err
 }
 
-type CreateCompressionMachineToken404ApplicationProblemPlusJSONResponse struct {
+type CreateCompressionMachineCommand404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
 
-func (response CreateCompressionMachineToken404ApplicationProblemPlusJSONResponse) VisitCreateCompressionMachineTokenResponse(w http.ResponseWriter) error {
+func (response CreateCompressionMachineCommand404ApplicationProblemPlusJSONResponse) VisitCreateCompressionMachineCommandResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
@@ -4855,11 +4999,11 @@ func (response CreateCompressionMachineToken404ApplicationProblemPlusJSONRespons
 	return err
 }
 
-type CreateCompressionMachineToken503ApplicationProblemPlusJSONResponse struct {
+type CreateCompressionMachineCommand503ApplicationProblemPlusJSONResponse struct {
 	CompressionUnavailableApplicationProblemPlusJSONResponse
 }
 
-func (response CreateCompressionMachineToken503ApplicationProblemPlusJSONResponse) VisitCreateCompressionMachineTokenResponse(w http.ResponseWriter) error {
+func (response CreateCompressionMachineCommand503ApplicationProblemPlusJSONResponse) VisitCreateCompressionMachineCommandResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
@@ -4871,26 +5015,44 @@ func (response CreateCompressionMachineToken503ApplicationProblemPlusJSONRespons
 	return err
 }
 
-type DeleteCompressionSharedTokenRequestObject struct {
+type AnswerCompressionRequestRequestObject struct {
+	RequestId string `json:"requestId"`
+	Body      *AnswerCompressionRequestJSONRequestBody
 }
 
-type DeleteCompressionSharedTokenResponseObject interface {
-	VisitDeleteCompressionSharedTokenResponse(w http.ResponseWriter) error
+type AnswerCompressionRequestResponseObject interface {
+	VisitAnswerCompressionRequestResponse(w http.ResponseWriter) error
 }
 
-type DeleteCompressionSharedToken204Response struct {
+type AnswerCompressionRequest204Response struct {
 }
 
-func (response DeleteCompressionSharedToken204Response) VisitDeleteCompressionSharedTokenResponse(w http.ResponseWriter) error {
+func (response AnswerCompressionRequest204Response) VisitAnswerCompressionRequestResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
 }
 
-type DeleteCompressionSharedToken503ApplicationProblemPlusJSONResponse struct {
+type AnswerCompressionRequest404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response AnswerCompressionRequest404ApplicationProblemPlusJSONResponse) VisitAnswerCompressionRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AnswerCompressionRequest503ApplicationProblemPlusJSONResponse struct {
 	CompressionUnavailableApplicationProblemPlusJSONResponse
 }
 
-func (response DeleteCompressionSharedToken503ApplicationProblemPlusJSONResponse) VisitDeleteCompressionSharedTokenResponse(w http.ResponseWriter) error {
+func (response AnswerCompressionRequest503ApplicationProblemPlusJSONResponse) VisitAnswerCompressionRequestResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
@@ -4898,6 +5060,144 @@ func (response DeleteCompressionSharedToken503ApplicationProblemPlusJSONResponse
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndCompressionSessionRequestObject struct {
+}
+
+type EndCompressionSessionResponseObject interface {
+	VisitEndCompressionSessionResponse(w http.ResponseWriter) error
+}
+
+type EndCompressionSession204Response struct {
+}
+
+func (response EndCompressionSession204Response) VisitEndCompressionSessionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type EndCompressionSession404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response EndCompressionSession404ApplicationProblemPlusJSONResponse) VisitEndCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCompressionSessionRequestObject struct {
+}
+
+type GetCompressionSessionResponseObject interface {
+	VisitGetCompressionSessionResponse(w http.ResponseWriter) error
+}
+
+type GetCompressionSession200JSONResponse CompressionSessionState
+
+func (response GetCompressionSession200JSONResponse) VisitGetCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCompressionSession401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetCompressionSession401ApplicationProblemPlusJSONResponse) VisitGetCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCompressionSession404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetCompressionSession404ApplicationProblemPlusJSONResponse) VisitGetCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestCompressionSessionRequestObject struct {
+	Body *RequestCompressionSessionJSONRequestBody
+}
+
+type RequestCompressionSessionResponseObject interface {
+	VisitRequestCompressionSessionResponse(w http.ResponseWriter) error
+}
+
+type RequestCompressionSession201JSONResponse CompressionSession
+
+func (response RequestCompressionSession201JSONResponse) VisitRequestCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestCompressionSession401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RequestCompressionSession401ApplicationProblemPlusJSONResponse) VisitRequestCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestCompressionSession404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RequestCompressionSession404ApplicationProblemPlusJSONResponse) VisitRequestCompressionSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8231,7 +8531,7 @@ type StrictServerInterface interface {
 	// ListCompressionMachines The machines that may help with compression, and what each is working on
 	// (GET /api/compression/machines)
 	ListCompressionMachines(ctx context.Context, request ListCompressionMachinesRequestObject) (ListCompressionMachinesResponseObject, error)
-	// AddCompressionMachine Add a machine; it can help once a token is made for it
+	// AddCompressionMachine Add a machine; it can help once a command is made for it, run there and approved
 	// (POST /api/compression/machines)
 	AddCompressionMachine(ctx context.Context, request AddCompressionMachineRequestObject) (AddCompressionMachineResponseObject, error)
 	// RemoveCompressionMachine Keep a machine out from now on and give the videos it holds to the others
@@ -8240,12 +8540,21 @@ type StrictServerInterface interface {
 	// UpdateCompressionMachine Choose whether a machine's next encodes replace the originals at once or wait to be merged
 	// (PATCH /api/compression/machines/{machineId})
 	UpdateCompressionMachine(ctx context.Context, request UpdateCompressionMachineRequestObject) (UpdateCompressionMachineResponseObject, error)
-	// CreateCompressionMachineToken Make the token a machine presents, replacing its earlier one; other machines keep theirs
-	// (POST /api/compression/machines/{machineId}/token)
-	CreateCompressionMachineToken(ctx context.Context, request CreateCompressionMachineTokenRequestObject) (CreateCompressionMachineTokenResponseObject, error)
-	// DeleteCompressionSharedToken Turn off the one token every machine shared in earlier versions
-	// (DELETE /api/compression/shared-token)
-	DeleteCompressionSharedToken(ctx context.Context, request DeleteCompressionSharedTokenRequestObject) (DeleteCompressionSharedTokenResponseObject, error)
+	// CreateCompressionMachineCommand Make the setup token for the command that connects a machine, replacing one not used yet
+	// (POST /api/compression/machines/{machineId}/command)
+	CreateCompressionMachineCommand(ctx context.Context, request CreateCompressionMachineCommandRequestObject) (CreateCompressionMachineCommandResponseObject, error)
+	// AnswerCompressionRequest Let a waiting machine in for this run, or turn it away
+	// (POST /api/compression/requests/{requestId})
+	AnswerCompressionRequest(ctx context.Context, request AnswerCompressionRequestRequestObject) (AnswerCompressionRequestResponseObject, error)
+	// EndCompressionSession End the session at once and give back its videos, as when the machine quits
+	// (DELETE /api/compression/session)
+	EndCompressionSession(ctx context.Context, request EndCompressionSessionRequestObject) (EndCompressionSessionResponseObject, error)
+	// GetCompressionSession Whether the machine was let in; a request nobody asks about for 30 seconds is dropped
+	// (GET /api/compression/session)
+	GetCompressionSession(ctx context.Context, request GetCompressionSessionRequestObject) (GetCompressionSessionResponseObject, error)
+	// RequestCompressionSession Use up a setup token to ask to be let in
+	// (POST /api/compression/session)
+	RequestCompressionSession(ctx context.Context, request RequestCompressionSessionRequestObject) (RequestCompressionSessionResponseObject, error)
 	// ListStagedCompressions Verified encodes waiting to be merged, in library order
 	// (GET /api/compression/staged)
 	ListStagedCompressions(ctx context.Context, request ListStagedCompressionsRequestObject) (ListStagedCompressionsResponseObject, error)
@@ -9024,25 +9333,25 @@ func (sh *strictHandler) UpdateCompressionMachine(w http.ResponseWriter, r *http
 	}
 }
 
-// CreateCompressionMachineToken operation middleware
-func (sh *strictHandler) CreateCompressionMachineToken(w http.ResponseWriter, r *http.Request, machineId MachineId) {
-	var request CreateCompressionMachineTokenRequestObject
+// CreateCompressionMachineCommand operation middleware
+func (sh *strictHandler) CreateCompressionMachineCommand(w http.ResponseWriter, r *http.Request, machineId MachineId) {
+	var request CreateCompressionMachineCommandRequestObject
 
 	request.MachineId = machineId
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.CreateCompressionMachineToken(ctx, request.(CreateCompressionMachineTokenRequestObject))
+		return sh.ssi.CreateCompressionMachineCommand(ctx, request.(CreateCompressionMachineCommandRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "CreateCompressionMachineToken")
+		handler = middleware(handler, "CreateCompressionMachineCommand")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(CreateCompressionMachineTokenResponseObject); ok {
-		if err := validResponse.VisitCreateCompressionMachineTokenResponse(w); err != nil {
+	} else if validResponse, ok := response.(CreateCompressionMachineCommandResponseObject); ok {
+		if err := validResponse.VisitCreateCompressionMachineCommandResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9050,23 +9359,111 @@ func (sh *strictHandler) CreateCompressionMachineToken(w http.ResponseWriter, r 
 	}
 }
 
-// DeleteCompressionSharedToken operation middleware
-func (sh *strictHandler) DeleteCompressionSharedToken(w http.ResponseWriter, r *http.Request) {
-	var request DeleteCompressionSharedTokenRequestObject
+// AnswerCompressionRequest operation middleware
+func (sh *strictHandler) AnswerCompressionRequest(w http.ResponseWriter, r *http.Request, requestId string) {
+	var request AnswerCompressionRequestRequestObject
+
+	request.RequestId = requestId
+
+	var body AnswerCompressionRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.DeleteCompressionSharedToken(ctx, request.(DeleteCompressionSharedTokenRequestObject))
+		return sh.ssi.AnswerCompressionRequest(ctx, request.(AnswerCompressionRequestRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "DeleteCompressionSharedToken")
+		handler = middleware(handler, "AnswerCompressionRequest")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(DeleteCompressionSharedTokenResponseObject); ok {
-		if err := validResponse.VisitDeleteCompressionSharedTokenResponse(w); err != nil {
+	} else if validResponse, ok := response.(AnswerCompressionRequestResponseObject); ok {
+		if err := validResponse.VisitAnswerCompressionRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndCompressionSession operation middleware
+func (sh *strictHandler) EndCompressionSession(w http.ResponseWriter, r *http.Request) {
+	var request EndCompressionSessionRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EndCompressionSession(ctx, request.(EndCompressionSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndCompressionSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndCompressionSessionResponseObject); ok {
+		if err := validResponse.VisitEndCompressionSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCompressionSession operation middleware
+func (sh *strictHandler) GetCompressionSession(w http.ResponseWriter, r *http.Request) {
+	var request GetCompressionSessionRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetCompressionSession(ctx, request.(GetCompressionSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCompressionSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCompressionSessionResponseObject); ok {
+		if err := validResponse.VisitGetCompressionSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RequestCompressionSession operation middleware
+func (sh *strictHandler) RequestCompressionSession(w http.ResponseWriter, r *http.Request) {
+	var request RequestCompressionSessionRequestObject
+
+	var body RequestCompressionSessionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RequestCompressionSession(ctx, request.(RequestCompressionSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RequestCompressionSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RequestCompressionSessionResponseObject); ok {
+		if err := validResponse.VisitRequestCompressionSessionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

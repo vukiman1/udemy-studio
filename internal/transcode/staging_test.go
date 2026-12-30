@@ -56,11 +56,11 @@ func (store *fakeStaged) Delete(_ context.Context, id string) error {
 func startStaged(t *testing.T) (*Service, string, *fakeVideos, *fakeLeases, StagedVideo) {
 	t.Helper()
 	service, courseID, videos, leases := startHelped(t)
-	machine, _ := addMachine(t, service, helper)
+	machine, _ := connect(t, service, helper)
 	if err := service.SetMachineMerging(t.Context(), machine.ID, false); err != nil {
 		t.Fatalf("SetMachineMerging: %v", err)
 	}
-	claimed, ok, err := service.Claim(t.Context(), machine, "", 1)
+	claimed, ok, err := service.Claim(t.Context(), machine, 1)
 	if err != nil || !ok {
 		t.Fatalf("Claim = %v, %v", ok, err)
 	}
@@ -124,7 +124,7 @@ func TestADiscardedEncodeIsMadeAgainByTheServer(t *testing.T) {
 	if run, _ := service.Status(courseID); run.Finished != 0 || run.Staged != 0 {
 		t.Errorf("run = %+v; want the video taken out of it", run)
 	}
-	claimed, ok, err := service.Claim(t.Context(), Machine{}, "macbook", 0)
+	claimed, ok, err := service.Claim(t.Context(), connected(t, service, "macbook"), 0)
 	if err != nil || (ok && slices.Contains(lectureTitles(claimed), "Deep")) {
 		t.Errorf("Claim = %+v, %v; want the discarded video left to the server", claimed, err)
 	}

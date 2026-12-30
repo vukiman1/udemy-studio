@@ -37,11 +37,23 @@ func startHelped(t *testing.T) (*Service, string, *fakeVideos, *fakeLeases) {
 
 func claim(t *testing.T, service *Service, maxVideos int) Claim {
 	t.Helper()
-	claimed, ok, err := service.Claim(t.Context(), Machine{}, helper, maxVideos)
+	claimed, ok, err := service.Claim(t.Context(), connected(t, service, helper), maxVideos)
 	if err != nil || !ok {
 		t.Fatalf("Claim = %+v, %v, %v; want videos", claimed, ok, err)
 	}
 	return claimed
+}
+
+func connected(t *testing.T, service *Service, name string) Machine {
+	t.Helper()
+	machine, found, err := service.deps.Machines.FindByName(t.Context(), name)
+	if err != nil {
+		t.Fatalf("FindByName(%q): %v", name, err)
+	}
+	if !found {
+		machine, _ = connect(t, service, name)
+	}
+	return machine
 }
 
 func upload(t *testing.T, service *Service, claimed Claim, video ClaimedVideo, size int) (RemoteOutcome, error) {
@@ -70,7 +82,7 @@ func TestAMachineClaimsTheQueueChapterByChapterFromTheEnd(t *testing.T) {
 	if titles := lectureTitles(rest); !slices.Equal(titles, []string{"Drifts"}) {
 		t.Fatalf("third claim = %v; want only what neither the server nor another claim holds", titles)
 	}
-	if extra, ok, err := service.Claim(t.Context(), Machine{}, "macbook", 0); err != nil || ok {
+	if extra, ok, err := service.Claim(t.Context(), connected(t, service, "macbook"), 0); err != nil || ok {
 		t.Errorf("claim with nothing left = %+v, %v, %v; want none", extra, ok, err)
 	}
 	if held, _ := leases.snapshot(); held[deep].ClaimID != last.ID || held[deep].Worker != helper || held[shrinks].ClaimID != serverClaim {
@@ -156,7 +168,7 @@ func TestAnEncodeWhoseFramesDifferIsEncodedAgainByTheServer(t *testing.T) {
 	if files := videos.snapshot(); files[deep].Codec != h264Codec {
 		t.Fatalf("%s = %+v; want the original kept", deep, files[deep])
 	}
-	again, ok, _ := service.Claim(t.Context(), Machine{}, "macbook", 0)
+	again, ok, _ := service.Claim(t.Context(), connected(t, service, "macbook"), 0)
 	if ok && slices.Contains(lectureTitles(again), "Deep") {
 		t.Errorf("claim after the failure = %v; want the video left to the server", lectureTitles(again))
 	}

@@ -63,7 +63,8 @@ type Service struct {
 	renewEvery time.Duration
 	retryEvery time.Duration
 	// claims are what each machine works on, by the machine's name.
-	claims map[string]*machineClaim
+	claims      map[string]*machineClaim
+	connections map[string]*connection
 	// stagedIn is the run that counted each staged video, by its path, until it is merged or discarded.
 	stagedIn map[string]*Run
 	// staging makes staging, merging and discarding happen one at a time.
@@ -94,7 +95,7 @@ func NewService(deps Deps) *Service {
 	return &Service{
 		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
 		cache: mediaCache{entries: map[string]cachedMedia{}}, resurvey: make(chan struct{}, 1), remoteDone: make(chan struct{}, 1),
-		renewEvery: leaseRenewal, retryEvery: leaseRetry, claims: map[string]*machineClaim{}, stagedIn: map[string]*Run{},
+		renewEvery: leaseRenewal, retryEvery: leaseRetry, claims: map[string]*machineClaim{}, connections: map[string]*connection{}, stagedIn: map[string]*Run{},
 		uploads: map[uploadKey]*remoteUpload{},
 	}
 }

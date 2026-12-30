@@ -3,19 +3,18 @@ import { ChevronRight, Plus } from 'lucide-react'
 import { useState, type ReactElement, type ReactNode } from 'react'
 import {
   addMachine,
-  createMachineToken,
-  turnOffSharedToken,
+  createMachineCommand,
   useCompressionMachines,
   useStagedCompressions,
 } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
-import type { CompressionRun } from '../../api/types'
+import type { CompressionRun, CompressionSetupCommand } from '../../api/types'
 import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { ProgressBar, completionPercent } from '../../app/ProgressBar'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { StatusBadge, StatusTone } from '../../ui/StatusBadge'
 import { TEXT_FIELD } from '../../ui/text-field'
-import { ConfirmBox } from '../../ui/ConfirmBox'
+import { ConnectionRequest } from './ConnectionRequest'
 import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
 import { activeVideo } from './machine-progress'
@@ -25,8 +24,8 @@ const MAX_NAME_LENGTH = 64
 // OpenMachine is known by its name, since what a removed machine left to merge has nothing else.
 export interface OpenMachine {
   readonly name: string
-  // token is there right after adding the machine, the only time it can be shown.
-  readonly token?: string
+  // command is there right after adding the machine, the only time it can be shown.
+  readonly command?: CompressionSetupCommand
 }
 
 interface MachinesProps {
@@ -49,6 +48,12 @@ export function Machines({ run, onOpen }: MachinesProps): ReactElement {
   for (const { machineName } of staged.data ?? [])
     toMerge.set(machineName, (toMerge.get(machineName) ?? 0) + 1)
   const names = new Set(machines.data.machines.map((machine) => machine.name))
+  const waiting = machines.data.machines.flatMap(({ name, request }) =>
+    request === undefined ? [] : [{ name, request }],
+  )
+  const listed = machines.data.machines.filter(
+    ({ name, request, isOnline }) => request === undefined || isOnline || toMerge.has(name),
+  )
   const removed = [...toMerge.keys()].filter((name) => !names.has(name))
 
   return (
@@ -78,13 +83,16 @@ export function Machines({ run, onOpen }: MachinesProps): ReactElement {
           }}
         />
       )}
+      {waiting.map(({ name, request }) => (
+        <ConnectionRequest key={request.id} title={`${name} wants to connect`} request={request} />
+      ))}
       <ul className="grid gap-2.5">
         {run?.current !== undefined && (
           <li className="rounded-2xl bg-surface-raised px-4 py-3.5">
             <RowContent name="This server" video={run.current} />
           </li>
         )}
-        {machines.data.machines.map((machine) => (
+        {listed.map((machine) => (
           <li key={machine.id}>
             <OpenRow
               onOpen={() => {
@@ -117,7 +125,6 @@ export function Machines({ run, onOpen }: MachinesProps): ReactElement {
         ))}
       </ul>
       {staged.isError && <ErrorText message={staged.error.message} />}
-      {machines.data.hasSharedToken && <SharedToken />}
     </section>
   )
 }
@@ -198,10 +205,10 @@ function AddMachineForm({ onAdded, onCancel }: AddMachineFormProps): ReactElemen
   const add = useMutation({
     mutationFn: async (wanted: string): Promise<OpenMachine> => {
       const machine = await addMachine(wanted)
-      // Without its token the machine is still there, and its page offers to make one.
-      const token = await createMachineToken(machine.id).catch(() => undefined)
+      // Without its command the machine is still there, and its page offers to make one.
+      const command = await createMachineCommand(machine.id).catch(() => undefined)
       await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines })
-      return token === undefined ? { name: machine.name } : { name: machine.name, token }
+      return command === undefined ? { name: machine.name } : { name: machine.name, command }
     },
   })
   return (
@@ -240,45 +247,5 @@ function AddMachineForm({ onAdded, onCancel }: AddMachineFormProps): ReactElemen
       </div>
       {add.isError && <ErrorText message={add.error.message} />}
     </form>
-  )
-}
-
-function SharedToken(): ReactElement {
-  const queryClient = useQueryClient()
-  const [isAsking, setIsAsking] = useState(false)
-  const turnOff = useMutation({
-    mutationFn: turnOffSharedToken,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines }),
-  })
-  if (isAsking)
-    return (
-      <ConfirmBox
-        question="Machines still using the old shared token will stop."
-        confirmLabel="Turn off"
-        onCancel={() => {
-          setIsAsking(false)
-        }}
-        onConfirm={() => {
-          setIsAsking(false)
-          turnOff.mutate()
-        }}
-      />
-    )
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-      <span>The old shared token still works</span>
-      <Button
-        size={ButtonSize.Small}
-        variant={ButtonVariant.Ghost}
-        isLoading={turnOff.isPending}
-        disabled={turnOff.isPending}
-        onClick={() => {
-          setIsAsking(true)
-        }}
-      >
-        Turn off
-      </Button>
-      {turnOff.isError && <ErrorText message={turnOff.error.message} />}
-    </div>
   )
 }

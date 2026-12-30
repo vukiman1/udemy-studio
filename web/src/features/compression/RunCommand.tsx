@@ -1,10 +1,11 @@
 import { useMutation } from '@tanstack/react-query'
-import { Copy } from 'lucide-react'
+import { Clock, Copy, LoaderCircle } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { TEXT_FIELD } from '../../ui/text-field'
 import { WorkerSystem, reachableOrigin, workerCommand } from './worker-command'
 
+const SECONDS_PER_MINUTE = 60
 const ADDRESS_PLACEHOLDER = 'http://<server IP>:8765'
 
 const SYSTEM_LABELS: Readonly<Record<WorkerSystem, string>> = {
@@ -14,9 +15,10 @@ const SYSTEM_LABELS: Readonly<Record<WorkerSystem, string>> = {
 
 interface RunCommandProps {
   readonly token: string
+  readonly secondsLeft: number
 }
 
-export function RunCommand({ token }: RunCommandProps): ReactElement {
+export function RunCommand({ token, secondsLeft }: RunCommandProps): ReactElement {
   const [address, setAddress] = useState(() => reachableOrigin(window.location))
   const [system, setSystem] = useState(() =>
     navigator.userAgent.includes('Windows') ? WorkerSystem.Windows : WorkerSystem.Unix,
@@ -61,7 +63,16 @@ export function RunCommand({ token }: RunCommandProps): ReactElement {
               </Button>
             )}
           </div>
-          <p className="text-xs text-muted">Shown only once</p>
+          <div className="flex flex-wrap justify-between gap-3 text-[13px] text-muted">
+            <span className="flex items-center gap-1.5">
+              <LoaderCircle className="size-[15px] motion-safe:animate-spin" aria-hidden="true" />
+              Waiting for the machine
+            </span>
+            <span className="flex items-center gap-1.5 tabular-nums">
+              <Clock className="size-[15px]" aria-hidden="true" />
+              One use · {formatClock(secondsLeft)}
+            </span>
+          </div>
         </>
       )}
       <details className="text-xs text-muted" open={command === undefined ? true : undefined}>
@@ -81,4 +92,9 @@ export function RunCommand({ token }: RunCommandProps): ReactElement {
       </details>
     </div>
   )
+}
+
+function formatClock(seconds: number): string {
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+  return `${String(minutes)}:${String(seconds % SECONDS_PER_MINUTE).padStart(2, '0')}`
 }

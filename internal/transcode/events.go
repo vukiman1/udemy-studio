@@ -13,8 +13,10 @@ type MachineEventKind string
 
 const (
 	MachineConnected MachineEventKind = "connected"
-	// MachineDisconnected is recorded once the machine is back, at the time it was last seen.
+	// MachineDisconnected is recorded when the machine quits. After a silence it is recorded once the machine is back, at
+	// the time it was last seen.
 	MachineDisconnected MachineEventKind = "disconnected"
+	MachineRejected     MachineEventKind = "rejected"
 	// MachineCompressed is a verified encode, whether it was merged at once or waits.
 	MachineCompressed MachineEventKind = "compressed"
 	MachineSkipped    MachineEventKind = "skipped"

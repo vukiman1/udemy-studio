@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,22 +20,21 @@ var (
 	ErrMachineNotFound = errors.New("no such machine")
 	ErrMachineExists   = errors.New("a machine with this name is already there")
 	ErrBadMachineName  = errors.New("a machine's name must be 1 to 64 characters on one line, and not \"server\"")
-	ErrBadToken        = errors.New("the token is missing, was replaced, or belongs to a machine that was removed")
+	ErrBadToken        = errors.New("the command was used or expired, or its session has ended")
 )
 
 // Machine is a computer that may help with encoding.
 type Machine struct {
-	ID   string
-	Name string
-	// HasToken is false until a token is made for it. Such a machine can still help with the shared token.
-	HasToken bool
-	// LastSeen is zero until it first asks for work.
+	ID         string
+	Name       string
+	HasSession bool
+	// LastSeen is zero until it is first let in.
 	LastSeen time.Time
 	// MergesAutomatically lets its verified encodes replace the originals at once instead of waiting.
 	MergesAutomatically bool
 }
 
-// MachineStore keeps the machines, and only the SHA-256 of their tokens. Names are unique whatever their case.
+// MachineStore keeps the machines, and only the SHA-256 of their session tokens. Names are unique whatever their case.
 type MachineStore interface {
 	// Add reports false when the name is taken.
 	Add(ctx context.Context, id, name string) (bool, error)
@@ -44,15 +42,13 @@ type MachineStore interface {
 	Find(ctx context.Context, id string) (Machine, bool, error)
 	FindByName(ctx context.Context, name string) (Machine, bool, error)
 	FindByToken(ctx context.Context, hash string) (Machine, bool, error)
-	// SetToken replaces the machine's token, and reports false for an unknown machine.
-	SetToken(ctx context.Context, id, hash string) (bool, error)
+	// StartSession replaces the machine's session and notes it as seen; it reports false for an unknown machine.
+	StartSession(ctx context.Context, id, hash string, at time.Time) (bool, error)
+	EndSession(ctx context.Context, hash string) error
 	// SetMerging reports false for an unknown machine.
 	SetMerging(ctx context.Context, id string, isAutomatic bool) (bool, error)
 	See(ctx context.Context, name string, at time.Time) error
 	Delete(ctx context.Context, id string) error
-	// SharedTokenHash is the one token that let every machine in before each had its own.
-	SharedTokenHash(ctx context.Context) (string, bool, error)
-	DeleteSharedToken(ctx context.Context) error
 }
 
 type VideoState string
@@ -83,8 +79,10 @@ type MachineVideo struct {
 
 type MachineStatus struct {
 	Machine
-	// IsOnline is false once the machine has been silent for as long as a lease lasts.
+	// IsOnline is false once the machine quit or has been silent for as long as a lease lasts.
 	IsOnline bool
+	Command  CommandState
+	Request  *ConnectionRequest
 	// Totals are the videos it compressed that replaced their originals.
 	Totals WorkerTotals
 	// Videos are those it holds now.
@@ -97,19 +95,15 @@ type machineClaim struct {
 	videos []MachineVideo
 }
 
-// Machines lists the machines by name, and whether the shared token still lets any machine in.
-func (service *Service) Machines(ctx context.Context) ([]MachineStatus, bool, error) {
+// Machines lists the machines by name.
+func (service *Service) Machines(ctx context.Context) ([]MachineStatus, error) {
 	machines, err := service.deps.Machines.List(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	totals, err := service.deps.History.TotalsByWorker(ctx)
 	if err != nil {
-		return nil, false, err
-	}
-	_, hasSharedToken, err := service.deps.Machines.SharedTokenHash(ctx)
-	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
@@ -118,13 +112,16 @@ func (service *Service) Machines(ctx context.Context) ([]MachineStatus, bool, er
 	for position, machine := range machines {
 		statuses[position] = MachineStatus{
 			Machine: machine, Totals: totals[machine.Name],
-			IsOnline: !machine.LastSeen.IsZero() && now.Sub(machine.LastSeen) < leaseDuration,
+			IsOnline: machine.HasSession && now.Sub(machine.LastSeen) < leaseDuration,
 		}
 		if claim, ok := service.claims[machine.Name]; ok && statuses[position].IsOnline {
 			statuses[position].Videos = slices.Clone(claim.videos)
 		}
+		if attempt, ok := service.connections[machine.ID]; ok {
+			statuses[position].Command, statuses[position].Request = attempt.shown(now)
+		}
 	}
-	return statuses, hasSharedToken, nil
+	return statuses, nil
 }
 
 func (service *Service) AddMachine(ctx context.Context, name string) (Machine, error) {
@@ -152,27 +149,6 @@ func machineName(name string) (string, error) {
 	return name, nil
 }
 
-// NewMachineToken makes the token a machine presents, replacing its earlier one; only its hash is kept.
-func (service *Service) NewMachineToken(ctx context.Context, id string) (string, error) {
-	machine, err := service.machine(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	token := rand.Text()
-	set, err := service.deps.Machines.SetToken(ctx, id, tokenHash(token))
-	if err != nil {
-		return "", err
-	}
-	if !set {
-		return "", fmt.Errorf("%w: %s", ErrMachineNotFound, id)
-	}
-	// With its token gone, a running script can no longer send what it holds. One on the shared token still can.
-	if machine.HasToken {
-		return token, service.takeBack(ctx, machine.Name)
-	}
-	return token, nil
-}
-
 // SetMachineMerging chooses whether a machine's next encodes replace the originals at once; those waiting keep waiting.
 func (service *Service) SetMachineMerging(ctx context.Context, id string, isAutomatic bool) error {
 	found, err := service.deps.Machines.SetMerging(ctx, id, isAutomatic)
@@ -194,6 +170,9 @@ func (service *Service) RemoveMachine(ctx context.Context, id string) error {
 	if err := service.deps.Machines.Delete(ctx, id); err != nil {
 		return err
 	}
+	service.mutex.Lock()
+	delete(service.connections, id)
+	service.mutex.Unlock()
 	return service.takeBack(ctx, machine.Name)
 }
 
@@ -223,54 +202,9 @@ func (service *Service) takeBack(ctx context.Context, name string) error {
 	return nil
 }
 
-// ForgetSharedToken keeps out every machine that has no token of its own.
-func (service *Service) ForgetSharedToken(ctx context.Context) error {
-	return service.deps.Machines.DeleteSharedToken(ctx)
-}
-
-// Authenticate finds the machine a token belongs to. The shared token belongs to none, so it gives the zero Machine.
-func (service *Service) Authenticate(ctx context.Context, token string) (Machine, error) {
-	if token == "" {
-		return Machine{}, ErrBadToken
-	}
-	hash := tokenHash(token)
-	machine, found, err := service.deps.Machines.FindByToken(ctx, hash)
-	if err != nil || found {
-		return machine, err
-	}
-	shared, found, err := service.deps.Machines.SharedTokenHash(ctx)
-	if err != nil {
-		return Machine{}, err
-	}
-	if !found || subtle.ConstantTimeCompare([]byte(hash), []byte(shared)) != 1 {
-		return Machine{}, ErrBadToken
-	}
-	return Machine{}, nil
-}
-
 func tokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
-}
-
-// machineNamed finds the machine that calls itself name, adding it the first time. Only the shared token leaves a
-// machine to say who it is.
-func (service *Service) machineNamed(ctx context.Context, name string) (Machine, error) {
-	name, err := machineName(name)
-	if err != nil {
-		return Machine{}, err
-	}
-	if _, err := service.deps.Machines.Add(ctx, rand.Text(), name); err != nil {
-		return Machine{}, err
-	}
-	machine, found, err := service.deps.Machines.FindByName(ctx, name)
-	if err != nil {
-		return Machine{}, err
-	}
-	if !found {
-		return Machine{}, fmt.Errorf("%w: %s", ErrMachineNotFound, name)
-	}
-	return machine, nil
 }
 
 // sawMachine notes that a machine is there; failing to only makes it look offline.

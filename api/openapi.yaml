@@ -983,7 +983,7 @@ paths:
           $ref: "#/components/responses/CompressionUnavailable"
     post:
       operationId: addCompressionMachine
-      summary: Add a machine; it can help once a token is made for it
+      summary: Add a machine; it can help once a command is made for it, run there and approved
       requestBody:
         required: true
         content:
@@ -1036,24 +1036,98 @@ paths:
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
-  /api/compression/machines/{machineId}/token:
+  /api/compression/machines/{machineId}/command:
     post:
-      operationId: createCompressionMachineToken
-      summary: Make the token a machine presents, replacing its earlier one; other machines keep theirs
-      description: The token is shown only in this response; the server keeps its SHA-256.
+      operationId: createCompressionMachineCommand
+      summary: Make the setup token for the command that connects a machine, replacing one not used yet
+      description: It works once, for 10 minutes, and only asks to be let in. What runs on the machine now carries on until the new run is approved.
       parameters:
         - $ref: "#/components/parameters/MachineId"
       responses:
         "201":
-          description: The new token
+          description: The setup token, shown only in this response
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CompressionMachineToken"
+                $ref: "#/components/schemas/CompressionSetupCommand"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/requests/{requestId}:
+    post:
+      operationId: answerCompressionRequest
+      summary: Let a waiting machine in for this run, or turn it away
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionRequestAnswer"
+      responses:
+        "204":
+          description: Answered
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/CompressionUnavailable"
+
+  /api/compression/session:
+    post:
+      operationId: requestCompressionSession
+      summary: Use up a setup token to ask to be let in
+      security:
+        - workerToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionHost"
+      responses:
+        "201":
+          description: The token of the session, which opens nothing until the request is approved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    get:
+      operationId: getCompressionSession
+      summary: Whether the machine was let in; a request nobody asks about for 30 seconds is dropped
+      security:
+        - workerToken: []
+      responses:
+        "200":
+          description: The state of the session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressionSessionState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: endCompressionSession
+      summary: End the session at once and give back its videos, as when the machine quits
+      security:
+        - workerToken: []
+      responses:
+        "204":
+          description: The token opens nothing any more
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/compression/events:
     get:
@@ -1154,16 +1228,6 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/compression/shared-token:
-    delete:
-      operationId: deleteCompressionSharedToken
-      summary: Turn off the one token every machine shared in earlier versions
-      responses:
-        "204":
-          description: Machines without a token of their own are kept out
-        "503":
-          $ref: "#/components/responses/CompressionUnavailable"
-
   /api/compression/worker.sh:
     get:
       tags: [raw]
@@ -1205,7 +1269,7 @@ paths:
       operationId: claimCompressionVideos
       summary: Lease a helping machine videos to encode, from the last chapter of the compression queue
       description: >-
-        These routes need the token of a machine.
+        These routes need the token of an approved session. It ends when the machine quits or was silent for 30 minutes.
       security:
         - workerToken: []
       requestBody:
@@ -1763,7 +1827,7 @@ components:
     workerToken:
       type: http
       scheme: bearer
-      description: The token made by createCompressionMachineToken
+      description: The setup token of createCompressionMachineCommand to ask for a session, then the token of that session
 
   parameters:
     MachineId:
@@ -2189,12 +2253,14 @@ components:
           type: integer
           description: Videos ffprobe cannot read, such as an unfinished download
 
-    CompressionMachineToken:
+    CompressionSetupCommand:
       type: object
-      required: [token]
+      required: [token, expiresInSeconds]
       properties:
         token:
           type: string
+        expiresInSeconds:
+          type: integer
 
     CompressionMachineRequest:
       type: object
@@ -2206,19 +2272,54 @@ components:
           minLength: 1
           maxLength: 64
 
-    CompressionWorker:
+    CompressionHost:
       type: object
-      required: [name]
+      required: [name, os, cores]
       properties:
         name:
           type: string
-          description: What the machine calls itself; counts only with the shared token, since any other token names its machine
-          minLength: 1
-          maxLength: 64
+          description: The computer's own host name, shown for the learner to recognize it by
         os:
           type: string
         cores:
           type: integer
+
+    CompressionConnectionRequest:
+      type: object
+      description: A computer waiting to be let in
+      required: [id, host, requestedAt]
+      properties:
+        id:
+          type: string
+        host:
+          $ref: "#/components/schemas/CompressionHost"
+        requestedAt:
+          type: string
+          format: date-time
+
+    CompressionRequestAnswer:
+      type: object
+      required: [isApproved]
+      properties:
+        isApproved:
+          type: boolean
+
+    CompressionSession:
+      type: object
+      required: [token, machineName]
+      properties:
+        token:
+          type: string
+        machineName:
+          type: string
+
+    CompressionSessionState:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [waiting, approved, rejected]
 
     CompressionMachineChange:
       type: object
@@ -2254,7 +2355,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [connected, disconnected, compressed, skipped, failed, merged, discarded]
+          enum: [connected, disconnected, rejected, compressed, skipped, failed, merged, discarded]
         lectureTitle:
           type: string
           description: Absent when the event is about no video or several
@@ -2326,11 +2427,8 @@ components:
 
     CompressionMachines:
       type: object
-      required: [hasSharedToken, machines]
+      required: [machines]
       properties:
-        hasSharedToken:
-          type: boolean
-          description: Whether the one token of earlier versions still lets in machines without a token of their own
         machines:
           type: array
           items:
@@ -2338,25 +2436,28 @@ components:
 
     CompressionMachine:
       type: object
-      required: [id, name, hasToken, mergesAutomatically, isOnline, finished, bytesBefore, bytesAfter, videos]
+      required: [id, name, mergesAutomatically, isOnline, finished, bytesBefore, bytesAfter, videos]
       properties:
         id:
           type: string
         name:
           type: string
-        hasToken:
-          type: boolean
-          description: Whether it has a token of its own
         mergesAutomatically:
           type: boolean
           description: Whether its verified encodes replace the originals at once instead of waiting to be merged
         isOnline:
           type: boolean
-          description: False once the machine was silent for as long as a lease lasts
+          description: False once the machine quit or was silent for as long as a lease lasts
         lastSeenAt:
           type: string
           format: date-time
-          description: Absent until it first asks for work
+          description: Absent until it is first let in
+        command:
+          type: string
+          enum: [unused, expired]
+          description: What became of the command last made for it; absent when there is none or it was used
+        request:
+          $ref: "#/components/schemas/CompressionConnectionRequest"
         finished:
           type: integer
           description: Its encodes that replaced their originals, over all courses
@@ -2394,10 +2495,7 @@ components:
 
     CompressionClaimRequest:
       type: object
-      required: [worker]
       properties:
-        worker:
-          $ref: "#/components/schemas/CompressionWorker"
         maxVideos:
           type: integer
           description: At most this many videos; the server also caps a claim at 15 videos and 2 GB

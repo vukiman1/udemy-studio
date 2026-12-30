@@ -7,11 +7,17 @@ import type {
   CompressionMachines,
   CompressionPlan,
   CompressionRun,
+  CompressionSetupCommand,
   CompressionStagedResult,
   CompressionStagedVideo,
 } from './types'
 
 const MACHINES_POLL_MS = 5_000
+const SERVICE_UNAVAILABLE = 503
+
+function isUnavailable(error: Error | null): boolean {
+  return error instanceof ApiRequestError && error.status === SERVICE_UNAVAILABLE
+}
 
 export function isCompressing(run: CompressionRun | undefined): boolean {
   return run?.state === 'queued' || run?.state === 'running'
@@ -59,7 +65,7 @@ export async function cancelCompression(courseId: string): Promise<void> {
 export function useCompressionMachines(): UseQueryResult<CompressionMachines> {
   return useQuery({
     queryKey: QUERY_KEYS.compressionMachines,
-    refetchInterval: MACHINES_POLL_MS,
+    refetchInterval: ({ state }) => (isUnavailable(state.error) ? false : MACHINES_POLL_MS),
     queryFn: async () => {
       const { data, error, response } = await apiClient.GET('/api/compression/machines')
       if (data === undefined)
@@ -96,19 +102,24 @@ export async function removeMachine(machineId: string): Promise<void> {
   if (!response.ok) throw new ApiRequestError('remove the machine', response.status, error?.detail)
 }
 
-export async function createMachineToken(machineId: string): Promise<string> {
+export async function createMachineCommand(machineId: string): Promise<CompressionSetupCommand> {
   const { data, error, response } = await apiClient.POST(
-    '/api/compression/machines/{machineId}/token',
+    '/api/compression/machines/{machineId}/command',
     { params: { path: { machineId } } },
   )
-  if (data === undefined) throw new ApiRequestError('make a token', response.status, error.detail)
-  return data.token
+  if (data === undefined) throw new ApiRequestError('make a command', response.status, error.detail)
+  return data
 }
 
-export async function turnOffSharedToken(): Promise<void> {
-  const { error, response } = await apiClient.DELETE('/api/compression/shared-token')
-  if (!response.ok)
-    throw new ApiRequestError('turn off the shared token', response.status, error?.detail)
+export async function answerConnectionRequest(
+  requestId: string,
+  isApproved: boolean,
+): Promise<void> {
+  const { error, response } = await apiClient.POST('/api/compression/requests/{requestId}', {
+    params: { path: { requestId } },
+    body: { isApproved },
+  })
+  if (!response.ok) throw new ApiRequestError('answer the machine', response.status, error?.detail)
 }
 
 export function useStagedCompressions(): UseQueryResult<readonly CompressionStagedVideo[]> {

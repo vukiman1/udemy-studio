@@ -96,7 +96,6 @@ describe('LibraryPage with a dialog in the address', () => {
   const machine = {
     id: 'm1',
     name: 'Mac mini',
-    hasToken: true,
     isOnline: true,
     lastSeenAt: '2026-12-30T04:00:00Z',
     mergesAutomatically: false,
@@ -127,8 +126,7 @@ describe('LibraryPage with a dialog in the address', () => {
         Response.json([
           { courseId: 'c1', translation: { missingLectures: 0 }, compression: { run } },
         ]),
-      '/api/compression/machines': () =>
-        Response.json({ hasSharedToken: false, machines: [machine] }),
+      '/api/compression/machines': () => Response.json({ machines: [machine] }),
       '/api/compression/staged': () => Response.json({ videos: [] }),
     })
   }
