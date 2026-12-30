@@ -79,13 +79,24 @@ afterEach(() => {
 describe('SavedCourses', () => {
   it('keeps the details open when a chapter is retried from them', async () => {
     renderCourses(() => Response.json({ ...QUEUED, chapters: '5' }, { status: 202 }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Spring' }))
     const retry = await screen.findByRole('button', { name: 'Retry' })
     fireEvent.click(retry)
     await waitFor(() => {
       expect(screen.getAllByText('Queued')).toHaveLength(2)
     })
     expect(within(screen.getByRole('dialog')).getByText('Queued')).toBeInTheDocument()
+  })
+
+  it('lists the other downloads of the course in its details', async () => {
+    const client = renderCourses(() => Response.json(QUEUED))
+    await screen.findByRole('button', { name: 'Spring' })
+    act(() => {
+      client.setQueryData<Job[]>(QUERY_KEYS.jobs, [{ ...QUEUED, status: 'succeeded' }, STOPPED])
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Spring' }))
+    fireEvent.click(await screen.findByText('Failed · 1/1 lectures · 1 failed'))
+    expect(await screen.findByText('Done · 1/1 lectures · 1 failed')).toHaveRole('button')
   })
 
   it.each([

@@ -13,10 +13,21 @@ export function isStopped(job: Job): boolean {
   return job.status === 'failed' || job.status === 'cancelled'
 }
 
-export function resolveCourseJob(jobs: readonly Job[], courseUrl: string): CourseJob | undefined {
-  const newestFirst = jobs
+export function jobsOfCourse(jobs: readonly Job[], courseUrl: string): readonly Job[] {
+  return jobs
     .filter((job) => isSameCourse(job.courseUrl, courseUrl))
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+}
+
+// lastFinishedJob is what a course shows when nothing about it needs attention.
+export function lastFinishedJob(jobs: readonly Job[], courseUrl: string): CourseJob | undefined {
+  const finished = jobsOfCourse(jobs, courseUrl).filter((job) => job.status === 'succeeded')
+  const latest = finished.find((job) => job.chapters === undefined) ?? finished[0]
+  return latest === undefined ? undefined : singleJob(latest)
+}
+
+export function resolveCourseJob(jobs: readonly Job[], courseUrl: string): CourseJob | undefined {
+  const newestFirst = jobsOfCourse(jobs, courseUrl)
 
   const active =
     newestFirst.find((job) => job.status === 'running') ?? newestFirst.findLast(isActive)

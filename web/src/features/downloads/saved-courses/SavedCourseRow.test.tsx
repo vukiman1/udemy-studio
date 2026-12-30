@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Job } from '../../../api/types'
 import { SavedCourseRow } from './SavedCourseRow'
@@ -24,13 +24,13 @@ function job(overrides: Partial<Job>): Job {
   }
 }
 
-function renderRow(current: Job): void {
+function renderRow(current: Job, loginProblem?: string): void {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <SavedCourseRow
         course={{ id: 1, courseUrl: COURSE_URL, title: 'Spring', createdAt: current.createdAt }}
         courseJob={{ current, measured: current, latestAttempt: current }}
-        loginNote=""
+        loginProblem={loginProblem}
         onDownload={vi.fn()}
         onShowDetails={vi.fn()}
       />
@@ -45,8 +45,8 @@ afterEach(() => {
 describe('SavedCourseRow', () => {
   it('shows how far a running download is and how many errors it met', () => {
     renderRow(job({ failures: ['Intro', 'Setup'] }))
-    expect(screen.getByText('38%')).toBeInTheDocument()
-    expect(screen.getByText(/46\/120 processed/)).toHaveTextContent('2 errors')
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
+    expect(screen.getByText(/46 \/ 120 lectures/)).toHaveTextContent('2 failed')
   })
 
   it('says it is preparing until the lectures are known', () => {
@@ -70,12 +70,33 @@ describe('SavedCourseRow', () => {
       .mockResolvedValue(Response.json(job({ id: 'job-2', status: 'queued' }), { status: 202 }))
     renderRow(job({ status: 'failed', errorKind: 'interrupted', error: 'x', chapters: '1,3-5' }))
     expect(screen.getByText('Stopped')).toBeInTheDocument()
-    expect(screen.getByText('38%')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     await waitFor(() => {
       expect(fetched).toHaveBeenCalledOnce()
     })
     const request = fetched.mock.calls[0]?.[0] as Request
     expect(await request.json()).toEqual({ courseUrl: COURSE_URL, chapters: '1,3-5' })
+  })
+
+  it('keeps one button for a finished course and the rest in the menu', () => {
+    renderRow(job({ status: 'succeeded', failures: ['Intro'] }))
+    expect(screen.getByText(/^120 lectures · 23 Dec 2026/)).toHaveTextContent('1 failed')
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Download/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More for Spring' }))
+    expect(screen.getByRole('button', { name: 'Download again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit link' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByText('Remove from the list? Files stay.')).toBeInTheDocument()
+  })
+
+  it('mentions a missing login only while there is something to download', () => {
+    renderRow(job({ status: 'cancelled' }), 'No login for acme.udemy.com')
+    expect(screen.getByText('No login for acme.udemy.com')).toBeInTheDocument()
+    cleanup()
+    renderRow(job({ status: 'succeeded' }), 'No login for acme.udemy.com')
+    expect(screen.queryByText('No login for acme.udemy.com')).not.toBeInTheDocument()
   })
 })
