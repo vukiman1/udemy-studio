@@ -9,12 +9,12 @@ import {
   useSavedCourses,
 } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
-import type { SavedCourse } from '../../../api/types'
 import { DialogName, useOpenDialog } from '../../../app/open-dialog'
 import { Button, ButtonSize, ButtonVariant } from '../../../ui/Button'
 import { TEXT_FIELD } from '../../../ui/text-field'
-import { courseHost, describeLoginSource, resolveLoginSource } from '../login-source'
-import { resolveCourseJob } from './course-job'
+import { loginProblem } from '../login-source'
+import { isActive } from '../job-list'
+import { lastFinishedJob, resolveCourseJob, type CourseJob } from './course-job'
 import { CoursePreviewDialog } from './CoursePreviewDialog'
 import { SavedCourseRow } from './SavedCourseRow'
 
@@ -38,14 +38,15 @@ export function SavedCourses(): ReactElement {
     },
   })
 
-  const loginNoteOf = (course: SavedCourse): string => {
-    const host = courseHost(course.courseUrl)
-    if (host === undefined) return ''
-    return describeLoginSource(
-      host,
-      resolveLoginSource(host, pastedLogins.data ?? [], loginStatus.data),
-    )
-  }
+  const rows = (saved.data ?? [])
+    .map((course) => ({
+      course,
+      courseJob:
+        resolveCourseJob(jobs.data ?? [], course.courseUrl) ??
+        lastFinishedJob(jobs.data ?? [], course.courseUrl),
+    }))
+    // The sort is stable: what is downloading comes first, the rest keeps its order.
+    .sort((left, right) => activeFirst(right.courseJob) - activeFirst(left.courseJob))
 
   return (
     <section className="grid gap-4 rounded-[20px] bg-card p-6" aria-labelledby="courses-title">
@@ -78,7 +79,7 @@ export function SavedCourses(): ReactElement {
           isLoading={add.isPending}
           disabled={add.isPending}
         >
-          Add course
+          Add
         </Button>
       </form>
       {add.isError && (
@@ -91,15 +92,20 @@ export function SavedCourses(): ReactElement {
           {saved.error.message}
         </p>
       )}
+      {jobs.isError && (
+        <p className="text-[13px] text-danger" role="alert">
+          Could not load the downloads ({jobs.error.message}).
+        </p>
+      )}
       {saved.data?.length === 0 && <p className="text-sm text-muted">No saved courses yet.</p>}
       {saved.data !== undefined && saved.data.length > 0 && (
-        <ul className="grid list-none gap-2">
-          {saved.data.map((course) => (
+        <ul className="-mb-2 grid list-none divide-y divide-line">
+          {rows.map(({ course, courseJob }) => (
             <SavedCourseRow
               key={course.id}
               course={course}
-              courseJob={resolveCourseJob(jobs.data ?? [], course.courseUrl)}
-              loginNote={loginNoteOf(course)}
+              courseJob={courseJob}
+              loginProblem={loginProblem(course.courseUrl, pastedLogins.data, loginStatus.data)}
               onDownload={() => {
                 dialog.open(DialogName.Download, String(course.id))
               }}
@@ -113,4 +119,8 @@ export function SavedCourses(): ReactElement {
       {previewed !== undefined && <CoursePreviewDialog course={previewed} onClose={dialog.close} />}
     </section>
   )
+}
+
+function activeFirst(courseJob: CourseJob | undefined): number {
+  return courseJob !== undefined && isActive(courseJob.current) ? 1 : 0
 }

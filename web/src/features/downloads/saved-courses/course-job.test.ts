@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Job } from '../../../api/types'
-import { resolveCourseJob } from './course-job'
+import { lastFinishedJob, resolveCourseJob } from './course-job'
 
 const COURSE_URL = 'https://acme.udemy.com/course/spring/'
 
@@ -96,5 +96,16 @@ describe('resolveCourseJob', () => {
       courseUrl: 'https://acme.udemy.com/course/go/',
     })
     expect(currentId([other])).toBeUndefined()
+  })
+})
+
+describe('lastFinishedJob', () => {
+  it('prefers the whole course over a chapter fetched later', () => {
+    const jobs = [job('chapter', 3, { chapters: '5' }), job('course', 2), job('older', 1)]
+    expect(lastFinishedJob(jobs, COURSE_URL)?.current.id).toBe('course')
+  })
+
+  it('has nothing for a course that never finished', () => {
+    expect(lastFinishedJob([job('stopped', 1, { status: 'failed' })], COURSE_URL)).toBeUndefined()
   })
 })

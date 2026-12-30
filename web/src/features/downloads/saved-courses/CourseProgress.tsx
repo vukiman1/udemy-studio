@@ -1,67 +1,54 @@
 import type { ReactElement } from 'react'
-import { completionPercent, ProgressBar } from '../../../app/ProgressBar'
+import { DISPLAY_LOCALE } from '../../../app/display-locale'
+import { ProgressBar } from '../../../app/ProgressBar'
 import { formatRoughDuration } from '../../../app/rough-duration'
 import { jobErrorText } from '../job-error'
 import { estimateRemainingSeconds } from '../job-estimate'
+import { isActive } from '../job-list'
 import { useNow } from '../use-now'
 import { isStopped, type CourseJob } from './course-job'
 
+const DATE_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, { dateStyle: 'medium' })
+
 interface CourseProgressProps {
-  readonly courseJob: CourseJob
+  readonly courseJob: CourseJob | undefined
 }
 
-export function CourseProgress({ courseJob }: CourseProgressProps): ReactElement | null {
+export function CourseProgress({ courseJob }: CourseProgressProps): ReactElement {
+  const now = useNow(courseJob?.current.status === 'running')
+  if (courseJob === undefined) return <p className="text-xs text-muted">Not downloaded yet</p>
   const { current, measured, latestAttempt } = courseJob
   const { progress, failures } = measured
+  const { finishedCount, totalLectures } = progress
   const isRunning = current.status === 'running'
-  const isPlanned = progress.totalLectures > 0
-  const now = useNow(isRunning)
+  const isDone = current.status === 'succeeded'
+  const isPlanned = totalLectures > 0
   const remainingSeconds = estimateRemainingSeconds(current, now)
+  const lectures = isDone
+    ? `${String(totalLectures)} lectures`
+    : `${String(finishedCount)} / ${String(totalLectures)} lectures`
   const facts = [
     current.chapters === undefined ? undefined : `Chapter ${current.chapters}`,
-    isPlanned
-      ? `${String(progress.finishedCount)}/${String(progress.totalLectures)} processed`
-      : undefined,
+    isPlanned ? lectures : undefined,
     isRunning && !isPlanned ? 'Preparing…' : undefined,
     remainingSeconds === undefined
       ? undefined
       : `About ${formatRoughDuration(remainingSeconds)} left`,
-    current.status === 'cancelled' ? 'Cancelled' : undefined,
+    isActive(current) ? undefined : DATE_FORMAT.format(new Date(current.createdAt)),
   ].filter((fact) => fact !== undefined)
-
-  if (facts.length === 0 && failures.length === 0 && latestAttempt.error === undefined) return null
 
   return (
     <div className="grid gap-1.5 text-xs">
-      {isPlanned && current.status !== 'succeeded' && (
-        <div className="flex items-center gap-3">
-          <ProgressBar
-            className="h-2 flex-1 rounded"
-            completed={progress.finishedCount}
-            total={progress.totalLectures}
-          />
-          <span className="font-semibold tabular-nums">
-            {completionPercent(progress.finishedCount, progress.totalLectures)}%
-          </span>
-        </div>
-      )}
-      <p className="text-muted">
+      {isPlanned && !isDone && <ProgressBar completed={finishedCount} total={totalLectures} />}
+      <p className="text-muted tabular-nums">
         {facts.join(' · ')}
         {failures.length > 0 && (
           <span className="text-danger">
             {facts.length > 0 && ' · '}
-            {failures.length} {failures.length === 1 ? 'error' : 'errors'}
+            {failures.length} failed
           </span>
         )}
       </p>
-      {progress.currentLecture !== undefined && isRunning && (
-        <p className="wrap-anywhere">
-          {progress.currentChapter !== undefined && (
-            <span className="text-muted">{progress.currentChapter} · </span>
-          )}
-          {progress.currentLecture}
-        </p>
-      )}
       {isStopped(latestAttempt) && latestAttempt.error !== undefined && (
         <p className="wrap-anywhere text-danger" title={latestAttempt.error}>
           {latestAttempt !== current && `Chapter ${latestAttempt.chapters ?? ''}: `}
