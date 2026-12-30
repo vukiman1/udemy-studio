@@ -8,9 +8,8 @@ interface ArchiveModeSwitchProps {
 }
 
 const MODE_LABELS: Readonly<Record<ArchiveMode, string>> = {
-  [ArchiveMode.Send]: 'Send',
+  [ArchiveMode.Local]: 'On this machine',
   [ArchiveMode.Download]: 'Download',
-  [ArchiveMode.Remove]: 'Remove',
 }
 
 export function ArchiveModeSwitch({ modes, mode, onChange }: ArchiveModeSwitchProps): ReactElement {
