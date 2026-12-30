@@ -36,7 +36,7 @@ export function OnDriveSection({ courses, runOf, onOpen }: OnDriveSectionProps):
                 {course.title}
               </h3>
               <span className="text-[13px] text-muted">
-                {chapterCount(course.archivedChapters)} · {formatBytes(course.sizeBytes)}
+                {chapterCount(course.archivedChapters)} · {formatBytes(course.sizeBytes)} on Drive
               </span>
             </div>
             <div className="basis-full md:basis-auto">
