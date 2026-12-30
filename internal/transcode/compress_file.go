@@ -69,6 +69,11 @@ func (service *Service) compressUnlessElsewhere(ctx context.Context, courseID st
 	if service.isSettled(courseID, candidate.Path) {
 		return true
 	}
+	// A result may also land while the course is being planned, as just after a restart.
+	if media, err := service.probe(ctx, candidate.Path); err == nil && media.Codec == HEVCCodec {
+		service.settle(courseID, candidate, fileResult{kind: fileNotWorthIt, reason: "already H.265"})
+		return true
+	}
 	service.update(courseID, func(run *Run) {
 		run.Current = &Current{Chapter: chapterOf(candidate.Path), LectureTitle: candidate.LectureTitle, Length: candidate.Media.Duration}
 	})

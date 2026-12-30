@@ -61,11 +61,11 @@ func (server apiServer) StartCourseCompression(ctx context.Context, request gen.
 	return gen.StartCourseCompression202JSONResponse(toCompressionRun(run)), nil
 }
 
-func (server apiServer) CancelCourseCompression(_ context.Context, request gen.CancelCourseCompressionRequestObject) (gen.CancelCourseCompressionResponseObject, error) {
+func (server apiServer) CancelCourseCompression(ctx context.Context, request gen.CancelCourseCompressionRequestObject) (gen.CancelCourseCompressionResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.CancelCourseCompression503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
 	}
-	err := server.deps.Compression.Cancel(request.CourseId)
+	err := server.deps.Compression.Cancel(ctx, request.CourseId)
 	if errors.Is(err, transcode.ErrNotQueued) {
 		return gen.CancelCourseCompression409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
 	}
