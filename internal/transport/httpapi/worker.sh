@@ -20,6 +20,8 @@ UPLOAD_ATTEMPTS=5
 UNREACHABLE_ATTEMPTS=18
 # Cloudflare refuses a request over 100 MB, so an encode is sent in parts.
 PART_MEGABYTES=48
+FFMPEG_VERSION=9.1
+FFMPEG_DOWNLOADS=https://ffmpeg.martin-riedl.de/download
 
 usage() {
 	cat <<'USAGE'
@@ -135,14 +137,81 @@ check_server() {
 	fi
 }
 
+can_encode() { "$1" -hide_banner -encoders 2>/dev/null | grep libx265 >/dev/null; }
+
+# ffmpeg_build prints the download folder and the SHA-256 of the ffmpeg for this machine, or nothing if there is none.
+ffmpeg_build() {
+	case "$(uname -s) $(uname -m)" in
+	'Darwin arm64') echo "macos/arm64/1795207104 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1" ;;
+	'Darwin x86_64') echo "macos/amd64/1795212433 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e" ;;
+	'Linux aarch64') echo "linux/arm64/1795204341 e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86" ;;
+	'Linux x86_64') echo "linux/amd64/1795205506 707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e" ;;
+	esac
+}
+
+unpack() {
+	if command -v unzip >/dev/null 2>&1; then
+		unzip -qo "$1" -d "$2"
+	elif command -v python3 >/dev/null 2>&1; then
+		python3 -m zipfile -e "$1" "$2"
+	else
+		log "unpacking ffmpeg needs unzip; install it and run this again"
+		return 1
+	fi
+}
+
+# fetch_ffmpeg FOLDER leaves a checked ffmpeg in FOLDER.
+fetch_ffmpeg() {
+	local build archive="$1/ffmpeg.zip" progress=--silent
+	build=$(ffmpeg_build)
+	if [ -t 2 ]; then progress=--progress-bar; fi
+	if ! curl -fSL "$progress" --proto '=https' --connect-timeout 20 --retry 3 -o "$archive" \
+		"$FFMPEG_DOWNLOADS/${build% *}_$FFMPEG_VERSION/ffmpeg.zip"; then
+		log "could not download ffmpeg"
+		return 1
+	fi
+	if [ "$(sha256 "$archive")" != "${build#* }" ]; then
+		log "the ffmpeg that was downloaded is not the expected one"
+		return 1
+	fi
+	unpack "$archive" "$1" || return 1
+	chmod +x "$1/ffmpeg"
+	if ! can_encode "$1/ffmpeg"; then
+		log "the ffmpeg that was downloaded does not run on this machine"
+		return 1
+	fi
+}
+
+# prepare_own_ffmpeg makes sure OWN_FFMPEG, the ffmpeg this script keeps in its own folder, is there.
+prepare_own_ffmpeg() {
+	local folder status
+	OWN_FFMPEG="$WORK_DIR/ffmpeg-$FFMPEG_VERSION"
+	if [ -x "$OWN_FFMPEG" ]; then return 0; fi
+	if [ -z "$(ffmpeg_build)" ]; then return 1; fi
+	log "this machine has no ffmpeg that can encode H.265; downloading ffmpeg $FFMPEG_VERSION, only for this script"
+	folder=$(mktemp -d "$WORK_DIR/ffmpeg.XXXXXX") || return 1
+	fetch_ffmpeg "$folder" && mv -f "$folder/ffmpeg" "$OWN_FFMPEG"
+	status=$?
+	rm -rf "$folder"
+	return "$status"
+}
+
+use_ffmpeg() {
+	FFMPEG=("$1")
+	log "encoding with $1 ($("$1" -version | head -1 | cut -d' ' -f3 | cut -d- -f1))"
+}
+
 choose_ffmpeg() {
-	if [ "$USE_DOCKER" = 0 ] && command -v ffmpeg >/dev/null 2>&1; then
-		if ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx265; then
-			FFMPEG=(ffmpeg)
-			log "encoding with $(command -v ffmpeg) ($(ffmpeg -version | head -1 | cut -d' ' -f3))"
+	if [ "$USE_DOCKER" = 0 ]; then
+		if command -v ffmpeg >/dev/null 2>&1 && can_encode ffmpeg; then
+			use_ffmpeg "$(command -v ffmpeg)"
 			return
 		fi
-		log "this ffmpeg has no libx265; trying Docker"
+		if prepare_own_ffmpeg; then
+			use_ffmpeg "$OWN_FFMPEG"
+			return
+		fi
+		log "trying Docker"
 	fi
 	if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 		log "pulling $DOCKER_IMAGE for its ffmpeg"
@@ -152,7 +221,7 @@ choose_ffmpeg() {
 		log "encoding with ffmpeg in $DOCKER_IMAGE"
 		return
 	fi
-	fail "no ffmpeg with libx265 and no running Docker. On a Mac: brew install ffmpeg"
+	fail "no ffmpeg with libx265 and no running Docker"
 }
 
 keep_awake() {
@@ -221,7 +290,7 @@ encoded_path() {
 remove_leftovers() {
 	local claim_name
 	claim_name=$(printf '[A-Z2-7]%.0s' $(seq 26))
-	find "$WORK_DIR" -mindepth 1 -maxdepth 1 -type d \( -name "$claim_name" -o -name 'ui.??????' \) -mtime +1 -exec rm -rf {} + 2>/dev/null
+	find "$WORK_DIR" -mindepth 1 -maxdepth 1 -type d \( -name "$claim_name" -o -name 'ui.??????' -o -name 'ffmpeg.??????' \) -mtime +1 -exec rm -rf {} + 2>/dev/null
 	find "$WORK_DIR/unsent" -type f -name '*.mp4' -mtime +7 -exec rm -f {} + 2>/dev/null
 }
 
@@ -611,7 +680,7 @@ ui_draw() {
 ui_toggle_pause() {
 	local pid=-
 	ui_get encode_pid pid
-	if [ "${FFMPEG[0]}" != ffmpeg ]; then
+	if [ "${FFMPEG[0]}" = docker ]; then
 		NOTICE="An encode in Docker cannot be paused."
 	elif [ "$PAUSED" = 1 ]; then
 		PAUSED=0 NOTICE=""

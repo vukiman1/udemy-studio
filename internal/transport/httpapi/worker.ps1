@@ -32,6 +32,9 @@ $UnreachableAttempts = 18
 # Cloudflare refuses a request over 100 MB, so an encode is sent in parts.
 $PartBytes = 48MB
 $OnWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
+$FfmpegVersion = '9.1'
+$FfmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/$FfmpegVersion/ffmpeg-$FfmpegVersion-essentials_build.zip"
+$FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Quitting = 'udemy-studio-worker: quit'
 
@@ -620,22 +623,79 @@ function Find-Program([string]$Program) {
 	return $found.Source
 }
 
-function Find-Tools {
+function Find-Curl {
+	$program = 'curl'
+	if ($OnWindows) { $program = 'curl.exe' }
+	$Run.Curl = Find-Program $program
+	if ($Run.Curl -eq '') { throw 'this needs curl, which Windows 10 (since 2018) and Windows 11 come with' }
+}
+
+function Test-Encoder([string]$Program) {
+	$child = Start-Child $Program @('-hide_banner', '-encoders') $WorkDir
+	$encoders = $child.Process.StandardOutput.ReadToEnd()
+	Remove-Child $child
+	return $encoders -match 'libx265'
+}
+
+function Find-Ffmpeg {
 	if ($OnWindows) {
 		# A window opened before ffmpeg was installed does not know where it is.
 		$env:Path = (@($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) | Where-Object { $_ }) -join ';'
+		$installed = Find-Program 'ffmpeg.exe'
+	} else {
+		$installed = Find-Program 'ffmpeg'
 	}
-	$suffix = ''
-	if ($OnWindows) { $suffix = '.exe' }
-	$Run.Curl = Find-Program "curl$suffix"
-	if ($Run.Curl -eq '') { throw 'this needs curl, which Windows 10 (since 2018) and Windows 11 come with' }
-	$Run.Ffmpeg = Find-Program "ffmpeg$suffix"
-	if ($Run.Ffmpeg -eq '') { throw 'ffmpeg is not installed. Install it with: winget install Gyan.FFmpeg   and run this again.' }
-	$child = Start-Child $Run.Ffmpeg @('-hide_banner', '-encoders') $WorkDir
-	$encoders = $child.Process.StandardOutput.ReadToEnd()
-	Remove-Child $child
-	if ($encoders -notmatch 'libx265') { throw "$($Run.Ffmpeg) has no libx265. Install one that does with: winget install Gyan.FFmpeg" }
+	if ($installed -ne '' -and (Test-Encoder $installed)) {
+		$Run.Ffmpeg = $installed
+	} elseif ($OnWindows) {
+		$Run.Ffmpeg = Get-OwnFfmpeg
+	} else {
+		throw 'this needs an ffmpeg with libx265'
+	}
 	Write-Entry "encoding with $($Run.Ffmpeg)"
+}
+
+# Get-OwnFfmpeg gives the ffmpeg this script keeps in its own folder, downloading it the first time.
+function Get-OwnFfmpeg {
+	$program = Join-Path $WorkDir "ffmpeg-$FfmpegVersion.exe"
+	if (Test-Path -LiteralPath $program) { return $program }
+	$archive = "ffmpeg-$PID.zip"
+	$archivePath = Join-Path $WorkDir $archive
+	$unpacked = Join-Path $WorkDir "ffmpeg-$PID.exe"
+	try {
+		Write-Entry "this machine has no ffmpeg that can encode H.265; downloading ffmpeg $FfmpegVersion, only for this script"
+		Save-Ffmpeg $archive $archivePath
+		if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $FfmpegSha256) { throw 'the ffmpeg that was downloaded is not the expected one; run this again' }
+		Expand-Ffmpeg $archivePath $unpacked
+		if (-not (Test-Encoder $unpacked)) { throw 'the ffmpeg that was downloaded does not run on this machine' }
+		Move-Item -LiteralPath $unpacked -Destination $program -Force
+	} finally {
+		Remove-Item -LiteralPath $archivePath, $unpacked -Force -ErrorAction SilentlyContinue
+	}
+	return $program
+}
+
+function Save-Ffmpeg([string]$Archive, [string]$ArchivePath) {
+	$child = Start-Child $Run.Curl @('-fsSL', '--proto', '=https', '--connect-timeout', '20', '--retry', '3', '-o', $Archive, $FfmpegUrl) $WorkDir
+	$isShown = -not [Console]::IsOutputRedirected
+	try {
+		while (-not $child.Process.WaitForExit(500)) {
+			$file = New-Object IO.FileInfo $ArchivePath
+			if ($isShown -and $file.Exists) { [Console]::Write("`r         " + (Format-Size $file.Length) + '   ') }
+		}
+		if ($isShown) { [Console]::Write("`r" + (' ' * 24) + "`r") }
+		if ($child.Process.ExitCode -ne 0) { throw "could not download ffmpeg: $(Get-LastLine $child.Errors.Result)" }
+	} finally { Stop-Child $child }
+}
+
+function Expand-Ffmpeg([string]$ArchivePath, [string]$Program) {
+	Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+	$zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+	try {
+		$entry = $zip.Entries | Where-Object { $_.FullName -like '*/bin/ffmpeg.exe' } | Select-Object -First 1
+		if ($null -eq $entry) { throw 'the ffmpeg download holds no ffmpeg.exe' }
+		[IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $Program, $true)
+	} finally { $zip.Dispose() }
 }
 
 function Test-Server {
@@ -649,7 +709,7 @@ function Test-Server {
 function Remove-Leftovers {
 	$now = [DateTime]::Now
 	Get-ChildItem -LiteralPath $WorkDir -Directory | Where-Object { $_.Name -cmatch '^[A-Z2-7]{26}$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-	Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -match '^(claim|request)-\d+\.json$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Force -ErrorAction SilentlyContinue
+	Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -match '^((claim|request)-\d+\.json|ffmpeg-\d+\.(zip|exe))$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Force -ErrorAction SilentlyContinue
 	Get-ChildItem -LiteralPath (Join-Path $WorkDir 'unsent') -File -Filter '*.mp4' | Where-Object { $_.LastWriteTime -lt $now.AddDays(-7) } | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
@@ -698,8 +758,9 @@ $finished = $false
 try {
 	if ("$Token" -eq '') { throw "pass this machine's token: -Token <TOKEN>" }
 	Remove-Leftovers
-	Find-Tools
+	Find-Curl
 	Test-Server
+	Find-Ffmpeg
 	Add-Native
 	Set-Awake $true
 	[Console]::OutputEncoding = $Utf8
