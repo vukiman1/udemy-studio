@@ -80,6 +80,39 @@ func (e ArchiveRunState) Valid() bool {
 	}
 }
 
+// Defines values for CompressionMachineEventKind.
+const (
+	CompressionMachineEventKindCompressed   CompressionMachineEventKind = "compressed"
+	CompressionMachineEventKindConnected    CompressionMachineEventKind = "connected"
+	CompressionMachineEventKindDiscarded    CompressionMachineEventKind = "discarded"
+	CompressionMachineEventKindDisconnected CompressionMachineEventKind = "disconnected"
+	CompressionMachineEventKindFailed       CompressionMachineEventKind = "failed"
+	CompressionMachineEventKindMerged       CompressionMachineEventKind = "merged"
+	CompressionMachineEventKindSkipped      CompressionMachineEventKind = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the CompressionMachineEventKind enum.
+func (e CompressionMachineEventKind) Valid() bool {
+	switch e {
+	case CompressionMachineEventKindCompressed:
+		return true
+	case CompressionMachineEventKindConnected:
+		return true
+	case CompressionMachineEventKindDiscarded:
+		return true
+	case CompressionMachineEventKindDisconnected:
+		return true
+	case CompressionMachineEventKindFailed:
+		return true
+	case CompressionMachineEventKindMerged:
+		return true
+	case CompressionMachineEventKindSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompressionMachineVideoState.
 const (
 	CompressionMachineVideoStateDownloading CompressionMachineVideoState = "downloading"
@@ -647,6 +680,29 @@ type CompressionMachine struct {
 // CompressionMachineChange defines model for CompressionMachineChange.
 type CompressionMachineChange struct {
 	MergesAutomatically bool `json:"mergesAutomatically"`
+}
+
+// CompressionMachineEvent defines model for CompressionMachineEvent.
+type CompressionMachineEvent struct {
+	At          time.Time                   `json:"at"`
+	BytesAfter  int64                       `json:"bytesAfter"`
+	BytesBefore int64                       `json:"bytesBefore"`
+	Kind        CompressionMachineEventKind `json:"kind"`
+
+	// LectureTitle Absent when the event is about no video or several
+	LectureTitle *string `json:"lectureTitle,omitempty"`
+
+	// Reason Why a video was skipped or failed
+	Reason *string `json:"reason,omitempty"`
+	Videos int     `json:"videos"`
+}
+
+// CompressionMachineEventKind defines model for CompressionMachineEvent.Kind.
+type CompressionMachineEventKind string
+
+// CompressionMachineEvents defines model for CompressionMachineEvents.
+type CompressionMachineEvents struct {
+	Events []CompressionMachineEvent `json:"events"`
 }
 
 // CompressionMachineRequest defines model for CompressionMachineRequest.
@@ -1398,6 +1454,12 @@ type SubmitCompressionResultParams struct {
 	XUploadLength *int64 `json:"X-Upload-Length,omitempty"`
 }
 
+// ListCompressionMachineEventsParams defines parameters for ListCompressionMachineEvents.
+type ListCompressionMachineEventsParams struct {
+	// Machine The machine's name, so the history of a removed machine can still be read
+	Machine string `form:"machine" json:"machine"`
+}
+
 // GetLectureCuesParams defines parameters for GetLectureCues.
 type GetLectureCuesParams struct {
 	// Langs Subtitle languages in display order; all available languages when omitted
@@ -1534,6 +1596,9 @@ type ServerInterface interface {
 	// SubmitCompressionResult Send the H.265 encode of a leased video; once verified it replaces the original or waits to be merged
 	// (PUT /api/compression/claims/{claimId}/videos/{videoId}/result)
 	SubmitCompressionResult(w http.ResponseWriter, r *http.Request, claimId ClaimId, videoId VideoId, params SubmitCompressionResultParams)
+	// ListCompressionMachineEvents What a helping machine did, newest first
+	// (GET /api/compression/events)
+	ListCompressionMachineEvents(w http.ResponseWriter, r *http.Request, params ListCompressionMachineEventsParams)
 	// ListCompressionMachines The machines that may help with compression, and what each is working on
 	// (GET /api/compression/machines)
 	ListCompressionMachines(w http.ResponseWriter, r *http.Request)
@@ -2095,6 +2160,39 @@ func (siw *ServerInterfaceWrapper) SubmitCompressionResult(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SubmitCompressionResult(w, r, claimId, videoId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCompressionMachineEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListCompressionMachineEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCompressionMachineEventsParams
+
+	// ------------- Required query parameter "machine" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "machine", r.URL.Query(), &params.Machine, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "machine"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCompressionMachineEvents(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3779,6 +3877,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/compression/machines/{machineId}", wrapper.RemoveCompressionMachine)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/compression/machines/{machineId}", wrapper.UpdateCompressionMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/machines/{machineId}/token", wrapper.CreateCompressionMachineToken)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/events", wrapper.ListCompressionMachineEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/compression/staged", wrapper.ListStagedCompressions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/staged/merge", wrapper.MergeStagedCompressions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/compression/staged/discard", wrapper.DiscardStagedCompressions)
@@ -4469,6 +4568,44 @@ func (response SubmitCompressionResult409ApplicationProblemPlusJSONResponse) Vis
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCompressionMachineEventsRequestObject struct {
+	Params ListCompressionMachineEventsParams
+}
+
+type ListCompressionMachineEventsResponseObject interface {
+	VisitListCompressionMachineEventsResponse(w http.ResponseWriter) error
+}
+
+type ListCompressionMachineEvents200JSONResponse CompressionMachineEvents
+
+func (response ListCompressionMachineEvents200JSONResponse) VisitListCompressionMachineEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCompressionMachineEvents503ApplicationProblemPlusJSONResponse struct {
+	CompressionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListCompressionMachineEvents503ApplicationProblemPlusJSONResponse) VisitListCompressionMachineEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.CompressionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8085,6 +8222,9 @@ type StrictServerInterface interface {
 	// SubmitCompressionResult Send the H.265 encode of a leased video; once verified it replaces the original or waits to be merged
 	// (PUT /api/compression/claims/{claimId}/videos/{videoId}/result)
 	SubmitCompressionResult(ctx context.Context, request SubmitCompressionResultRequestObject) (SubmitCompressionResultResponseObject, error)
+	// ListCompressionMachineEvents What a helping machine did, newest first
+	// (GET /api/compression/events)
+	ListCompressionMachineEvents(ctx context.Context, request ListCompressionMachineEventsRequestObject) (ListCompressionMachineEventsResponseObject, error)
 	// ListCompressionMachines The machines that may help with compression, and what each is working on
 	// (GET /api/compression/machines)
 	ListCompressionMachines(ctx context.Context, request ListCompressionMachinesRequestObject) (ListCompressionMachinesResponseObject, error)
@@ -8734,6 +8874,32 @@ func (sh *strictHandler) SubmitCompressionResult(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SubmitCompressionResultResponseObject); ok {
 		if err := validResponse.VisitSubmitCompressionResultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCompressionMachineEvents operation middleware
+func (sh *strictHandler) ListCompressionMachineEvents(w http.ResponseWriter, r *http.Request, params ListCompressionMachineEventsParams) {
+	var request ListCompressionMachineEventsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListCompressionMachineEvents(ctx, request.(ListCompressionMachineEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCompressionMachineEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCompressionMachineEventsResponseObject); ok {
+		if err := validResponse.VisitListCompressionMachineEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

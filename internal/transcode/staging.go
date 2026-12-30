@@ -178,7 +178,15 @@ func (service *Service) StagedPath(ctx context.Context, id string) (string, erro
 
 // Merge replaces the originals of staged encodes, which cannot be undone, and returns those it could not.
 func (service *Service) Merge(ctx context.Context, ids []string) []StagedFailure {
-	failures := service.eachStaged(ctx, ids, service.merge)
+	merged := stagedTally{}
+	failures := service.eachStaged(ctx, ids, func(ctx context.Context, staged Staged) error {
+		if err := service.merge(ctx, staged); err != nil {
+			return err
+		}
+		merged.add(staged)
+		return nil
+	})
+	service.recordTally(ctx, MachineMerged, merged)
 	// Reading the merged videos now keeps the library page from calling them unchecked. The survey does it on its own
 	// time, so machines sending encodes meanwhile are not kept waiting.
 	service.Resurvey()
@@ -207,13 +215,17 @@ func (service *Service) merge(ctx context.Context, staged Staged) error {
 
 // Discard deletes staged encodes and keeps the originals. In a course being compressed, this server encodes them again.
 func (service *Service) Discard(ctx context.Context, ids []string) []StagedFailure {
-	return service.eachStaged(ctx, ids, func(ctx context.Context, staged Staged) error {
+	discarded := stagedTally{}
+	failures := service.eachStaged(ctx, ids, func(ctx context.Context, staged Staged) error {
 		if err := service.dropStaged(ctx, staged); err != nil {
 			return err
 		}
 		service.encodeHereAgain(staged.Path)
+		discarded.add(staged)
 		return nil
 	})
+	service.recordTally(ctx, MachineDiscarded, discarded)
+	return failures
 }
 
 // eachStaged changes staged encodes one at a time. The client hanging up does not leave one half done.

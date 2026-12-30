@@ -229,11 +229,12 @@ func (service *Service) ReleaseClaim(ctx context.Context, claimID string) error 
 
 // ReportFailure takes back a video a machine could not encode; this server then encodes it itself.
 func (service *Service) ReportFailure(ctx context.Context, claimID, lectureID, reason string) error {
-	path, _, err := service.leasedVideo(ctx, claimID, lectureID)
+	path, lease, err := service.leasedVideo(ctx, claimID, lectureID)
 	if err != nil {
 		return err
 	}
 	service.deps.Logger.Warn("another machine could not encode a video; encoding it here", "path", path, "claim", claimID, "reason", reason)
+	service.recordOutcome(ctx, lease, RemoteOutcome{Kind: RemoteFailed, Reason: reason}, 0)
 	service.noteVideoDone(claimID, lectureID)
 	service.giveBack(ctx, path, claimID)
 	return nil
@@ -400,6 +401,7 @@ func (service *Service) settleRemote(ctx context.Context, claimID, lectureID str
 		}
 	}
 	service.deps.Logger.Info("another machine's encode received", "path", path, "worker", lease.Worker, "outcome", outcome.Kind, "reason", outcome.Reason, "ssim_min", ssimMin)
+	service.recordOutcome(checkCtx, lease, outcome, size)
 	service.noteVideoDone(claimID, lectureID)
 	switch outcome.Kind {
 	case RemoteCompressed:

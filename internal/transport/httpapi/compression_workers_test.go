@@ -31,7 +31,7 @@ func newWorkerApp(t *testing.T) workerApp {
 	leases := sqlite.NewCompressionLeaseStore(database)
 	app := newTestAppWithDeps(t, libraryFixture, func(deps *Deps) {
 		deps.Compression = transcode.NewService(transcode.Deps{
-			Catalog: deps.Catalog, Leases: leases, History: sqlite.NewCompressionHistoryStore(database), Machines: sqlite.NewCompressionMachineStore(database), Staged: sqlite.NewCompressionStagedStore(database),
+			Catalog: deps.Catalog, Leases: leases, History: sqlite.NewCompressionHistoryStore(database), Machines: sqlite.NewCompressionMachineStore(database), Staged: sqlite.NewCompressionStagedStore(database), Events: sqlite.NewCompressionEventStore(database),
 			Logger: slog.New(slog.DiscardHandler),
 		})
 	})
