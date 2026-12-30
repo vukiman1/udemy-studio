@@ -333,6 +333,13 @@ func startService(t *testing.T, videos *fakeVideos, extraVideos ...string) (*Ser
 
 func startServiceWithLeases(t *testing.T, videos *fakeVideos, leases *fakeLeases, extraVideos ...string) (*Service, string) {
 	t.Helper()
+	service, courseID, _ := runService(t, videos, leases, &fakeQueue{}, extraVideos...)
+	return service, courseID
+}
+
+// runService starts a server over the videos and stores given; stop ends it as a shutdown does.
+func runService(t *testing.T, videos *fakeVideos, leases *fakeLeases, queue *fakeQueue, extraVideos ...string) (service *Service, courseID string, stop func()) {
+	t.Helper()
 	files := fstest.MapFS{}
 	for _, path := range append([]string{shrinks, drifts, alreadyH265, grows, unfinished, mpeg4}, extraVideos...) {
 		files[path] = &fstest.MapFile{}
@@ -341,10 +348,10 @@ func startServiceWithLeases(t *testing.T, videos *fakeVideos, leases *fakeLeases
 	if err != nil {
 		t.Fatalf("NewCatalog: %v", err)
 	}
-	service := NewService(Deps{
+	service = NewService(Deps{
 		Catalog: catalog, Prober: videos, Encoder: videos, Files: videos, Skips: videos, Savings: fakeSavings{videos},
 		Leases: leases, History: leases, Comparer: videos, Tokens: &fakeTokens{}, EncodeArguments: []string{"-c:v", "libx265"},
-		Logger: slog.New(slog.DiscardHandler),
+		Queue: queue, Logger: slog.New(slog.DiscardHandler),
 	})
 	service.renewEvery = waitStep
 	service.retryEvery = waitStep
@@ -354,11 +361,23 @@ func startServiceWithLeases(t *testing.T, videos *fakeVideos, leases *fakeLeases
 		defer close(done)
 		_ = service.Run(ctx)
 	}()
-	t.Cleanup(func() {
+	stop = func() {
 		cancel()
 		<-done
-	})
-	return service, catalog.Current().Courses[0].ID
+	}
+	t.Cleanup(stop)
+	return service, catalog.Current().Courses[0].ID, stop
+}
+
+func waitForFinished(t *testing.T, service *Service, courseID string, want int) {
+	t.Helper()
+	for deadline := time.Now().Add(waitLimit); time.Now().Before(deadline); time.Sleep(waitStep) {
+		if run, _ := service.Status(courseID); run.Finished >= want {
+			return
+		}
+	}
+	run, _ := service.Status(courseID)
+	t.Fatalf("run = %+v, want %d finished", run, want)
 }
 
 func waitFor(t *testing.T, service *Service, courseID string, want State) Run {
@@ -420,7 +439,7 @@ func TestCancellingKeepsFinishedVideosAndDiscardsTheOneInProgress(t *testing.T) 
 			break
 		}
 	}
-	if err := service.Cancel(courseID); err != nil {
+	if err := service.Cancel(t.Context(), courseID); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
 	run := waitFor(t, service, courseID, StateCancelled)

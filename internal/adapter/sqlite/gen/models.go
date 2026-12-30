@@ -32,6 +32,12 @@ type CompressionLease struct {
 	ExpiresAt   int64
 }
 
+type CompressionQueue struct {
+	Position int64
+	CourseID string
+	Chapters string
+}
+
 type CompressionSaving struct {
 	VideoPath   string
 	CourseDir   string
