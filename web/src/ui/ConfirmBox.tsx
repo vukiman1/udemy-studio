@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
+import { Button, ButtonSize, ButtonVariant } from './Button'
 
 interface ConfirmBoxProps {
   readonly question: string

@@ -118,9 +118,23 @@ describe('ArchiveDialog', () => {
     expect(send).toBeEnabled()
   })
 
-  it('says up to date when nothing is left to send', async () => {
-    renderDialog({ chapters: [ARCHIVED] })
-    expect(await screen.findByRole('button', { name: 'Up to date' })).toBeDisabled()
+  it('frees the space of a course that is all on Drive, after asking', async () => {
+    renderDialog({ chapters: [ARCHIVED, { ...ARCHIVED, dir: '06 Queues' }] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Free up 960 MB' }))
+    expect(screen.getByText(/^Remove 2 chapters from this machine/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
+    expect(screen.queryByText(/from this machine\?/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Free up 480 MB' }))
+    expect(removalRequests()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Removed 1 chapter · 480 MB')).toBeInTheDocument()
+    expect(removalRequests()).toHaveLength(1)
+  })
+
+  it('does not offer to free space while chapters are left to send', async () => {
+    renderDialog({ chapters: [ARCHIVED, MISSING] })
+    expect(await screen.findByRole('button', { name: 'Send to Drive' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Free up/ })).not.toBeInTheDocument()
   })
 
   it('still sends a changed chapter whose new files are empty', async () => {
@@ -221,7 +235,7 @@ describe('ArchiveDialog', () => {
 
   it('has the library badges reloaded once Drive has been read', async () => {
     const client = renderDialog({ chapters: [ARCHIVED] })
-    await screen.findByRole('button', { name: 'Up to date' })
+    await screen.findByRole('button', { name: 'Free up 480 MB' })
     expect(client.getQueryState(QUERY_KEYS.archivedCourses)?.isInvalidated).toBe(true)
   })
 })
