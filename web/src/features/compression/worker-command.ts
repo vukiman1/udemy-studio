@@ -6,8 +6,20 @@ export function reachableOrigin(page: Pick<Location, 'hostname' | 'origin'>): st
   return LOOPBACK_HOSTS.includes(page.hostname) ? '' : page.origin
 }
 
-export function workerCommand(address: string, token: string): string | undefined {
+export enum WorkerSystem {
+  Unix = 'unix',
+  Windows = 'windows',
+}
+
+export function workerCommand(
+  address: string,
+  token: string,
+  system: WorkerSystem,
+): string | undefined {
   const origin = address.trim().replace(/\/+$/, '')
   if (!PLAIN_ORIGIN.test(origin)) return undefined
+  // Works the same pasted into cmd and into PowerShell.
+  if (system === WorkerSystem.Windows)
+    return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm ${origin}/api/compression/worker.ps1))) -Token ${token}"`
   return `curl -fsS ${origin}/api/compression/worker.sh | bash -s -- --token ${token}`
 }

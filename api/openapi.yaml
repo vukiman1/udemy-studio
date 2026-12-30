@@ -1182,6 +1182,24 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/compression/worker.ps1:
+    get:
+      tags: [raw]
+      operationId: getCompressionWindowsWorkerScript
+      summary: The PowerShell script a Windows machine runs to help with compression, pointed at the address it was fetched from
+      description: Needs no token, since it holds none.
+      responses:
+        "200":
+          description: The script
+          content:
+            text/plain:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/compression/claims:
     post:
       operationId: claimCompressionVideos
