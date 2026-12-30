@@ -28,7 +28,7 @@ export function OnDriveSection({ courses, runOf, onOpen }: OnDriveSectionProps):
             className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl bg-card p-3 md:pr-5"
           >
             <CourseThumb
-              course={{ id: course.courseId, title: course.title }}
+              course={{ id: course.courseId, title: course.title, coverUrl: course.coverUrl }}
               className="aspect-video w-24 rounded-[10px]"
             />
             <div className="grid min-w-0 flex-1 gap-1">

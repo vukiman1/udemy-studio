@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactElement } from 'react'
+import { useState, type CSSProperties, type ReactElement } from 'react'
 import type { CourseSummary } from '../../api/types'
 
 const TILE_HUES = ['#8b6cff', '#4f8cff', '#e26ba8', '#2fc4b2', '#f2a93b'] as const
@@ -12,9 +12,18 @@ interface CourseThumbProps {
 }
 
 export function CourseThumb({ course, className }: CourseThumbProps): ReactElement {
-  if (course.coverUrl !== undefined)
+  const [failedUrl, setFailedUrl] = useState<string>()
+  if (course.coverUrl !== undefined && course.coverUrl !== failedUrl)
     return (
-      <img className={`${className} object-cover`} src={course.coverUrl} alt="" loading="lazy" />
+      <img
+        className={`${className} object-cover`}
+        src={course.coverUrl}
+        alt=""
+        loading="lazy"
+        onError={() => {
+          setFailedUrl(course.coverUrl)
+        }}
+      />
     )
   const style: TileStyle = { '--tile': tileHue(course.id) }
   return (

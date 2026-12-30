@@ -235,3 +235,22 @@ func TestArchiveErrorsHaveTheirOwnStatus(t *testing.T) {
 		t.Errorf("archived = %+v while signed out, want none", archived)
 	}
 }
+
+func TestACourseOnlyOnDriveStillShowsItsCover(t *testing.T) {
+	t.Parallel()
+	app := newArchiveTestApp(t)
+	writeFile(t, filepath.Join(app.dir, app.catalog.Current().Courses[0].Dir, library.CoverFileName), "jpeg bytes")
+	chapter := decoded[gen.ArchivePlan](t, app.plan(t, app.courseID)).Chapters[0].Dir
+	app.start(t, chapter)
+	app.await(t)
+	app.removeChapter(t, chapter)
+	archived := decoded[[]gen.ArchivedCourse](t, app.do(t, http.MethodGet, "/api/archive", nil))
+	if len(archived) != 1 || archived[0].IsHere || archived[0].CoverUrl == nil {
+		t.Fatalf("archived = %+v, want one course only on Drive, with a cover", archived)
+	}
+	cover := app.do(t, http.MethodGet, *archived[0].CoverUrl, nil)
+	if cover.status != http.StatusOK || cover.header.Get("Content-Type") != "image/jpeg" || string(cover.body) != "jpeg bytes" {
+		t.Errorf("cover = %d %q %q", cover.status, cover.header.Get("Content-Type"), cover.body)
+	}
+	assertProblem(t, app.do(t, http.MethodGet, "/covers/unknown", nil), http.StatusNotFound)
+}
