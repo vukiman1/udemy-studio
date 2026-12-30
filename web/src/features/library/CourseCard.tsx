@@ -1,5 +1,15 @@
-import { Archive, Cloud, CloudUpload, HardDriveUpload, Languages, Play } from 'lucide-react'
-import type { ReactElement } from 'react'
+import {
+  Archive,
+  CirclePlay,
+  Cloud,
+  CloudUpload,
+  HardDriveUpload,
+  Languages,
+  Play,
+  Server,
+  type LucideIcon,
+} from 'lucide-react'
+import type { ReactElement, ReactNode } from 'react'
 import { Link } from 'react-router'
 import type {
   ArchivedCourse,
@@ -45,8 +55,6 @@ interface CourseCardProps {
 }
 
 const PERCENT = 100
-const BADGE =
-  'inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-soft'
 
 export function CourseCard({
   course,
@@ -85,25 +93,7 @@ export function CourseCard({
             total={course.playableLectures}
             className="h-2 rounded"
           />
-          <span className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
-            {course.completedLectures} / {course.playableLectures} lectures ·{' '}
-            {formatBytes(course.sizeBytes)} on this machine
-            {publish?.isPublished === true && (
-              <span className={BADGE}>
-                <Cloud className="size-3.5" aria-hidden="true" />
-                R2
-              </span>
-            )}
-            {archive?.archived !== undefined && (
-              <span className={BADGE}>
-                <HardDriveUpload className="size-3.5" aria-hidden="true" />
-                {archiveBadge(archive.archived)}
-              </span>
-            )}
-            {archive?.archived !== undefined && archive.archived.awayChapters > 0 && (
-              <span className={BADGE}>{archive.archived.awayChapters} not here</span>
-            )}
-          </span>
+          <CourseFacts course={course} publish={publish} archived={archive?.archived} />
         </div>
       </div>
       <div className="flex basis-full flex-wrap gap-2 md:basis-auto">
@@ -176,8 +166,47 @@ export function CourseCard({
   )
 }
 
-function archiveBadge({ archivedChapters, totalChapters, sizeBytes }: ArchivedCourse): string {
-  const size = formatBytes(sizeBytes)
-  if (archivedChapters === totalChapters) return `Drive · ${size}`
-  return `Drive ${String(archivedChapters)}/${String(totalChapters)} · ${size}`
+interface CourseFactsProps {
+  readonly course: CourseSummary
+  readonly publish: CoursePublish | undefined
+  readonly archived: ArchivedCourse | undefined
+}
+
+function CourseFacts({ course, publish, archived }: CourseFactsProps): ReactElement {
+  const total = archived?.totalChapters ?? 0
+  const here = total - (archived?.awayChapters ?? 0)
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
+      <Fact icon={CirclePlay}>
+        {course.completedLectures} / {course.playableLectures}
+        <span className="sr-only"> lectures</span>
+      </Fact>
+      <Fact icon={Server}>{`Local ${formatBytes(course.sizeBytes)}${share(here, total)}`}</Fact>
+      {archived !== undefined && (
+        <Fact icon={HardDriveUpload}>
+          {`Drive ${formatBytes(archived.sizeBytes)}${share(archived.archivedChapters, total)}`}
+        </Fact>
+      )}
+      {publish?.isPublished === true && <Fact icon={Cloud}>R2</Fact>}
+    </div>
+  )
+}
+
+interface FactProps {
+  readonly icon: LucideIcon
+  readonly children: ReactNode
+}
+
+function Fact({ icon: Icon, children }: FactProps): ReactElement {
+  return (
+    <span className="flex items-center gap-1.5 whitespace-nowrap tabular-nums">
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>{children}</span>
+    </span>
+  )
+}
+
+// share says how many chapters a size covers, when it is not all of them.
+function share(chapters: number, total: number): string {
+  return chapters < total ? ` (${String(chapters)}/${String(total)})` : ''
 }

@@ -128,8 +128,8 @@ describe('OnDriveSection', () => {
     server.archived = [{ ...ON_DRIVE, isHere: true, awayChapters: 7 }]
     await client.invalidateQueries({ queryKey: QUERY_KEYS.courses })
     await client.invalidateQueries({ queryKey: QUERY_KEYS.archivedCourses })
-    expect(await screen.findByText('7 not here')).toBeInTheDocument()
-    expect(screen.getByText(/^Drive .*1\.1 GB$/)).toBeInTheDocument()
+    expect(await screen.findByText('Local 140 MB (1/8)')).toBeInTheDocument()
+    expect(screen.getByText('Drive 1.1 GB')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'On Drive' })).not.toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'Drive: Backend Fundamentals' })).toBeInTheDocument()
   })
