@@ -1,16 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ReactElement } from 'react'
-import { Pause } from 'lucide-react'
+import { useState, type ReactElement } from 'react'
 import { cancelCompression, isCompressing, startCompression } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
 import type { CompressionRun } from '../../api/types'
-import { Dialog, DialogBody, DialogFooter } from '../../app/Dialog'
+import { Dialog, DialogBody, DialogFooter, DialogHeader } from '../../app/Dialog'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { CompressionPlanSummary } from './CompressionPlanSummary'
 import { CompressionProgress } from './CompressionProgress'
 import { CompressionResult } from './CompressionResult'
-import { Machines } from './Machines'
+import { MachineDetail } from './MachineDetail'
+import { Machines, type OpenMachine } from './Machines'
 
 interface CompressionDialogProps {
   readonly courseId: string
@@ -26,6 +26,7 @@ export function CompressionDialog({
   onClose,
 }: CompressionDialogProps): ReactElement {
   const queryClient = useQueryClient()
+  const [openMachine, setOpenMachine] = useState<OpenMachine>()
   const refresh = (): Promise<void> =>
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.courseTools })
   const start = useMutation({
@@ -36,6 +37,7 @@ export function CompressionDialog({
     },
   })
   const cancel = useMutation({ mutationFn: () => cancelCompression(courseId), onSuccess: refresh })
+  const isRunning = run !== undefined && isCompressing(run)
   const isStopping = cancel.isPending || cancel.isSuccess
   const error = start.error ?? cancel.error
   const errorNote = error !== null && (
@@ -46,41 +48,59 @@ export function CompressionDialog({
 
   return (
     <Dialog label={`Compress videos: ${title}`} onClose={onClose}>
-      {run !== undefined && isCompressing(run) ? (
-        <>
-          <DialogBody>
-            <CompressionProgress run={run} />
-            <Machines />
-            {errorNote}
-          </DialogBody>
-          <DialogFooter>
-            <Button
-              variant={ButtonVariant.Ghost}
-              icon={Pause}
-              isLoading={isStopping}
-              disabled={isStopping}
-              onClick={() => {
-                cancel.mutate()
-              }}
-            >
-              {isStopping ? 'Stopping…' : 'Stop'}
-            </Button>
-            <RunInBackgroundButton onClick={onClose} />
-          </DialogFooter>
-        </>
-      ) : (
-        <CompressionPlanSummary
-          courseId={courseId}
-          isStarting={start.isPending}
-          onStart={(chapters) => {
-            start.mutate(chapters)
+      {openMachine !== undefined && (
+        <MachineDetail
+          key={openMachine.name}
+          open={openMachine}
+          onBack={() => {
+            setOpenMachine(undefined)
           }}
-          onDismiss={onClose}
-        >
-          {run !== undefined && <CompressionResult run={run} />}
-          {errorNote}
-        </CompressionPlanSummary>
+          onClose={onClose}
+        />
       )}
+      {/* Kept while a machine is open, so the chapters chosen are still there afterwards. */}
+      <div hidden={openMachine !== undefined}>
+        <DialogHeader
+          title={isRunning ? 'Compressing videos' : 'Compress videos'}
+          detail={title}
+          onClose={onClose}
+        />
+        {isRunning ? (
+          <>
+            <DialogBody>
+              <CompressionProgress run={run} />
+              <Machines run={run} onOpen={setOpenMachine} />
+              {errorNote}
+            </DialogBody>
+            <DialogFooter>
+              <Button
+                variant={ButtonVariant.Ghost}
+                isLoading={isStopping}
+                disabled={isStopping}
+                onClick={() => {
+                  cancel.mutate()
+                }}
+              >
+                {isStopping ? 'Stopping…' : 'Stop'}
+              </Button>
+              <RunInBackgroundButton onClick={onClose} />
+            </DialogFooter>
+          </>
+        ) : (
+          <CompressionPlanSummary
+            courseId={courseId}
+            onOpenMachine={setOpenMachine}
+            isStarting={start.isPending}
+            onStart={(chapters) => {
+              start.mutate(chapters)
+            }}
+            onDismiss={onClose}
+          >
+            {run !== undefined && <CompressionResult run={run} />}
+            {errorNote}
+          </CompressionPlanSummary>
+        )}
+      </div>
     </Dialog>
   )
 }

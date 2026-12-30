@@ -737,7 +737,10 @@ type CompressionRun struct {
 	Current     *CompressionCurrent  `json:"current,omitempty"`
 	Failed      []CompressionOutcome `json:"failed"`
 	Finished    int                  `json:"finished"`
-	Skipped     []CompressionOutcome `json:"skipped"`
+
+	// RemainingSeconds Rough time left at the pace so far of all machines; absent until known
+	RemainingSeconds *float64             `json:"remainingSeconds,omitempty"`
+	Skipped          []CompressionOutcome `json:"skipped"`
 
 	// Staged Finished videos whose encode waits to be merged
 	Staged int                 `json:"staged"`

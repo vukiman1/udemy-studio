@@ -1,48 +1,27 @@
 import type { ReactElement } from 'react'
 import type { CompressionRun } from '../../api/types'
-import { ProgressBar, completionPercent } from '../../app/ProgressBar'
-import { formatBytes } from './format'
+import { ProgressBar } from '../../app/ProgressBar'
+import { formatRoughDuration } from '../../app/rough-duration'
 
 interface CompressionProgressProps {
   readonly run: CompressionRun
 }
 
-const PERCENT = 100
-
 export function CompressionProgress({ run }: CompressionProgressProps): ReactElement {
   if (run.state === 'queued')
-    return <p className="text-[13px] text-muted">Waiting for another course to finish…</p>
-  const { current } = run
-  const currentPercent =
-    current === undefined || current.lengthSeconds === 0
-      ? 0
-      : Math.min(PERCENT, Math.round((current.encodedSeconds / current.lengthSeconds) * PERCENT))
-  const overallDone = run.finished * PERCENT + currentPercent
-  const overallTotal = run.total * PERCENT
-
+    return <p className="text-muted">Waiting for another course to finish…</p>
   return (
-    <div className="grid gap-2 text-[13px]">
-      <p className="flex items-baseline justify-between gap-3">
-        <span className="text-[15px] font-semibold">
-          Compressing {Math.min(run.finished + 1, run.total)}/{run.total}
+    <div className="grid gap-3">
+      <p className="flex items-baseline justify-between gap-3 text-muted tabular-nums">
+        <span className="text-lg">
+          <span className="text-[32px] leading-none font-bold text-ink">{run.finished}</span> of{' '}
+          {run.total} videos
         </span>
-        <span className="text-muted tabular-nums">
-          {completionPercent(overallDone, overallTotal)}%
-        </span>
+        {run.remainingSeconds !== undefined && (
+          <span className="text-sm">About {formatRoughDuration(run.remainingSeconds)} left</span>
+        )}
       </p>
-      <p className="wrap-anywhere text-muted">
-        {current === undefined ? '…' : `${current.chapter} · ${current.lectureTitle}`} (
-        {currentPercent}%)
-      </p>
-      <ProgressBar className="h-2 rounded" completed={overallDone} total={overallTotal} />
-      {run.staged > 0 && (
-        <p className="text-xs text-muted">{run.staged} compressed and waiting to merge</p>
-      )}
-      {run.bytesBefore > 0 && (
-        <p className="text-xs text-muted">
-          {formatBytes(run.bytesBefore)} → {formatBytes(run.bytesAfter)}
-        </p>
-      )}
+      <ProgressBar className="h-2.5 rounded-full" completed={run.finished} total={run.total} />
     </div>
   )
 }
