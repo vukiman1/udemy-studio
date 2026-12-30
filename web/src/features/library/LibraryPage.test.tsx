@@ -48,7 +48,8 @@ describe('LibraryPage', () => {
     respondWith({ '/api/courses': () => Response.json([COURSE]) })
     renderPage()
     expect(await screen.findByText('Backend Fundamentals')).toBeInTheDocument()
-    expect(screen.getByText('1 / 4 lectures · 15.8 GB on this machine')).toBeInTheDocument()
+    expect(screen.getByText('1 / 4')).toBeInTheDocument()
+    expect(screen.getByText('Local 15.8 GB')).toBeInTheDocument()
   })
 
   it('continues each course where the learner left it', async () => {
