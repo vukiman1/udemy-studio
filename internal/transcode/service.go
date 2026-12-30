@@ -23,6 +23,8 @@ type Deps struct {
 	Savings SavingStore
 	Leases  LeaseStore
 	History HistoryStore
+	// Queue remembers unfinished runs across restarts; nil forgets them.
+	Queue QueueStore
 	// Comparer and Tokens serve the machines that help with encoding.
 	Comparer Comparer
 	Tokens   TokenStore
@@ -71,6 +73,9 @@ type courseWork struct {
 func NewService(deps Deps) *Service {
 	if deps.StartGate == nil {
 		deps.StartGate = &sync.Mutex{}
+	}
+	if deps.Queue == nil {
+		deps.Queue = noQueueStore{}
 	}
 	return &Service{
 		deps: deps, wake: make(chan struct{}, 1), runs: map[string]*Run{}, work: map[string]*courseWork{},
@@ -220,19 +225,24 @@ func (service *Service) Start(ctx context.Context, courseID string, chapters []s
 	service.runs[courseID] = run
 	if run.State == StateQueued {
 		service.work[courseID] = &courseWork{plan: plan, settled: map[string]bool{}, serverOnly: map[string]bool{}}
+		if err := service.deps.Queue.Save(ctx, QueuedCourse{CourseID: courseID, Chapters: chapters}); err != nil {
+			service.deps.Logger.Warn("this compression will not carry on after a restart", "course", courseID, "err", err)
+		}
 		service.queue = append(service.queue, courseID)
 		service.signalWork()
 	}
 	return cloneRun(run), nil
 }
 
-func (service *Service) Cancel(courseID string) error {
+func (service *Service) Cancel(ctx context.Context, courseID string) error {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	run, ok := service.runs[courseID]
 	if !ok || !run.State.IsActive() {
 		return fmt.Errorf("%w: %s", ErrNotQueued, courseID)
 	}
+	// Only a cancel asked for forgets the course: one cut short by the server stopping carries on at the next start.
+	service.forgetQueued(ctx, courseID)
 	if run.State == StateRunning {
 		service.cancelRunning()
 		return nil
@@ -258,6 +268,7 @@ func (service *Service) Run(ctx context.Context) error {
 	if err := service.deps.Leases.ReleaseClaim(ctx, serverClaim); err != nil {
 		service.deps.Logger.Warn("leases of the last run left to expire", "err", err)
 	}
+	service.resumeQueue(ctx)
 	for ctx.Err() == nil {
 		if courseID, work, runCtx, ok := service.nextCourse(ctx); ok {
 			service.compressCourse(runCtx, courseID, work)
@@ -314,6 +325,8 @@ func (service *Service) compressCourse(ctx context.Context, courseID string, wor
 	run.State = StateDone
 	if ctx.Err() != nil {
 		run.State = StateCancelled
+	} else {
+		service.forgetQueued(ctx, courseID)
 	}
 	delete(service.work, courseID)
 	service.running = ""

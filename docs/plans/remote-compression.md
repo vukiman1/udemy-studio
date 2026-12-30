@@ -73,7 +73,7 @@ Migration `00011_create_compression_history.sql` ghi lại ai nén video nào: `
 - Khi server duyệt hết danh sách, run chưa chuyển sang `done` ngay. Nó chờ các video đã để lại: máy nén gửi kết quả thì cộng vào, máy nén trả lại hoặc để khoá hết hạn thì server tự nén video đó. Server kiểm tra lại mỗi 30 giây, và ngay khi có kết quả hoặc video được trả lại.
 - Video máy nén làm hỏng (báo lỗi, hoặc kết quả không qua bước kiểm tra 3.4) chỉ còn server nén, không giao cho máy nào nữa.
 - Kết quả từ máy nén được cộng vào `Run` (`Finished`, `BytesBefore`/`BytesAfter`, `Skipped`/`Failed`), nên thanh tiến độ hiện có vẫn đúng.
-- Server khởi động lại thì mất hàng chờ, như hiện nay. Khoá vẫn còn trong SQLite, nên kết quả gửi về với khoá còn hạn vẫn được nhận và thay file, ghi vào savings/history, chỉ là không còn run nào để cộng vào.
+- Server nhớ hàng chờ trong bảng `compression_queue`: khởi động lại thì tự lập kế hoạch lại và nén tiếp các video còn thiếu; chỉ khi bấm Stop thì khoá mới bị bỏ khỏi hàng chờ. Khoá vẫn còn trong SQLite, nên kết quả gửi về với khoá còn hạn vẫn được nhận và thay file.
 
 ### 3.3 API máy nén
 
@@ -149,6 +149,8 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 - Một tiến trình chạy nền gửi heartbeat 30 giây một lần, kèm tiến độ đọc từ `ffmpeg -progress`.
 - Trên macOS, script chạy dưới `caffeinate -i` để máy không ngủ giữa chừng.
 - Bấm Ctrl+C thì script gọi `DELETE claim` để trả việc, rồi dọn file tạm.
+- Trên terminal, script hiện toàn màn hình: tiến độ, danh sách video, dung lượng đã tiết kiệm; phím `p` tạm dừng, `s` dừng sau video này, `l` xem log, `q` hoặc Ctrl+C dừng ngay. `--plain` để in từng dòng như cũ. Log lần chạy cuối nằm ở `last-run.log` trong thư mục làm việc.
+- Bản nén đã xong nằm trong `unsent/` cho tới khi server trả lời. Mất mạng lâu hoặc bị tắt đột ngột thì lần sau nhận lại đúng video đó, script gửi luôn mà không nén lại; file quá 7 ngày bị xoá.
 - Hết việc (`204`) thì script chờ 60 giây rồi hỏi lại. Tuỳ chọn `--once` để thoát luôn khi hết việc.
 - Terminal hiện từng dòng: chương, bài, tốc độ nén, dung lượng trước → sau, kết quả kiểm tra của server.
 
