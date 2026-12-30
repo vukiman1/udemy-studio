@@ -22,7 +22,6 @@ import { ArchiveModeSwitch } from './ArchiveModeSwitch'
 import { ArchivePlanForm } from './ArchivePlanForm'
 import { ArchiveMode, availableModes, chapterCount, initialMode } from './archive-selection'
 import { DownloadPlanForm } from './DownloadPlanForm'
-import { RemoveChaptersForm } from './RemoveChaptersForm'
 
 interface TransferRequest {
   readonly direction: ArchiveDirection
@@ -215,17 +214,6 @@ function TransferForm({
     setView(undefined)
     onStart({ direction, chapters })
   }
-  if (mode === ArchiveMode.Remove)
-    return (
-      <RemoveChaptersForm
-        plan={plan}
-        isRemoving={isRemoving}
-        onRemove={remove}
-        onDismiss={onDismiss}
-      >
-        {header}
-      </RemoveChaptersForm>
-    )
   if (mode === ArchiveMode.Download)
     return (
       <DownloadPlanForm

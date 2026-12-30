@@ -8,10 +8,10 @@ import { ConfirmBox } from '../../ui/ConfirmBox'
 import { StatTile } from '../../ui/StatTile'
 import { formatBytes } from '../compression/format'
 import {
+  canRemove,
   chapterCount,
   fitsOnDrive,
-  initialSelection,
-  isUpToDate,
+  needsSending,
   selectedLocalBytes,
   selectedPendingBytes,
 } from './archive-selection'
@@ -26,6 +26,7 @@ interface ArchivePlanFormProps {
   readonly children: ReactNode
 }
 
+// A choice holds either chapters to send or chapters to free: picking one locks those of the other kind.
 export function ArchivePlanForm({
   plan,
   isStarting,
@@ -35,14 +36,22 @@ export function ArchivePlanForm({
   onDismiss,
   children,
 }: ArchivePlanFormProps): ReactElement {
-  const [selected, setSelected] = useState(() => initialSelection(plan))
-  const pendingBytes = selectedPendingBytes(plan, selected)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [isConfirming, setIsConfirming] = useState(false)
+  const toSend = plan.chapters.filter(needsSending)
+  const toFree = plan.chapters.filter(canRemove)
+  const isFreeing = toSend.length === 0 || toFree.some((chapter) => selected.has(chapter.dir))
+  const pendingBytes = isFreeing ? 0 : selectedPendingBytes(plan, selected)
+  const localBytes = isFreeing ? selectedLocalBytes(plan, selected) : 0
   const fits = fitsOnDrive(plan, pendingBytes)
-  const isDone = isUpToDate(plan)
-  const [isAskingToRemove, setIsAskingToRemove] = useState(false)
-  // With all of it on Drive nothing is left to send, so the choice is what to free: all unless some are picked.
-  const removable =
-    selected.size > 0 ? selected : new Set(plan.chapters.map((chapter) => chapter.dir))
+  const isBusy = isStarting || isRemoving
+  const chosen = plan.chapters.map((chapter) => chapter.dir).filter((dir) => selected.has(dir))
+  const choose = (chapters: ReadonlySet<string>): void => {
+    // Only "All" with nothing picked yet can hold both kinds; it then means those left to send.
+    const sending = toSend.map((chapter) => chapter.dir).filter((dir) => chapters.has(dir))
+    setSelected(sending.length > 0 ? new Set(sending) : chapters)
+    setIsConfirming(false)
+  }
 
   return (
     <>
@@ -51,63 +60,61 @@ export function ArchivePlanForm({
         <div className="flex flex-wrap gap-3">
           <StatTile
             label="Chapters"
-            value={`${String(selected.size)}/${String(plan.chapters.length)}`}
+            value={`${String(selected.size)}/${String(isFreeing ? toFree.length : toSend.length)}`}
           />
-          <StatTile label="To send" value={formatBytes(pendingBytes)} />
-          {plan.freeBytes !== undefined && (
+          {isFreeing ? (
+            <StatTile label="To free" value={formatBytes(localBytes)} />
+          ) : (
+            <StatTile label="To send" value={formatBytes(pendingBytes)} />
+          )}
+          {!isFreeing && plan.freeBytes !== undefined && (
             <StatTile label="Free" value={formatBytes(plan.freeBytes)} isDanger={!fits} />
           )}
         </div>
         <ChapterPicker
           chapters={plan.chapters.map((chapter) => ({
             dir: chapter.dir,
+            isDisabled: isBusy || (selected.size > 0 && canRemove(chapter) !== isFreeing),
             detail: <ChapterDetail chapter={chapter} />,
           }))}
           selected={selected}
-          onChange={(chosen) => {
-            setSelected(chosen)
-            setIsAskingToRemove(false)
-          }}
+          onChange={choose}
         />
-        {isDone && isAskingToRemove && (
+        {isConfirming && (
           <ConfirmBox
-            question={`Remove ${chapterCount(removable.size)} from this machine? The copy on Drive stays.`}
+            question={`Remove ${chapterCount(selected.size)} from this machine? The copy on Drive stays.`}
             confirmLabel="Remove"
             onCancel={() => {
-              setIsAskingToRemove(false)
+              setIsConfirming(false)
             }}
             onConfirm={() => {
-              setIsAskingToRemove(false)
-              onRemove([...removable])
+              setIsConfirming(false)
+              onRemove(chosen)
             }}
           />
         )}
       </DialogBody>
       <DialogFooter>
         <Button onClick={onDismiss}>Cancel</Button>
-        {isDone ? (
+        {isFreeing ? (
           <Button
             variant={ButtonVariant.Primary}
             icon={Eraser}
             isLoading={isRemoving}
-            disabled={isStarting || isRemoving || isAskingToRemove}
+            disabled={selected.size === 0 || isBusy || isConfirming}
             onClick={() => {
-              setIsAskingToRemove(true)
+              setIsConfirming(true)
             }}
           >
-            {isRemoving
-              ? 'Removing…'
-              : `Free up ${formatBytes(selectedLocalBytes(plan, removable))}`}
+            {freeUpLabel(localBytes, isRemoving)}
           </Button>
         ) : (
           <Button
             variant={ButtonVariant.Primary}
             icon={HardDriveUpload}
-            disabled={!fits || selected.size === 0 || isStarting || isRemoving}
+            disabled={!fits || selected.size === 0 || isBusy}
             onClick={() => {
-              onStart(
-                plan.chapters.map((chapter) => chapter.dir).filter((dir) => selected.has(dir)),
-              )
+              onStart(chosen)
             }}
           >
             Send to Drive
@@ -118,6 +125,11 @@ export function ArchivePlanForm({
   )
 }
 
+function freeUpLabel(bytes: number, isRemoving: boolean): string {
+  if (isRemoving) return 'Removing…'
+  return bytes === 0 ? 'Free up' : `Free up ${formatBytes(bytes)}`
+}
+
 interface ChapterDetailProps {
   readonly chapter: ArchiveChapter
 }
@@ -125,7 +137,7 @@ interface ChapterDetailProps {
 function ChapterDetail({ chapter }: ChapterDetailProps): ReactElement {
   return (
     <>
-      {chapter.archived && (
+      {canRemove(chapter) && (
         <HardDrive className="size-3.5 text-accent-soft" aria-label="On Drive" />
       )}
       {chapter.changed && <span className="text-accent-soft">Changed</span>}
