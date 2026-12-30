@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactElement } from 'react'
-import { Download, LoaderCircle } from 'lucide-react'
+import { Download } from 'lucide-react'
 import { createJob, useCoursePreview } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { ChapterPreview, Job, SavedCourse } from '../../../api/types'
 import { Dialog, DialogBody, DialogFooter, DialogWidth } from '../../../app/Dialog'
+import { DialogSkeleton } from '../../../app/DialogSkeleton'
 import { formatRoughDuration } from '../../../app/rough-duration'
 import { Button, ButtonVariant } from '../../../ui/Button'
 import { upsertJob } from '../job-list'
@@ -51,10 +52,7 @@ function PreviewPending({ error, onRetry, onClose }: PreviewPendingProps): React
     <>
       <DialogBody>
         {error === null ? (
-          <p className="flex items-center gap-2 text-muted">
-            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-            Fetching the course contents…
-          </p>
+          <DialogSkeleton label="Fetching the course contents…" hasChapters />
         ) : (
           <p className="text-[13px] text-danger" role="alert">
             {error.message}

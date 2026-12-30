@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import { IconButton } from '../ui/IconButton'
+import { useSmoothHeight } from './use-smooth-height'
 
 export enum DialogWidth {
   Narrow = 'narrow',
@@ -26,6 +27,8 @@ export function Dialog({
   children,
 }: DialogProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  useSmoothHeight(dialogRef, contentRef)
   useEffect(() => {
     dialogRef.current?.showModal()
   }, [])
@@ -46,7 +49,7 @@ export function Dialog({
       aria-label={label}
       className={`m-auto ${WIDTH_CLASSES[width]} overflow-x-hidden overflow-y-auto rounded-[20px] bg-card p-0 text-ink shadow-[0_30px_106px_rgba(0,0,0,0.6)] backdrop:bg-black/50 motion-safe:animate-dialog-in motion-safe:backdrop:animate-fade-in max-md:mb-0 max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:motion-safe:animate-sheet-up`}
     >
-      {children}
+      <div ref={contentRef}>{children}</div>
     </dialog>
   )
 }
@@ -95,7 +98,7 @@ interface DialogPartProps {
 }
 
 export function DialogBody({ children }: DialogPartProps): ReactElement {
-  return <div className="grid gap-4 px-6 py-5 text-sm">{children}</div>
+  return <div className="grid gap-4 px-6 py-5 text-sm motion-safe:animate-fade-in">{children}</div>
 }
 
 export function DialogFooter({ children }: DialogPartProps): ReactElement {

@@ -3,6 +3,7 @@ import { Archive } from 'lucide-react'
 import { useCompressionPlan } from '../../api/compression-queries'
 import type { CompressionPlan } from '../../api/types'
 import { DialogBody, DialogFooter } from '../../app/Dialog'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { ChapterPicker } from '../../ui/ChapterPicker'
 import { StatTile } from '../../ui/StatTile'
@@ -48,7 +49,7 @@ export function CompressionPlanSummary({
             Could not check the videos ({plan.error.message}).
           </p>
         )}
-        {plan.isPending && <p className="text-muted">Checking videos…</p>}
+        {plan.isPending && <DialogSkeleton label="Checking videos…" tiles={4} hasChapters />}
         {plan.data !== undefined && (
           <>
             <p>Nothing left to compress.</p>

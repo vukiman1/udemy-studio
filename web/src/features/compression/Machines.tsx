@@ -10,6 +10,7 @@ import {
 } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
 import type { CompressionRun } from '../../api/types'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { ProgressBar, completionPercent } from '../../app/ProgressBar'
 import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
 import { StatusBadge, StatusTone } from '../../ui/StatusBadge'
@@ -33,12 +34,16 @@ interface MachinesProps {
   readonly onOpen: (machine: OpenMachine) => void
 }
 
-export function Machines({ run, onOpen }: MachinesProps): ReactElement | null {
+export function Machines({ run, onOpen }: MachinesProps): ReactElement {
   const machines = useCompressionMachines()
   const staged = useStagedCompressions()
   const [isAdding, setIsAdding] = useState(false)
   if (machines.data === undefined)
-    return machines.isError ? <ErrorText message={machines.error.message} /> : null
+    return machines.isError ? (
+      <ErrorText message={machines.error.message} />
+    ) : (
+      <DialogSkeleton label="Loading machines…" machines={2} />
+    )
 
   const toMerge = new Map<string, number>()
   for (const { machineName } of staged.data ?? [])

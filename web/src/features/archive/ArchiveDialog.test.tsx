@@ -123,20 +123,24 @@ describe('ArchiveDialog', () => {
     expect(send).toBeEnabled()
   })
 
-  it('frees only the picked chapters of a course that is all on Drive, after asking', async () => {
+  it('frees only the picked chapters of a course that is all on Drive', async () => {
     renderDialog({ chapters: [ARCHIVED, { ...ARCHIVED, dir: '06 Queues' }] })
     expect(await screen.findByRole('button', { name: 'Free up' })).toBeDisabled()
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Free up 960 MB' }))
-    expect(screen.getByText(/^Remove 2 chapters from this machine/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Free up 960 MB' })).toBeEnabled()
     fireEvent.click(screen.getByRole('checkbox', { name: /06 Queues/ }))
-    expect(screen.queryByText(/from this machine\?/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Free up 480 MB' }))
     expect(removalRequests()).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Free up 480 MB' }))
     expect(await screen.findByText('Removed 1 chapter · 480 MB')).toBeInTheDocument()
     expect(removalRequests()).toHaveLength(1)
+  })
+
+  it('shows where the chapters will be while Drive answers', async () => {
+    renderDialog({ chapters: [ARCHIVED] })
+    expect(screen.getByRole('status', { name: 'Asking Drive…' })).toBeInTheDocument()
+    expect(await screen.findByRole('checkbox', { name: /02 Protocols/ })).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('locks the chapters of the other kind once one is picked', async () => {
