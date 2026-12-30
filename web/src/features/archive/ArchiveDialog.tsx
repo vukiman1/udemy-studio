@@ -11,6 +11,7 @@ import {
 import { QUERY_KEYS } from '../../api/queries'
 import type { ArchiveDirection, ArchivePlan, ArchiveRemoval, ArchiveRun } from '../../api/types'
 import { Dialog, DialogBody, DialogFooter } from '../../app/Dialog'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { useDialogView } from '../../app/open-dialog'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
 import { TransferProgress } from '../../app/TransferProgress'
@@ -172,7 +173,7 @@ function ArchivePlanSection({
         {plan.isError ? (
           <ErrorNote message={plan.error.message} />
         ) : (
-          <p className="text-muted">Loading…</p>
+          <DialogSkeleton label="Asking Drive…" tiles={3} hasChapters />
         )}
       </DialogBody>
       <DialogFooter>

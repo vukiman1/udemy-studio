@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactElement } from 'react'
-import { LoaderCircle } from 'lucide-react'
 import { createJob, useJobDetail } from '../../../api/download-queries'
 import { QUERY_KEYS } from '../../../api/queries'
 import type { Job } from '../../../api/types'
 import { Dialog, DialogBody, DialogFooter, DialogWidth } from '../../../app/Dialog'
+import { DialogSkeleton } from '../../../app/DialogSkeleton'
 import { Button, ButtonVariant } from '../../../ui/Button'
 import { upsertJob } from '../job-list'
 import { JobChapterList } from './JobChapterList'
@@ -47,12 +47,7 @@ export function JobDetailDialog({ job, onClose }: JobDetailDialogProps): ReactEl
             onRetry={retry.mutate}
           />
         )}
-        {detail.isPending && (
-          <p className="flex items-center gap-2 text-muted">
-            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-            Loading…
-          </p>
-        )}
+        {detail.isPending && <DialogSkeleton label="Loading…" hasChapters />}
         {detail.isError && (
           <p className="text-[13px] text-danger" role="alert">
             {detail.error.message}

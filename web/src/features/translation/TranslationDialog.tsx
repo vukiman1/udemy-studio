@@ -7,6 +7,7 @@ import { QUERY_KEYS } from '../../api/queries'
 import { cancelTranslation, isTranslating, startTranslation } from '../../api/translation-queries'
 import type { AIProvider, TranslationRun } from '../../api/types'
 import { Dialog, DialogBody, DialogFooter } from '../../app/Dialog'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { AI_SETTINGS_PATH } from '../../app/paths'
 import { RunInBackgroundButton } from '../../app/RunInBackgroundButton'
 import { Button, ButtonVariant } from '../../ui/Button'
@@ -83,11 +84,15 @@ export function TranslationDialog({
           <DialogBody>
             {run !== undefined && <TranslationRunStatus run={run} />}
             {settings.data === undefined ? (
-              <p className="text-muted" role={settings.isError ? 'alert' : 'status'}>
-                {settings.isError
-                  ? `Could not read AI settings (${settings.error.message}).`
-                  : 'Reading AI settings…'}
-              </p>
+              <>
+                {settings.isError ? (
+                  <p className="text-muted" role="alert">
+                    Could not read AI settings ({settings.error.message}).
+                  </p>
+                ) : (
+                  <DialogSkeleton label="Reading AI settings…" tiles={3} />
+                )}
+              </>
             ) : (
               <NoAIEnabled />
             )}

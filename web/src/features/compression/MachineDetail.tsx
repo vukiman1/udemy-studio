@@ -10,6 +10,7 @@ import {
 } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
 import type { CompressionMachine } from '../../api/types'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { DialogBody, DialogHeader } from '../../app/Dialog'
 import { DISPLAY_LOCALE } from '../../app/display-locale'
 import { ProgressBar, completionPercent } from '../../app/ProgressBar'
@@ -89,6 +90,7 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
         onClose={onClose}
       />
       <DialogBody>
+        {machines.isPending && <DialogSkeleton label="Loading machine…" machines={1} />}
         {machine !== undefined && asked === Question.NewCommand && (
           <ConfirmBox
             question="This machine stops until you run the new command on it."

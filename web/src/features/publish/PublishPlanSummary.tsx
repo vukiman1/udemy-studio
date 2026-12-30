@@ -3,6 +3,7 @@ import { CircleAlert, Cloud, CloudUpload } from 'lucide-react'
 import { usePublishPlan } from '../../api/publish-queries'
 import type { PublishPlan } from '../../api/types'
 import { DialogBody, DialogFooter } from '../../app/Dialog'
+import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { ChapterPicker } from '../../ui/ChapterPicker'
 import { StatTile } from '../../ui/StatTile'
@@ -54,7 +55,7 @@ export function PublishPlanSummary({
             {plan.error.message}
           </p>
         ) : (
-          <p className="text-muted">Loading…</p>
+          <DialogSkeleton label="Loading…" tiles={2} hasChapters />
         )}
       </DialogBody>
       <DialogFooter>
