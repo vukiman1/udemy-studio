@@ -8,6 +8,7 @@ import { SettingsCard } from '../../ui/SettingsCard'
 import { SETTINGS_LABEL, SETTINGS_ROW } from '../../ui/settings-row'
 import { TEXT_FIELD } from '../../ui/text-field'
 import { GoogleDriveCard } from './GoogleDriveCard'
+import { RemovePublishedButton } from './RemovePublishedButton'
 import { StorageCheckField } from './StorageCheckField'
 import { StorageFooter } from './StorageFooter'
 import { StorageKeysField } from './StorageKeysField'
@@ -63,11 +64,13 @@ function StorageEditor({ saved }: StorageEditorProps): ReactElement {
 
 function UsageField(): ReactElement | null {
   const usage = useStorageUsage(true)
+  const isLibraryCopy = useIsLibraryCopy()
   if (usage.data == null) return null
   return (
     <div className={SETTINGS_ROW}>
       <span className={SETTINGS_LABEL}>Usage</span>
       <StorageUsageMeter {...usage.data} />
+      {isLibraryCopy && usage.data.usedBytes > 0 && <RemovePublishedButton />}
     </div>
   )
 }

@@ -13,7 +13,6 @@ import { ArchiveDialog } from '../archive/ArchiveDialog'
 import { CourseCard } from './CourseCard'
 import { OnDriveExpired } from './OnDriveExpired'
 import { OnDriveSection } from './OnDriveSection'
-import { PublishedCourseBanner } from './PublishedCourseBanner'
 import { RefreshLibraryButton } from './RefreshLibraryButton'
 import { useCourseArchiving } from './use-course-archiving'
 import { useCoursePublishing } from './use-course-publishing'
@@ -41,9 +40,6 @@ export function LibraryPage(): ReactElement {
         {isCloudCopy && <RefreshLibraryButton onRefresh={refreshLibrary} />}
         {archiving.isSignedIn && <RefreshLibraryButton onRefresh={refreshArchive} />}
       </div>
-      {publishing.isConfigured && (
-        <PublishedCourseBanner published={publishing.published} usage={publishing.usage} />
-      )}
       {courses.data === undefined ? (
         courses.isError ? (
           <LoadFailure
