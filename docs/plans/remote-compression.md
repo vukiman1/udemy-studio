@@ -90,7 +90,7 @@ Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims
 | `POST /api/compression/staged/merge`, `/discard` | Thay bản gốc bằng bản nén (không hoàn tác được); hoặc xoá bản nén, giữ bản gốc. |
 | `DELETE /api/compression/shared-token` | Tắt token dùng chung của bản cũ. |
 | `GET /api/compression/worker.sh` | Script máy nén, địa chỉ server đã điền sẵn. Không cần token. (Phase 3) |
-| `GET /api/compression/worker.ps1` | Như trên, cho Windows (PowerShell 5.1 trở lên, cần ffmpeg cài sẵn) |
+| `GET /api/compression/worker.ps1` | Như trên, cho Windows (PowerShell 5.1 trở lên; máy chưa có ffmpeg thì script tự tải bản riêng về thư mục của nó) |
 | `POST /api/compression/claims` | Body `{worker: {name, os, cores}, maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
 | `GET /api/compression/claims/{claimId}/videos/{videoId}/source` | Tải bản gốc qua `http.ServeContent`, hỗ trợ `Range` để tải tiếp khi đứt mạng. |
 | `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn mọi khoá của claim; trả 409 khi claim không còn giữ video nào. Phase 4 dùng phần tiến độ để hiện trên trang Nén. |
@@ -150,7 +150,7 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 
 - Script là bash, chạy được với bash 3.2 có sẵn trên macOS. Chỉ cần `curl` và `shasum` hoặc `sha256sum`; JSON được đọc bằng `grep`/`sed`, không cần `jq` hay Python. Toàn bộ nằm trong hàm `main` gọi ở dòng cuối, nên khi chạy qua `curl | bash` thì bash đã đọc hết script trước khi chạy.
 - Server điền sẵn địa chỉ (lấy từ header `Host` của request tải script) và tag image (`sha-<7 ký tự commit>` của bản đang chạy, hoặc `latest` với bản build local).
-- Dùng `ffmpeg` có sẵn trên máy nếu nó có `libx265`. Nếu không thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag>`, mount thư mục làm việc vào cùng đường dẫn. Không có cả hai thì báo `brew install ffmpeg` rồi thoát. Tuỳ chọn `--docker` để luôn dùng Docker.
+- Dùng `ffmpeg` có sẵn trên máy nếu nó có `libx265`. Nếu không thì tự tải bản ffmpeg đã ghim phiên bản và SHA-256 về thư mục làm việc, chỉ script dùng. Không tải được thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag>`, mount thư mục làm việc vào cùng đường dẫn. Tuỳ chọn `--docker` để luôn dùng Docker.
 - Thư mục làm việc là `~/.cache/udemy-studio-worker/` (`--work-dir` để đổi), và mỗi video được xoá ngay sau khi gửi trả.
 - Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng gần hết các nhân (đo trên Mac mini: khoảng 7,8 nhân bận trong lúc nén), nên bỏ tuỳ chọn `--parallel`. Nén chạy dưới `nice -n 10`.
 - Tải bị đứt thì tải tiếp bằng `curl -C -`, tối đa 5 lần. Gửi kết quả bị server báo sai hash hoặc mất mạng thì gửi lại, tối đa 3 lần.
