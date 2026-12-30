@@ -1,22 +1,27 @@
-import { HardDrive, HardDriveUpload } from 'lucide-react'
+import { Eraser, HardDrive, HardDriveUpload } from 'lucide-react'
 import { useState, type ReactElement, type ReactNode } from 'react'
 import type { ArchiveChapter, ArchivePlan } from '../../api/types'
 import { DialogBody, DialogFooter } from '../../app/Dialog'
 import { Button, ButtonVariant } from '../../ui/Button'
 import { ChapterPicker } from '../../ui/ChapterPicker'
+import { ConfirmBox } from '../../ui/ConfirmBox'
 import { StatTile } from '../../ui/StatTile'
 import { formatBytes } from '../compression/format'
 import {
+  chapterCount,
   fitsOnDrive,
   initialSelection,
   isUpToDate,
+  selectedLocalBytes,
   selectedPendingBytes,
 } from './archive-selection'
 
 interface ArchivePlanFormProps {
   readonly plan: ArchivePlan
   readonly isStarting: boolean
+  readonly isRemoving: boolean
   readonly onStart: (chapters: readonly string[]) => void
+  readonly onRemove: (chapters: readonly string[]) => void
   readonly onDismiss: () => void
   readonly children: ReactNode
 }
@@ -24,7 +29,9 @@ interface ArchivePlanFormProps {
 export function ArchivePlanForm({
   plan,
   isStarting,
+  isRemoving,
   onStart,
+  onRemove,
   onDismiss,
   children,
 }: ArchivePlanFormProps): ReactElement {
@@ -32,6 +39,10 @@ export function ArchivePlanForm({
   const pendingBytes = selectedPendingBytes(plan, selected)
   const fits = fitsOnDrive(plan, pendingBytes)
   const isDone = isUpToDate(plan)
+  const [isAskingToRemove, setIsAskingToRemove] = useState(false)
+  // With all of it on Drive nothing is left to send, so the choice is what to free: all unless some are picked.
+  const removable =
+    selected.size > 0 ? selected : new Set(plan.chapters.map((chapter) => chapter.dir))
 
   return (
     <>
@@ -53,21 +64,55 @@ export function ArchivePlanForm({
             detail: <ChapterDetail chapter={chapter} />,
           }))}
           selected={selected}
-          onChange={setSelected}
+          onChange={(chosen) => {
+            setSelected(chosen)
+            setIsAskingToRemove(false)
+          }}
         />
+        {isDone && isAskingToRemove && (
+          <ConfirmBox
+            question={`Remove ${chapterCount(removable.size)} from this machine? The copy on Drive stays.`}
+            confirmLabel="Remove"
+            onCancel={() => {
+              setIsAskingToRemove(false)
+            }}
+            onConfirm={() => {
+              setIsAskingToRemove(false)
+              onRemove([...removable])
+            }}
+          />
+        )}
       </DialogBody>
       <DialogFooter>
         <Button onClick={onDismiss}>Cancel</Button>
-        <Button
-          variant={ButtonVariant.Primary}
-          icon={HardDriveUpload}
-          disabled={isDone || !fits || selected.size === 0 || isStarting}
-          onClick={() => {
-            onStart(plan.chapters.map((chapter) => chapter.dir).filter((dir) => selected.has(dir)))
-          }}
-        >
-          {isDone ? 'Up to date' : 'Send to Drive'}
-        </Button>
+        {isDone ? (
+          <Button
+            variant={ButtonVariant.Primary}
+            icon={Eraser}
+            isLoading={isRemoving}
+            disabled={isStarting || isRemoving || isAskingToRemove}
+            onClick={() => {
+              setIsAskingToRemove(true)
+            }}
+          >
+            {isRemoving
+              ? 'Removing…'
+              : `Free up ${formatBytes(selectedLocalBytes(plan, removable))}`}
+          </Button>
+        ) : (
+          <Button
+            variant={ButtonVariant.Primary}
+            icon={HardDriveUpload}
+            disabled={!fits || selected.size === 0 || isStarting || isRemoving}
+            onClick={() => {
+              onStart(
+                plan.chapters.map((chapter) => chapter.dir).filter((dir) => selected.has(dir)),
+              )
+            }}
+          >
+            Send to Drive
+          </Button>
+        )}
       </DialogFooter>
     </>
   )
