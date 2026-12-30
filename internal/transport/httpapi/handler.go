@@ -71,7 +71,7 @@ func NewHandler(deps Deps) http.Handler {
 		ErrorHandlerFunc: writeBadRequestProblem,
 	})
 
-	files := libraryFiles{catalog: deps.Catalog, media: deps.Media, links: deps.MediaLinks, logger: deps.Logger}
+	files := libraryFiles{catalog: deps.Catalog, media: deps.Media, links: deps.MediaLinks, logger: deps.Logger, archive: deps.Archive}
 	mux.HandleFunc("GET "+mediaPrefix+"{lectureId}", files.serveVideo)
 	mux.HandleFunc("GET "+articlesPrefix+"{lectureId}", files.serveArticle)
 	mux.HandleFunc("GET "+attachmentsPrefix+"{attachmentId}", files.serveAttachment)

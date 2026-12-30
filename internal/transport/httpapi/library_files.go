@@ -11,6 +11,8 @@ import (
 	"path"
 	"time"
 
+	"github.com/vukiman1/udemy-studio/internal/archive"
+	"github.com/vukiman1/udemy-studio/internal/googleaccount"
 	"github.com/vukiman1/udemy-studio/internal/library"
 )
 
@@ -23,8 +25,9 @@ const (
 	vttContentType     = "text/vtt; charset=utf-8"
 	articleSandboxCSP  = "sandbox; default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:"
 	// A quiz page runs its own inline scripts, still in a sandbox with an opaque origin and nothing it can fetch.
-	quizSandboxCSP  = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:"
-	maxArticleBytes = 32 << 20
+	quizSandboxCSP       = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:"
+	maxArticleBytes      = 32 << 20
+	archivedCoverCaching = "private, max-age=86400"
 )
 
 type libraryFiles struct {
@@ -32,6 +35,8 @@ type libraryFiles struct {
 	media   fs.FS
 	links   MediaLinks
 	logger  *slog.Logger
+	// archive is nil where courses cannot be kept on Drive.
+	archive *archive.Service
 }
 
 func (files libraryFiles) serveVideo(writer http.ResponseWriter, request *http.Request) {
@@ -99,10 +104,27 @@ func (files libraryFiles) serveAttachment(writer http.ResponseWriter, request *h
 func (files libraryFiles) serveCover(writer http.ResponseWriter, request *http.Request) {
 	course, ok := files.catalog.Current().Course(request.PathValue("courseId"))
 	if !ok || course.CoverPath == "" {
-		writeProblem(writer, http.StatusNotFound, "no cover for course "+request.PathValue("courseId"))
+		files.serveArchivedCover(writer, request)
 		return
 	}
 	files.serve(writer, request, course.CoverPath, http.Header{"Content-Type": {coverContentType}})
+}
+
+// serveArchivedCover shows courses that are only on Drive with their cover.
+func (files libraryFiles) serveArchivedCover(writer http.ResponseWriter, request *http.Request) {
+	courseID := request.PathValue("courseId")
+	if files.archive != nil {
+		content, err := files.archive.Cover(request.Context(), courseID)
+		if err == nil {
+			setFileHeaders(writer, http.Header{"Content-Type": {coverContentType}, "Cache-Control": {archivedCoverCaching}})
+			http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(content))
+			return
+		}
+		if !errors.Is(err, archive.ErrNoCover) && !errors.Is(err, googleaccount.ErrNotSignedIn) && request.Context().Err() == nil {
+			files.logger.Warn("a cover could not be read from Drive", "course", courseID, "err", err)
+		}
+	}
+	writeProblem(writer, http.StatusNotFound, "no cover for course "+courseID)
 }
 
 func (files libraryFiles) serveThumbnails(writer http.ResponseWriter, request *http.Request) {

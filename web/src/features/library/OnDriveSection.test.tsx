@@ -86,6 +86,16 @@ describe('OnDriveSection', () => {
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
   })
 
+  it('shows the cover, or initials when it cannot be loaded', async () => {
+    const archived = [{ ...ON_DRIVE, coverUrl: '/covers/c1' }]
+    renderLibrary({ courses: [], archived, account: 'signed_in' })
+    const section = await screen.findByRole('region', { name: 'On Drive' })
+    const cover = within(section).getByRole('presentation')
+    expect(cover).toHaveAttribute('src', '/covers/c1')
+    fireEvent.error(cover)
+    expect(within(section).getByText('BF')).toBeInTheDocument()
+  })
+
   it('stays away while signed out of Google', async () => {
     renderLibrary({ courses: [], archived: [ON_DRIVE], account: 'signed_out' })
     expect(await screen.findByText('No courses yet')).toBeInTheDocument()
