@@ -39,14 +39,17 @@ $FfmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/$FfmpegVers
 $FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Quitting = 'udemy-studio-worker: quit'
+$EncodesOnRoomyCpu = 2
+$RoomyCpuShare = 0.6
+$LoadSampleSeconds = 15
 
 $Run = @{
 	Token = $Token; Name = ''; SessionOpen = $false
 	Curl = ''; Ffmpeg = ''; Children = New-Object Collections.ArrayList; Log = New-Object Collections.ArrayList
-	Claim = $null; ClaimDir = ''; Gone = $false; State = ''; Heartbeat = $null; HeartbeatAt = [DateTime]::MaxValue
-	Download = $null; Encode = $null; Compressed = 0; Before = [long]0; After = [long]0
+	Claim = $null; ClaimDir = ''; Gone = $false; Heartbeat = $null; HeartbeatAt = [DateTime]::MaxValue
+	Jobs = @(); EncodeLimit = 1; Compressed = 0; Before = [long]0; After = [long]0
 	Stop = $false; Paused = $false; Keys = $false; Screen = $false; ShowLog = $false; Activity = 'connecting'; Notice = ''
-	Rows = @(); Current = 0; Percent = 0; IdleUntil = [DateTime]::MinValue; Started = [DateTime]::UtcNow; DrawnAt = [DateTime]::MinValue; Tick = 0
+	Rows = @(); Current = 0; IdleUntil = [DateTime]::MinValue; Started = [DateTime]::UtcNow; DrawnAt = [DateTime]::MinValue; Tick = 0
 }
 
 function Write-Entry([string]$Text) {
@@ -150,13 +153,15 @@ function Get-Problem([string]$File) {
 function Step {
 	Step-Heartbeat
 	Step-Download
+	Step-Encodes
 	if ($Run.Keys) { Read-Keys }
 	if ($Run.Screen -and ([DateTime]::UtcNow - $Run.DrawnAt).TotalMilliseconds -ge 300) { Show-Screen }
 	Start-Sleep -Milliseconds 100
 }
 
-function Set-State([string]$Id, [string]$State, [double]$Seconds) {
-	$Run.State = @{ videos = @(@{ id = $Id; state = $State; encodedSeconds = [Math]::Round($Seconds, 1) }) } | ConvertTo-Json -Depth 4 -Compress
+function Get-State {
+	$videos = @($Run.Jobs | Where-Object { $_.State -ne '' } | ForEach-Object { @{ id = $_.Video.id; state = $_.State; encodedSeconds = [Math]::Round($_.Seconds, 1) } })
+	return @{ videos = $videos } | ConvertTo-Json -Depth 4 -Compress
 }
 
 function Step-Heartbeat {
@@ -169,7 +174,7 @@ function Step-Heartbeat {
 	}
 	if ($null -eq $Run.Claim -or $Run.Gone -or [DateTime]::UtcNow -lt $Run.HeartbeatAt) { return }
 	$Run.HeartbeatAt = [DateTime]::UtcNow.AddSeconds($Run.Claim.heartbeatSeconds)
-	[IO.File]::WriteAllText((Join-Path $Run.ClaimDir 'state.json'), $Run.State, $Utf8)
+	[IO.File]::WriteAllText((Join-Path $Run.ClaimDir 'state.json'), (Get-State), $Utf8)
 	$Run.Heartbeat = Start-Curl 'POST' "/api/compression/claims/$($Run.Claim.claimId)/heartbeat" 'heartbeat.json' @('--max-time', '60', '-H', 'Content-Type: application/json', '--data-binary', '@state.json') $Run.ClaimDir
 }
 
@@ -187,20 +192,29 @@ function Get-EncodedPath($Video) {
 	return Join-Path (Join-Path $WorkDir 'unsent') "$($Video.id)-$($Video.sizeBytes)-$hash.mp4"
 }
 
-# Start-Download begins to fetch a video of the claim; Step-Download carries on, resuming after a dropped connection.
-function Start-Download([int]$Index) {
-	$Run.Download = $null
-	if ($Index -ge $Run.Claim.videos.Count) { return }
+function New-Job([int]$Index) {
 	$video = $Run.Claim.videos[$Index]
-	$Run.Download = @{
-		Video = $video; File = "$($video.id).source.mp4"; Child = $null; Attempts = 0; RetryAt = [DateTime]::MinValue; Error = 'no details'
-		Done = [IO.File]::Exists((Get-EncodedPath $video)); Succeeded = $true
+	return @{
+		Index = $Index; Video = $video; State = ''; Titled = $false; Download = $null; Child = $null; Line = $null; Seconds = 0.0; Speed = 0.0
+		StartedAt = [DateTime]::MinValue; SampledAt = [DateTime]::MinValue; SampledCpu = 0.0; Encoded = [IO.File]::Exists((Get-EncodedPath $video)); Problem = ''
 	}
 }
 
+function New-Download($Job) {
+	return @{
+		Video = $Job.Video; File = "$($Job.Video.id).source.mp4"; Child = $null; Attempts = 0; RetryAt = [DateTime]::MinValue; Error = 'no details'
+		Done = $Job.Encoded; Succeeded = $true
+	}
+}
+
+# Step-Download fetches one video at a time, far enough ahead that an encode never waits on the network. It resumes after
+# a dropped connection.
 function Step-Download {
-	$download = $Run.Download
-	if ($null -eq $download -or $download.Done) { return }
+	$job = $Run.Jobs | Where-Object { $null -eq $_.Download -or -not $_.Download.Done } | Select-Object -First 1
+	if ($null -eq $job -or $job.Index -gt $Run.Current + $Run.EncodeLimit) { return }
+	if ($null -eq $job.Download) { $job.Download = New-Download $job }
+	$download = $job.Download
+	if ($download.Done) { return }
 	if ($null -ne $download.Child) {
 		if (-not $download.Child.Process.HasExited) { return }
 		$download.Error = Get-LastLine $download.Child.Errors.Result
@@ -220,11 +234,6 @@ function Step-Download {
 	$download.Child = Start-Curl 'GET' "/api/compression/claims/$($Run.Claim.claimId)/videos/$($download.Video.id)/source" $download.File @('-f', '-C', '-') $Run.ClaimDir
 }
 
-function Wait-Download {
-	while (-not $Run.Download.Done) { Step }
-	return $Run.Download
-}
-
 # --- The work on one video
 
 function Set-Row([int]$Index, [string]$State, [string]$Detail) {
@@ -232,56 +241,118 @@ function Set-Row([int]$Index, [string]$State, [string]$Detail) {
 	$Run.Rows[$Index].Detail = $Detail
 }
 
+function Write-Title($Job) {
+	if ($Job.Titled) { return }
+	$Job.Titled = $true
+	Write-Entry "[$($Job.Index + 1)/$($Run.Jobs.Count)] $($Job.Video.lectureTitle) ($(Format-Size $Job.Video.sizeBytes), $(Format-Clock $Job.Video.durationSeconds))"
+}
+
+function Write-Result($Video, [string]$Text) {
+	Write-Entry "  $($Video.lectureTitle): $Text"
+}
+
 # Read-Progress takes what ffmpeg said since the last time, without waiting for more.
-function Read-Progress($Encode) {
-	while ($null -ne $Encode.Line -and $Encode.Line.IsCompleted) {
-		$line = $Encode.Line.Result
+function Read-Progress($Job) {
+	while ($null -ne $Job.Line -and $Job.Line.IsCompleted) {
+		$line = $Job.Line.Result
 		if ($null -eq $line) {
-			$Encode.Line = $null
+			$Job.Line = $null
 			return
 		}
-		if ($line -match '^out_time_us=(\d+)$') { $Encode.Seconds = [double]$Matches[1] / 1000000 }
-		if ($line -match '^speed=\s*([0-9.]+)x') { $Encode.Speed = [double]$Matches[1] }
-		$Encode.Line = $Encode.Child.Process.StandardOutput.ReadLineAsync()
+		if ($line -match '^out_time_us=(\d+)$') { $Job.Seconds = [double]$Matches[1] / 1000000 }
+		if ($line -match '^speed=\s*([0-9.]+)x') { $Job.Speed = [double]$Matches[1] }
+		$Job.Line = $Job.Child.Process.StandardOutput.ReadLineAsync()
 	}
 }
 
-# Convert-Video encodes a downloaded video with the server's options. It gives an empty text, or what went wrong.
-function Convert-Video([int]$Index) {
-	$video = $Run.Claim.videos[$Index]
-	$target = "$($video.id).h265.mp4"
-	$arguments = @('-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-i', "$($video.id).source.mp4") + @($Run.Claim.ffmpegArgs) + @('-progress', 'pipe:1', '-f', 'mp4', $target)
-	$child = Start-Child $Run.Ffmpeg $arguments $Run.ClaimDir
-	try { $child.Process.PriorityClass = 'BelowNormal' } catch { $null = $_ }
-	$encode = @{ Child = $child; Line = $child.Process.StandardOutput.ReadLineAsync(); Seconds = 0.0; Speed = 0.0 }
-	$Run.Encode = $encode
-	$Run.Activity = 'encoding'
-	while (-not $child.Process.HasExited) {
-		if ($Run.Gone) {
-			$Run.Encode = $null
-			$Run.Paused = $false
-			Stop-Child $child
-			return 'the server took the video back'
-		}
-		Read-Progress $encode
-		Set-State $video.id 'encoding' $encode.Seconds
-		$Run.Percent = 0
-		if ($video.durationSeconds -gt 0) { $Run.Percent = [Math]::Min(100, [int][Math]::Floor(100 * $encode.Seconds / $video.durationSeconds)) }
-		$detail = "$($Run.Percent)%"
-		if ($encode.Speed -gt 0) { $detail += "  $($encode.Speed)x  $(Format-Clock (($video.durationSeconds - $encode.Seconds) / $encode.Speed)) left" }
-		Set-Row $Index 'encoding' $detail
-		Step
-	}
+function Set-FullSpeed($Process) {
+	if (-not ('UdemyStudio.Native' -as [type])) { return }
+	try { [void][UdemyStudio.Native]::StopPowerThrottling($Process.Handle) } catch { $null = $_ }
+}
+
+function Get-RunningJob {
+	return $Run.Jobs | Where-Object { $null -ne $_.Child }
+}
+
+function Start-Encode($Job) {
+	Write-Title $Job
+	$id = $Job.Video.id
+	$arguments = @('-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-i', "$id.source.mp4") + @($Run.Claim.ffmpegArgs) + @('-progress', 'pipe:1', '-f', 'mp4', "$id.h265.mp4")
+	$Job.Child = Start-Child $Run.Ffmpeg $arguments $Run.ClaimDir
+	Set-FullSpeed $Job.Child.Process
+	$Job.Line = $Job.Child.Process.StandardOutput.ReadLineAsync()
+	$Job.State = 'encoding'
+	$Job.StartedAt = [DateTime]::UtcNow
+	$Job.SampledAt = $Job.StartedAt
+}
+
+function Complete-Encode($Job) {
+	$child = $Job.Child
 	$child.Process.WaitForExit()
 	$status = $child.Process.ExitCode
 	$problem = Get-LastLine $child.Errors.Result
-	$Run.Encode = $null
-	$Run.Paused = $false
+	$Job.Child = $null
 	Remove-Child $child
-	if ($status -ne 0) { return "ffmpeg failed: $problem" }
+	if ($status -ne 0) {
+		$Job.Problem = "ffmpeg failed: $problem"
+		return
+	}
 	# Moved only once complete, so what is kept is never half an encode.
-	Move-Item -LiteralPath (Join-Path $Run.ClaimDir $target) -Destination (Get-EncodedPath $video) -Force
-	return ''
+	Move-Item -LiteralPath (Join-Path $Run.ClaimDir "$($Job.Video.id).h265.mp4") -Destination (Get-EncodedPath $Job.Video) -Force
+	$Job.Encoded = $true
+	$Run.Rows[$Job.Index].Percent = 100
+	Set-Row $Job.Index 'encoding' 'encoded, waiting to be sent'
+}
+
+function Show-Progress($Job) {
+	$length = $Job.Video.durationSeconds
+	$percent = 0
+	if ($length -gt 0) { $percent = [Math]::Min(100, [int][Math]::Floor(100 * $Job.Seconds / $length)) }
+	$detail = "$percent%"
+	if ($Job.Speed -gt 0) { $detail += "  $($Job.Speed)x  $(Format-Clock (($length - $Job.Seconds) / $Job.Speed)) left" }
+	Set-Row $Job.Index 'encoding' $detail
+	$Run.Rows[$Job.Index].Percent = $percent
+}
+
+function Measure-Load($Job) {
+	if ($Run.EncodeLimit -ge $EncodesOnRoomyCpu) { return }
+	$now = [DateTime]::UtcNow
+	$elapsed = ($now - $Job.SampledAt).TotalSeconds
+	if ($elapsed -lt $LoadSampleSeconds -and -not $Run.Paused) { return }
+	try {
+		$Job.Child.Process.Refresh()
+		$used = $Job.Child.Process.TotalProcessorTime.TotalSeconds
+	} catch { return }
+	$share = ($used - $Job.SampledCpu) / [Math]::Max(1, $elapsed) / [Environment]::ProcessorCount
+	$Job.SampledAt = $now
+	$Job.SampledCpu = $used
+	$wasAsleep = $elapsed -gt 2 * $LoadSampleSeconds
+	if ($Run.Paused -or $wasAsleep -or $share -ge $RoomyCpuShare) { return }
+	$Run.EncodeLimit = $EncodesOnRoomyCpu
+	Write-Entry "one encode uses $([Math]::Round(100 * $share))% of the CPU; encoding $EncodesOnRoomyCpu videos at once"
+}
+
+function Step-Encodes {
+	foreach ($job in @(Get-RunningJob)) {
+		if ($Run.Gone) {
+			Stop-Child $job.Child
+			$job.Child = $null
+		} elseif ($job.Child.Process.HasExited) {
+			Complete-Encode $job
+		} else {
+			Read-Progress $job
+			Show-Progress $job
+			Measure-Load $job
+		}
+	}
+	$running = @(Get-RunningJob).Count
+	if ($running -eq 0) { $Run.Paused = $false }
+	if ($Run.Gone -or $Run.Paused -or $running -ge $Run.EncodeLimit) { return }
+	$next = $Run.Jobs | Where-Object {
+		$_.Index -ge $Run.Current -and -not $_.Encoded -and $null -eq $_.Child -and $_.Problem -eq '' -and $null -ne $_.Download -and $_.Download.Done -and $_.Download.Succeeded
+	} | Select-Object -First 1
+	if ($null -eq $next -or ($Run.Stop -and $next.Index -ne $Run.Current)) { return }
+	Start-Encode $next
 }
 
 function Send-Part($Video, [string]$File, [long]$Offset, [string]$Sum, [string]$Output) {
@@ -317,7 +388,8 @@ function Send-Video([int]$Index) {
 	$result = "$($video.id).result.json"
 	$resultFile = Join-Path $Run.ClaimDir $result
 	$size = Get-FileSize $file
-	Set-State $video.id 'uploading' 0
+	$Run.Jobs[$Index].State = 'uploading'
+	$Run.Jobs[$Index].Seconds = 0.0
 	$Run.Activity = 'sending'
 	Set-Row $Index 'sending' 'sending, then the server checks it'
 	$sum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -337,30 +409,30 @@ function Send-Video([int]$Index) {
 				$Run.Before += $video.sizeBytes
 				$Run.After += $size
 				$sizes = "$(Format-Size $video.sizeBytes) -> $(Format-Size $size)"
-				Write-Entry "  done: $sizes (-$([Math]::Round(100 - 100 * $size / $video.sizeBytes))%)"
+				Write-Result $video "$sizes (-$([Math]::Round(100 - 100 * $size / $video.sizeBytes))%)"
 				Set-Row $Index 'done' $sizes
 			} elseif ($answer.outcome -eq 'notWorthIt') {
-				Write-Entry "  kept the original: $($answer.reason)"
+				Write-Result $video "kept the original: $($answer.reason)"
 				Set-Row $Index 'kept' 'original kept, it is already small'
 			} else {
-				Write-Entry "  the server refused the encode and will encode it itself: $($answer.reason)"
+				Write-Result $video "the server refused the encode and will encode it itself: $($answer.reason)"
 				Set-Row $Index 'failed' 'left to the server'
 			}
 			Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
 			return $true
 		} elseif ($status -eq 400) {
-			Write-Entry "  upload damaged on the way ($(Get-Problem $resultFile)); sending it again"
+			Write-Result $video "upload damaged on the way ($(Get-Problem $resultFile)); sending it again"
 			$offset = [long]0
 			$failures++
 		} elseif ($status -eq 0 -or $status -ge 500) {
 			# A proxy gives up on a long check with a 5xx; asking again then gets the answer once the check is done.
 			$unreachable++
 			if ($Run.Gone -or $unreachable -ge $UnreachableAttempts) { return $false }
-			Write-Entry "  no answer from the server ($status); sending the last part again in 10 s"
+			Write-Result $video "no answer from the server ($status); sending the last part again in 10 s"
 			Set-Row $Index 'sending' 'no answer, trying again'
 			Wait-Seconds 10
 		} else {
-			Write-Entry "  the server answered ${status}: $(Get-Problem $resultFile)"
+			Write-Result $video "the server answered ${status}: $(Get-Problem $resultFile)"
 			Set-Row $Index 'failed' "the server answered $status"
 			# The machine may be let in again and get this video again.
 			if ($status -eq 401) { $Run.Gone = $true }
@@ -377,15 +449,15 @@ function Send-Failure([int]$Index, [string]$Reason) {
 	if ($Reason.Length -gt 300) { $Reason = $Reason.Substring(0, 300) }
 	[IO.File]::WriteAllText((Join-Path $Run.ClaimDir 'failure.json'), (@{ reason = $Reason } | ConvertTo-Json -Compress), $Utf8)
 	[void](Invoke-Api 'POST' "/api/compression/claims/$($Run.Claim.claimId)/videos/$($video.id)/failure" 'answer.json' @('-H', 'Content-Type: application/json', '--data-binary', '@failure.json') $Run.ClaimDir)
-	Write-Entry "  $Reason; left to the server"
+	Write-Result $video "$Reason; left to the server"
 	Set-Row $Index 'failed' 'left to the server'
 }
 
 function Stop-Children {
 	foreach ($child in @($Run.Children)) { Stop-Child $child }
 	$Run.Heartbeat = $null
-	$Run.Download = $null
-	$Run.Encode = $null
+	$Run.Jobs = @()
+	$Run.Paused = $false
 }
 
 function Remove-Claim {
@@ -452,6 +524,40 @@ function Wait-Approval {
 	}
 }
 
+function Complete-Job($Job) {
+	$video = $Job.Video
+	Write-Title $Job
+	if (-not $Job.Encoded -and ($null -eq $Job.Download -or -not $Job.Download.Done)) {
+		$Run.Activity = 'downloading'
+		$Job.State = 'downloading'
+		Set-Row $Job.Index 'downloading' "downloading $(Format-Size $video.sizeBytes)"
+	}
+	while (-not $Run.Gone -and ($null -eq $Job.Download -or -not $Job.Download.Done)) { Step }
+	if ($Run.Gone) { return }
+	if (-not $Job.Download.Succeeded) {
+		Send-Failure $Job.Index "download failed: $($Job.Download.Error)"
+		return
+	}
+	if ($Job.Encoded -and $Job.StartedAt -eq [DateTime]::MinValue) {
+		Write-Result $video 'already encoded by an earlier run; sending it'
+		$Job.StartedAt = [DateTime]::UtcNow
+	}
+	$Run.Activity = 'encoding'
+	while (-not $Run.Gone -and -not $Job.Encoded -and $Job.Problem -eq '') { Step }
+	if ($Run.Gone) { return }
+	if ($Job.Problem -ne '') {
+		Send-Failure $Job.Index $Job.Problem
+		return
+	}
+	if (Send-Video $Job.Index) {
+		Write-Result $video "took $(Format-Clock ([DateTime]::UtcNow - $Job.StartedAt).TotalSeconds)"
+	} else {
+		Write-Result $video 'could not send the encode; it is kept in case this machine gets the video again'
+		Set-Row $Job.Index 'failed' 'not sent, kept for later'
+	}
+	Remove-Item -Path (Join-Path $Run.ClaimDir "$($video.id).*") -Force -ErrorAction SilentlyContinue
+}
+
 function Invoke-Claim($Claim) {
 	$Run.Claim = $Claim
 	$Run.ClaimDir = Join-Path $WorkDir $Claim.claimId
@@ -460,49 +566,20 @@ function Invoke-Claim($Claim) {
 	$Run.HeartbeatAt = [DateTime]::UtcNow.AddSeconds($Claim.heartbeatSeconds)
 	$count = $Claim.videos.Count
 	$Run.Current = 0
-	$Run.Rows = @($Claim.videos | ForEach-Object { @{ Title = [string]$_.lectureTitle; State = 'waiting'; Detail = "$(Format-Size $_.sizeBytes)  $(Format-Clock $_.durationSeconds)" } })
+	$Run.Rows = @($Claim.videos | ForEach-Object { @{ Title = [string]$_.lectureTitle; State = 'waiting'; Percent = 0; Detail = "$(Format-Size $_.sizeBytes)  $(Format-Clock $_.durationSeconds)" } })
 	Write-Entry "claimed $count video(s) of $($Claim.videos[0].chapter)"
-	Set-State $Claim.videos[0].id 'downloading' 0
-	Start-Download 0
-	for ($index = 0; $index -lt $count; $index++) {
-		$video = $Claim.videos[$index]
-		$Run.Current = $index
-		Write-Entry "[$($index + 1)/$count] $($video.lectureTitle) ($(Format-Size $video.sizeBytes), $(Format-Clock $video.durationSeconds))"
-		if (-not $Run.Download.Done) {
-			$Run.Activity = 'downloading'
-			Set-Row $index 'downloading' "downloading $(Format-Size $video.sizeBytes)"
-		}
-		$download = Wait-Download
+	$Run.Jobs = @(for ($index = 0; $index -lt $count; $index++) { New-Job $index })
+	foreach ($job in $Run.Jobs) {
+		$Run.Current = $job.Index
+		Complete-Job $job
+		$job.State = ''
 		if ($Run.Gone) {
 			Write-Entry 'the server took these videos back; asking for new work'
 			break
 		}
-		# The next video downloads while this one encodes, so the CPU never waits on the network.
-		Start-Download ($index + 1)
-		if (-not $download.Succeeded) {
-			Send-Failure $index "download failed: $($download.Error)"
-			continue
-		}
-		$started = [DateTime]::UtcNow
-		if ([IO.File]::Exists((Get-EncodedPath $video))) {
-			Write-Entry '  already encoded by an earlier run; sending it'
-		} else {
-			$problem = Convert-Video $index
-			if ($Run.Gone) { continue }
-			if ($problem -ne '') {
-				Send-Failure $index $problem
-				continue
-			}
-		}
-		if (Send-Video $index) {
-			Write-Entry "    in $(Format-Clock ([DateTime]::UtcNow - $started).TotalSeconds)"
-		} else {
-			Write-Entry '  could not send the encode; it is kept in case this machine gets the video again'
-			Set-Row $index 'failed' 'not sent, kept for later'
-		}
-		Remove-Item -Path (Join-Path $Run.ClaimDir "$($video.id).*") -Force -ErrorAction SilentlyContinue
-		if ($Run.Stop) {
-			Write-Entry 'stopping after this video, as asked'
+		$started = @($Run.Jobs | Where-Object { $_.Index -gt $job.Index -and $_.StartedAt -ne [DateTime]::MinValue })
+		if ($Run.Stop -and $started.Count -eq 0) {
+			Write-Entry 'stopping, as asked'
 			break
 		}
 	}
@@ -613,7 +690,7 @@ function Get-VideoLines([int]$Width, [int]$Height) {
 		$Style[$RowStyles[$row.State]] + (Get-Cut "    $($Marks[$row.State]) $($title.PadRight($room))  $($row.Detail)" $Width)
 		if ($row.State -eq 'encoding') {
 			$bar = [Math]::Max(1, [Math]::Min(50, $Width - 10))
-			$full = [int][Math]::Floor($bar * $Run.Percent / 100)
+			$full = [int][Math]::Floor($bar * $row.Percent / 100)
 			'      ' + (Get-Rainbow ([string][char]0x2588 * $full)) + $Style.Dim + ([string][char]0x2591 * ($bar - $full))
 		}
 	}
@@ -635,10 +712,10 @@ function Show-Screen {
 		}
 		if ($Run.Compressed -eq 0) { $lines += $Style.Dim + '  Nothing compressed yet in this run' } else { $lines += Get-Rainbow (Get-Cut "  $([char]0x2665) $(Get-Totals)" $width) }
 		$notice = $Run.Notice
-		if ($Run.Stop) { $notice = 'Stopping after this video.' }
+		if ($Run.Stop) { $notice = 'Stopping once the running videos are sent.' }
 		$pauseKey = 'pause'
 		if ($Run.Paused) { $pauseKey = 'resume' }
-		$stopKey = 'stop after this video'
+		$stopKey = 'stop after the running videos'
 		if ($Run.Stop) { $stopKey = 'keep going' }
 		$lines += @('', ($Style.Warn + (Get-Cut "  $notice" $width)), (Get-Cut "  [p] $pauseKey  [s] $stopKey  [l] log  [q] quit now" $width))
 	}
@@ -666,13 +743,19 @@ function Read-Keys {
 }
 
 function Switch-Pause {
-	if ($null -eq $Run.Encode) {
+	$running = @(Get-RunningJob | Where-Object { -not $_.Child.Process.HasExited })
+	if ($running.Count -eq 0) {
 		$Run.Notice = 'Only an encode can be paused; wait until one runs.'
 		return
 	}
 	try {
-		if ($Run.Paused) { $result = [UdemyStudio.Native]::NtResumeProcess($Run.Encode.Child.Process.Handle) } else { $result = [UdemyStudio.Native]::NtSuspendProcess($Run.Encode.Child.Process.Handle) }
-		if ($result -ne 0) { throw "Windows answered $result" }
+		$changed = 0
+		foreach ($job in $running) {
+			$handle = $job.Child.Process.Handle
+			if ($Run.Paused) { $result = [UdemyStudio.Native]::NtResumeProcess($handle) } else { $result = [UdemyStudio.Native]::NtSuspendProcess($handle) }
+			if ($result -eq 0) { $changed++ }
+		}
+		if ($changed -eq 0) { throw "Windows answered $result" }
 		$Run.Paused = -not $Run.Paused
 		$Run.Notice = ''
 		if ($Run.Paused) { $Run.Notice = 'Paused. This machine keeps its videos; resume or quit when you are done.' }
@@ -787,6 +870,17 @@ function Add-Native {
 [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr console, uint mode);
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+struct PowerThrottling { public uint Version; public uint ControlMask; public uint StateMask; }
+[DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr process, int informationClass, ref PowerThrottling information, int size);
+const int ProcessPowerThrottling = 4;
+const uint ThrottlingVersion = 1;
+const uint ExecutionSpeed = 1;
+public static bool StopPowerThrottling(IntPtr process) {
+	PowerThrottling information = new PowerThrottling();
+	information.Version = ThrottlingVersion;
+	information.ControlMask = ExecutionSpeed;
+	return SetProcessInformation(process, ProcessPowerThrottling, ref information, Marshal.SizeOf(typeof(PowerThrottling)));
+}
 delegate bool ConsoleHandler(int reason);
 [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(ConsoleHandler handler, bool isAdded);
 const int WindowClosed = 2;

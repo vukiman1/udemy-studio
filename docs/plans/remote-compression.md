@@ -156,7 +156,7 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 - Server điền sẵn địa chỉ (lấy từ header `Host` của request tải script) và tag image (`sha-<7 ký tự commit>` của bản đang chạy, hoặc `latest` với bản build local).
 - Dùng `ffmpeg` có sẵn trên máy nếu nó có `libx265`. Nếu không thì tự tải bản ffmpeg đã ghim phiên bản và SHA-256 về thư mục làm việc, chỉ script dùng. Không tải được thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag>`, mount thư mục làm việc vào cùng đường dẫn. Tuỳ chọn `--docker` để luôn dùng Docker.
 - Thư mục làm việc là `~/.cache/udemy-studio-worker/` (`--work-dir` để đổi), và mỗi video được xoá ngay sau khi gửi trả.
-- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng gần hết các nhân (đo trên Mac mini: khoảng 7,8 nhân bận trong lúc nén), nên bỏ tuỳ chọn `--parallel`. Nén chạy dưới `nice -n 10`.
+- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng gần hết các nhân (đo trên Mac mini: khoảng 7,8 nhân bận trong lúc nén), nên bỏ tuỳ chọn `--parallel`. Nén chạy dưới `nice -n 10`. Riêng Windows chạy ở mức ưu tiên thường và tắt tiết kiệm điện cho ffmpeg, vì mức ưu tiên thấp có thể khiến Windows chỉ dùng các nhân tiết kiệm điện. Trên Windows, nếu đo thấy một lần nén dùng dưới 60% CPU (máy nhiều nhân), script nén hai video cùng lúc, vẫn với tham số ffmpeg của server.
 - Tải bị đứt thì tải tiếp bằng `curl -C -`, tối đa 5 lần. Gửi kết quả bị server báo sai hash hoặc mất mạng thì gửi lại, tối đa 3 lần.
 - Một tiến trình chạy nền gửi heartbeat 30 giây một lần, kèm tiến độ đọc từ `ffmpeg -progress`.
 - Trên macOS, script chạy dưới `caffeinate -i` để máy không ngủ giữa chừng.
