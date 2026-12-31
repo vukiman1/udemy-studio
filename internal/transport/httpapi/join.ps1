@@ -83,10 +83,25 @@
 		$shell = 'pwsh'
 		if ($OnWindows) { $shell = 'powershell.exe' }
 		$command = '"& ([scriptblock]::Create((irm ' + $Server + '/api/compression/worker.ps1)))"'
+		$update = Join-Path ([IO.Path]::GetTempPath()) "udemy-studio-$PID.ps1"
+		$files = @($update, "$update.json", "$update.running")
+		Remove-Item -LiteralPath $files -Force -ErrorAction SilentlyContinue
 		$env:UDEMY_STUDIO_WORKER_TOKEN = $Token
+		$env:UDEMY_STUDIO_WORKER_UPDATE = $update
+		$env:UDEMY_STUDIO_WORKER_SCRIPT = "$update.running"
 		try {
-			Start-Process $shell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command -NoNewWindow -Wait
-		} finally { Remove-Item Env:UDEMY_STUDIO_WORKER_TOKEN -ErrorAction SilentlyContinue }
+			do {
+				Start-Process $shell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command -NoNewWindow -Wait
+				$isUpdated = Test-Path -LiteralPath $update
+				if ($isUpdated) {
+					Move-Item -LiteralPath $update -Destination "$update.running" -Force
+					$command = '"& ([scriptblock]::Create([IO.File]::ReadAllText($env:UDEMY_STUDIO_WORKER_SCRIPT)))"'
+				}
+			} while ($isUpdated)
+		} finally {
+			Remove-Item Env:UDEMY_STUDIO_WORKER_TOKEN, Env:UDEMY_STUDIO_WORKER_UPDATE, Env:UDEMY_STUDIO_WORKER_SCRIPT -ErrorAction SilentlyContinue
+			Remove-Item -LiteralPath $files -Force -ErrorAction SilentlyContinue
+		}
 	}
 
 	$token = ''

@@ -37,35 +37,64 @@ $FfmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/$FfmpegVers
 $FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Quitting = 'udemy-studio-worker: quit'
+$ScriptVersion = '__SCRIPT_VERSION__'
+$UpdateFile = "$env:UDEMY_STUDIO_WORKER_UPDATE"
+$ResumedSessionAttempts = 30
+$LogLinesCarried = 500
 $EncodesOnRoomyCpu = 2
 $RoomyCpuShare = 0.6
 $LoadSampleSeconds = 15
+$LogFilesKept = 10
+$LogLinesKept = 2000
+$ScrollLines = 3
 
 $Run = @{
 	Token = "$env:UDEMY_STUDIO_WORKER_TOKEN"; Name = ''; SessionOpen = $false
 	Curl = ''; Ffmpeg = ''; Children = New-Object Collections.ArrayList; Log = New-Object Collections.ArrayList
 	Claim = $null; ClaimDir = ''; Gone = $false; Heartbeat = $null; HeartbeatAt = [DateTime]::MaxValue
 	Jobs = @(); EncodeLimit = 1; Load = $null; MachineTimes = $null; SampledAt = [DateTime]::MinValue; Compressed = 0; Before = [long]0; After = [long]0
+	Kept = 0; Failed = 0; WorkedSeconds = 0.0; FinishedLength = 0.0; CountedAt = [DateTime]::MinValue; PausedSeconds = 0.0; PausedAt = [DateTime]::MinValue; PausedBefore = 0.0; AwaySince = $null
+	Machine = ''; LogOffset = 0; ProblemsOnly = $false; IsResumed = $false; LogFile = ''; IsUpdating = $false; HasBrokenUpdate = $false
 	Stop = $false; Paused = $false; Keys = $false; Screen = $false; ShowLog = $false; Activity = 'connecting'; Notice = ''
 	Rows = @(); Current = 0; IdleUntil = [DateTime]::MinValue; Started = [DateTime]::UtcNow; DrawnAt = [DateTime]::MinValue; Tick = 0
 }
 
-function Write-Entry([string]$Text) {
+function Write-Entry([string]$Text, [string]$Kind = 'note') {
 	$line = '{0:HH:mm:ss} {1}' -f [DateTime]::Now, $Text
-	[void]$Run.Log.Add($line)
-	if ($Run.Log.Count -gt 500) { $Run.Log.RemoveAt(0) }
+	[void]$Run.Log.Add(@{ Text = $line; Kind = $Kind })
+	if ($Run.Log.Count -gt $LogLinesKept) { $Run.Log.RemoveAt(0) }
+	if ($Run.LogOffset -gt 0 -and (Test-Shown $Kind)) { $Run.LogOffset++ }
 	if (-not $Run.Screen) { [Console]::WriteLine($line) }
 	try { [IO.File]::AppendAllText($LogFile, $line + "`r`n", $Utf8) } catch { $null = $_ }
 }
 
+function Test-Shown([string]$Kind) {
+	return -not $Run.ProblemsOnly -or $Kind -eq 'problem' -or $Kind -eq 'retry'
+}
+
 function Format-Size([double]$Bytes) {
 	if ($Bytes -ge 1e9) { return '{0:0.00} GB' -f ($Bytes / 1e9) }
+	if ($Bytes -lt 1e7) { return '{0:0.0} MB' -f ($Bytes / 1e6) }
 	return '{0:0} MB' -f ($Bytes / 1e6)
 }
 
 function Format-Clock([double]$Seconds) {
 	$whole = [Math]::Max(0, [int][Math]::Floor($Seconds))
 	return '{0}:{1:00}' -f [Math]::Floor($whole / 60), ($whole % 60)
+}
+
+function Format-Duration([double]$Seconds) {
+	if ($Seconds -lt 60) { return '{0:0}s' -f [Math]::Floor([Math]::Max(0.0, $Seconds)) }
+	return Format-Clock $Seconds
+}
+
+function Format-Change([double]$Before, [double]$After) {
+	if ($Before -le 0) { return '0%' }
+	return '{0:+0;-0;0}%' -f [Math]::Round(100 * $After / $Before - 100)
+}
+
+function Format-Load([double]$Cpu, [double]$Others) {
+	return "CPU $([Math]::Round($Cpu))% $([char]0x00B7) other apps $([Math]::Round([Math]::Max(0.0, $Others)))%"
 }
 
 # --- Child processes
@@ -113,6 +142,10 @@ function Get-LastLine([string]$Text) {
 	$lines = @($Text -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
 	if ($lines.Count -eq 0) { return 'no details' }
 	return $lines[-1].Trim()
+}
+
+function Get-LastLines([string]$Text) {
+	return @($Text -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 5)
 }
 
 function Start-Curl([string]$Method, [string]$Path, [string]$Output, [string[]]$More, [string]$Folder) {
@@ -196,13 +229,14 @@ function New-Job([int]$Index) {
 	$video = $Run.Claim.videos[$Index]
 	return @{
 		Index = $Index; Video = $video; State = ''; Titled = $false; Download = $null; Child = $null; Line = $null; Seconds = 0.0; Speed = 0.0
-		StartedAt = [DateTime]::MinValue; SampledCpu = 0.0; Encoded = [IO.File]::Exists((Get-EncodedPath $video)); Problem = ''
+		StartedAt = [DateTime]::MinValue; SampledCpu = 0.0; Encoded = [IO.File]::Exists((Get-EncodedPath $video)); Problem = ''; Details = @()
+		EncodeSeconds = $null; PausedBefore = 0.0; Samples = 0; CpuSum = 0.0; OthersSum = 0.0
 	}
 }
 
 function New-Download($Job) {
 	return @{
-		Video = $Job.Video; File = "$($Job.Video.id).source.mp4"; Child = $null; Attempts = 0; RetryAt = [DateTime]::MinValue; Error = 'no details'
+		Video = $Job.Video; File = "$($Job.Video.id).source.mp4"; Child = $null; Attempts = 0; RetryAt = [DateTime]::MinValue; Error = 'no details'; StartedAt = [DateTime]::UtcNow; Seconds = $null
 		Done = $Job.Encoded; Succeeded = $true
 	}
 }
@@ -216,22 +250,38 @@ function Step-Download {
 	$download = $job.Download
 	if ($download.Done) { return }
 	if ($null -ne $download.Child) {
-		if (-not $download.Child.Process.HasExited) { return }
+		if (-not $download.Child.Process.HasExited) {
+			Show-Download $job
+			return
+		}
 		$download.Error = Get-LastLine $download.Child.Errors.Result
+		$hasBrokenOff = $download.Child.Process.ExitCode -ne 0
 		[void](Complete-Curl $download.Child)
 		$download.Child = $null
+		if ($hasBrokenOff -and -not $Run.Gone) {
+			$received = [Math]::Max([long]0, (Get-FileSize (Join-Path $Run.ClaimDir $download.File)))
+			Write-Result $download.Video "download broke off at $(Format-Size $received), try $($download.Attempts) of ${DownloadAttempts}: $($download.Error)" 'retry'
+		}
 		$download.RetryAt = [DateTime]::UtcNow.AddSeconds($download.Attempts)
 	}
 	$size = Get-FileSize (Join-Path $Run.ClaimDir $download.File)
 	if ($size -ge $download.Video.sizeBytes -or $download.Attempts -ge $DownloadAttempts -or $Run.Gone) {
 		$download.Done = $true
 		$download.Succeeded = $size -eq $download.Video.sizeBytes
+		$download.Seconds = ([DateTime]::UtcNow - $download.StartedAt).TotalSeconds
+		if ($download.Succeeded) { Set-Row $job.Index 'waiting' "downloaded $(Format-Size $size)  $(Format-Clock $download.Video.durationSeconds)" }
 		return
 	}
 	if ($download.Attempts -gt 0 -and [DateTime]::UtcNow -lt $download.RetryAt) { return }
 	$download.Attempts++
 	# -f keeps the text of an error out of the video.
 	$download.Child = Start-Curl 'GET' "/api/compression/claims/$($Run.Claim.claimId)/videos/$($download.Video.id)/source" $download.File @('-f', '-C', '-') $Run.ClaimDir
+}
+
+function Show-Download($Job) {
+	$received = [Math]::Max([long]0, (Get-FileSize (Join-Path $Run.ClaimDir $Job.Download.File)))
+	$seconds = [Math]::Max(1.0, ([DateTime]::UtcNow - $Job.Download.StartedAt).TotalSeconds)
+	Set-Row $Job.Index 'downloading' ('downloading {0:0} of {1:0} MB  {2:0.0} MB/s' -f ($received / 1e6), ($Job.Video.sizeBytes / 1e6), ($received / 1e6 / $seconds))
 }
 
 # --- The work on one video
@@ -244,11 +294,61 @@ function Set-Row([int]$Index, [string]$State, [string]$Detail) {
 function Write-Title($Job) {
 	if ($Job.Titled) { return }
 	$Job.Titled = $true
-	Write-Entry "[$($Job.Index + 1)/$($Run.Jobs.Count)] $($Job.Video.lectureTitle) ($(Format-Size $Job.Video.sizeBytes), $(Format-Clock $Job.Video.durationSeconds))"
+	Write-Entry "[$($Job.Index + 1)/$($Run.Jobs.Count)] $($Job.Video.lectureTitle) ($(Format-Size $Job.Video.sizeBytes), $(Format-Clock $Job.Video.durationSeconds))" 'title'
 }
 
-function Write-Result($Video, [string]$Text) {
-	Write-Entry "  $($Video.lectureTitle): $Text"
+function Write-Result($Video, [string]$Text, [string]$Kind = 'note') {
+	$mark = @{ done = [char]0x221A; problem = 'x'; retry = '!'; kept = [char]0x2013; note = ' ' }[$Kind]
+	Write-Entry "  $mark $($Video.lectureTitle): $Text" $Kind
+}
+
+function Get-PausedSeconds {
+	if ($Run.Paused) { return $Run.PausedSeconds + ([DateTime]::UtcNow - $Run.PausedAt).TotalSeconds }
+	return $Run.PausedSeconds
+}
+
+function Stop-Pause {
+	if (-not $Run.Paused) { return }
+	$paused = ([DateTime]::UtcNow - $Run.PausedAt).TotalSeconds
+	$Run.PausedSeconds += $paused
+	$Run.Paused = $false
+	Write-Entry "resumed after $(Format-Duration $paused)"
+}
+
+function Get-JobSeconds($Job) {
+	return ([DateTime]::UtcNow - $Job.StartedAt).TotalSeconds - (Get-PausedSeconds) + $Job.PausedBefore
+}
+
+function Add-Outcome($Job, [string]$Outcome) {
+	$now = [DateTime]::UtcNow
+	$paused = Get-PausedSeconds
+	$Run.WorkedSeconds += ($now - $Run.CountedAt).TotalSeconds - $paused + $Run.PausedBefore
+	$Run.CountedAt = $now
+	$Run.PausedBefore = $paused
+	$Run[$Outcome]++
+	if ($Outcome -ne 'Failed') { $Run.FinishedLength += $Job.Video.durationSeconds }
+}
+
+function Write-Timings($Job, [double]$SendSeconds, $CheckSeconds) {
+	$parts = @()
+	if ($null -ne $Job.Download.Seconds) { $parts += "down $(Format-Duration $Job.Download.Seconds)" }
+	if ($null -ne $Job.EncodeSeconds) {
+		$speed = $Job.Video.durationSeconds / [Math]::Max(1.0, $Job.EncodeSeconds)
+		$parts += "encode $(Format-Duration $Job.EncodeSeconds) ($('{0:0.0}' -f $speed)x)"
+	}
+	if ($null -eq $CheckSeconds) { $parts += "up and check $(Format-Duration $SendSeconds)" } else {
+		$parts += "up $(Format-Duration ($SendSeconds - $CheckSeconds))"
+		$parts += "check $(Format-Duration $CheckSeconds)"
+	}
+	$separator = " $([char]0x00B7) "
+	Write-Entry "    $($parts -join $separator)"
+	if ($Job.Samples -gt 0) { Write-Entry "    $(Format-Load ($Job.CpuSum / $Job.Samples) ($Job.OthersSum / $Job.Samples))" }
+}
+
+function Set-Failed($Job, [string]$Reason, [string]$Detail) {
+	Add-Outcome $Job 'Failed'
+	Write-Result $Job.Video $Reason 'problem'
+	Set-Row $Job.Index 'failed' $Detail
 }
 
 # Read-Progress takes what ffmpeg said since the last time, without waiting for more.
@@ -283,17 +383,20 @@ function Start-Encode($Job) {
 	$Job.Line = $Job.Child.Process.StandardOutput.ReadLineAsync()
 	$Job.State = 'encoding'
 	$Job.StartedAt = [DateTime]::UtcNow
+	$Job.PausedBefore = Get-PausedSeconds
 }
 
 function Complete-Encode($Job) {
 	$child = $Job.Child
 	$child.Process.WaitForExit()
 	$status = $child.Process.ExitCode
-	$problem = Get-LastLine $child.Errors.Result
+	$errors = $child.Errors.Result
+	$Job.EncodeSeconds = Get-JobSeconds $Job
 	$Job.Child = $null
 	Remove-Child $child
 	if ($status -ne 0) {
-		$Job.Problem = "ffmpeg failed: $problem"
+		$Job.Problem = "ffmpeg failed: $(Get-LastLine $errors)"
+		$Job.Details = Get-LastLines $errors
 		return
 	}
 	# Moved only once complete, so what is kept is never half an encode.
@@ -346,6 +449,11 @@ function Measure-Load {
 	$cpuShare = $encodeShare
 	if ($null -ne $timesBefore -and $null -ne $Run.MachineTimes -and $Run.MachineTimes.Total -gt $timesBefore.Total) {
 		$cpuShare = 1 - ($Run.MachineTimes.Idle - $timesBefore.Idle) / ($Run.MachineTimes.Total - $timesBefore.Total)
+		foreach ($job in $running) {
+			$job.Samples++
+			$job.CpuSum += 100 * $cpuShare
+			$job.OthersSum += 100 * [Math]::Max(0.0, $cpuShare - $encodeShare)
+		}
 		$Run.Load = @{ cpuPercent = [Math]::Round(100 * $cpuShare); encodePercent = [Math]::Round(100 * $encodeShare) }
 	}
 	$isWholeSample = @($running | Where-Object { $_.StartedAt -gt $sampledBefore }).Count -eq 0
@@ -380,7 +488,7 @@ function Step-Encodes {
 	}
 	Measure-Load
 	$running = @(Get-RunningJob).Count
-	if ($running -eq 0) { $Run.Paused = $false }
+	if ($running -eq 0) { Stop-Pause }
 	if ($Run.Gone -or $Run.Paused -or $running -ge $Run.EncodeLimit) { return }
 	$next = $Run.Jobs | Where-Object {
 		$_.Index -ge $Run.Current -and -not $_.Encoded -and $null -eq $_.Child -and $_.Problem -eq '' -and $null -ne $_.Download -and $_.Download.Done -and $_.Download.Succeeded
@@ -418,6 +526,7 @@ function Wait-Seconds([int]$Seconds) {
 # claim of the same video, if the server never answered or gave the video to another machine.
 function Send-Video([int]$Index) {
 	$video = $Run.Claim.videos[$Index]
+	$job = $Run.Jobs[$Index]
 	$file = Get-EncodedPath $video
 	$result = "$($video.id).result.json"
 	$resultFile = Join-Path $Run.ClaimDir $result
@@ -425,52 +534,67 @@ function Send-Video([int]$Index) {
 	$Run.Jobs[$Index].State = 'uploading'
 	$Run.Jobs[$Index].Seconds = 0.0
 	$Run.Activity = 'sending'
-	Set-Row $Index 'sending' 'sending, then the server checks it'
+	Set-Row $Index 'sending' "sending $(Format-Size $size), then the server checks it"
 	$sum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+	$started = [DateTime]::UtcNow
+	$awaySince = $started
 	$offset = [long]0
 	$failures = 0
 	$unreachable = 0
 	while ($failures -lt $UploadAttempts) {
 		$status = Send-Part $video $file $offset $sum $result
+		if ($unreachable -gt 0 -and $status -ge 200 -and $status -lt 500) {
+			Write-Result $video "the server answers again after $(Format-Duration ([DateTime]::UtcNow - $awaySince).TotalSeconds)" 'retry'
+		}
 		if ($status -eq 202) {
 			$offset += $PartBytes
 			$failures = 0
 			$unreachable = 0
 		} elseif ($status -eq 200) {
 			$answer = Read-Json $resultFile
+			$sendSeconds = ([DateTime]::UtcNow - $started).TotalSeconds
+			$took = Get-JobSeconds $job
 			if ($answer.outcome -eq 'compressed') {
-				$Run.Compressed++
 				$Run.Before += $video.sizeBytes
 				$Run.After += $size
+				Add-Outcome $job 'Compressed'
 				$sizes = "$(Format-Size $video.sizeBytes) -> $(Format-Size $size)"
-				Write-Result $video "$sizes (-$([Math]::Round(100 - 100 * $size / $video.sizeBytes))%)"
-				Set-Row $Index 'done' $sizes
+				$change = Format-Change $video.sizeBytes $size
+				Write-Result $video "$sizes ($change) $([char]0x00B7) $(Format-Duration $took)" 'done'
+				Write-Timings $job $sendSeconds $answer.checkSeconds
+				Set-Row $Index 'done' "$sizes  $change  $(Format-Clock $took)"
 			} elseif ($answer.outcome -eq 'notWorthIt') {
-				Write-Result $video "kept the original: $($answer.reason)"
+				Add-Outcome $job 'Kept'
+				Write-Result $video "kept the original: $($answer.reason) $([char]0x00B7) $(Format-Duration $took)" 'kept'
+				Write-Timings $job $sendSeconds $answer.checkSeconds
 				Set-Row $Index 'kept' 'original kept, it is already small'
 			} else {
-				Write-Result $video "the server refused the encode and will encode it itself: $($answer.reason)"
-				Set-Row $Index 'failed' 'left to the server'
+				Set-Failed $job "the server refused the encode and will encode it itself: $($answer.reason)" 'left to the server'
 			}
 			Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
 			return $true
 		} elseif ($status -eq 400) {
-			Write-Result $video "upload damaged on the way ($(Get-Problem $resultFile)); sending it again"
 			$offset = [long]0
 			$failures++
-		} elseif ($status -eq 0 -or $status -ge 500) {
+			$unreachable = 0
+			Write-Result $video "upload damaged on the way, try $failures of ${UploadAttempts}: $(Get-Problem $resultFile)" 'retry'
+		} elseif ($status -lt 200 -or $status -ge 500) {
 			# A proxy gives up on a long check with a 5xx; asking again then gets the answer once the check is done.
 			$unreachable++
+			if ($unreachable -eq 1) { $awaySince = [DateTime]::UtcNow }
 			if ($Run.Gone -or $unreachable -ge $UnreachableAttempts) { return $false }
-			Write-Result $video "no answer from the server ($status); sending the last part again in 10 s"
-			Set-Row $Index 'sending' 'no answer, trying again'
+			Write-Result $video "no answer from the server ($status), try $unreachable of $UnreachableAttempts; sending the last part again in 10 s" 'retry'
+			Set-Row $Index 'sending' "no answer, try $unreachable of $UnreachableAttempts"
 			Wait-Seconds 10
 		} else {
-			Write-Result $video "the server answered ${status}: $(Get-Problem $resultFile)"
-			Set-Row $Index 'failed' "the server answered $status"
-			# The machine may be let in again and get this video again.
-			if ($status -eq 401) { $Run.Gone = $true }
-			if ($status -eq 401 -or $status -eq 409) { return $false }
+			$reason = "the server answered ${status}: $(Get-Problem $resultFile)"
+			if ($status -eq 401 -or $status -eq 409) {
+				Write-Result $video $reason 'problem'
+				# The machine may be let in again and get this video again.
+				if ($status -eq 401) { $Run.Gone = $true }
+				return $false
+			}
+			Set-Failed $job "$reason; left to the server" "the server answered $status"
 			Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
 			return $true
 		}
@@ -478,20 +602,20 @@ function Send-Video([int]$Index) {
 	return $false
 }
 
-function Send-Failure([int]$Index, [string]$Reason) {
+function Send-Failure([int]$Index, [string]$Reason, [string[]]$Details) {
 	$video = $Run.Claim.videos[$Index]
 	if ($Reason.Length -gt 300) { $Reason = $Reason.Substring(0, 300) }
 	[IO.File]::WriteAllText((Join-Path $Run.ClaimDir 'failure.json'), (@{ reason = $Reason } | ConvertTo-Json -Compress), $Utf8)
 	[void](Invoke-Api 'POST' "/api/compression/claims/$($Run.Claim.claimId)/videos/$($video.id)/failure" 'answer.json' @('-H', 'Content-Type: application/json', '--data-binary', '@failure.json') $Run.ClaimDir)
-	Write-Result $video "$Reason; left to the server"
-	Set-Row $Index 'failed' 'left to the server'
+	Set-Failed $Run.Jobs[$Index] "$($Reason.Split(':')[0]); left to the server" "$($Reason.Split(':')[0]), left to the server"
+	foreach ($line in $Details) { Write-Entry "    | $line" 'problem' }
 }
 
 function Stop-Children {
 	foreach ($child in @($Run.Children)) { Stop-Child $child }
 	$Run.Heartbeat = $null
 	$Run.Jobs = @()
-	$Run.Paused = $false
+	Stop-Pause
 }
 
 function Remove-Claim {
@@ -525,32 +649,43 @@ function Complete-Job($Job) {
 	if (-not $Job.Encoded -and ($null -eq $Job.Download -or -not $Job.Download.Done)) {
 		$Run.Activity = 'downloading'
 		$Job.State = 'downloading'
-		Set-Row $Job.Index 'downloading' "downloading $(Format-Size $video.sizeBytes)"
 	}
 	while (-not $Run.Gone -and ($null -eq $Job.Download -or -not $Job.Download.Done)) { Step }
 	if ($Run.Gone) { return }
 	if (-not $Job.Download.Succeeded) {
-		Send-Failure $Job.Index "download failed: $($Job.Download.Error)"
+		Send-Failure $Job.Index "download failed: $($Job.Download.Error)" @($Job.Download.Error)
 		return
 	}
 	if ($Job.Encoded -and $Job.StartedAt -eq [DateTime]::MinValue) {
 		Write-Result $video 'already encoded by an earlier run; sending it'
 		$Job.StartedAt = [DateTime]::UtcNow
+		$Job.PausedBefore = Get-PausedSeconds
 	}
 	$Run.Activity = 'encoding'
 	while (-not $Run.Gone -and -not $Job.Encoded -and $Job.Problem -eq '') { Step }
 	if ($Run.Gone) { return }
 	if ($Job.Problem -ne '') {
-		Send-Failure $Job.Index $Job.Problem
+		Send-Failure $Job.Index $Job.Problem $Job.Details
 		return
 	}
-	if (Send-Video $Job.Index) {
-		Write-Result $video "took $(Format-Clock ([DateTime]::UtcNow - $Job.StartedAt).TotalSeconds)"
-	} else {
-		Write-Result $video 'could not send the encode; it is kept in case this machine gets the video again'
-		Set-Row $Job.Index 'failed' 'not sent, kept for later'
+	if (-not (Send-Video $Job.Index)) {
+		Set-Failed $Job 'could not send the encode; it is kept in case this machine gets the video again' 'not sent, kept for later'
 	}
 	Remove-Item -Path (Join-Path $Run.ClaimDir "$($video.id).*") -Force -ErrorAction SilentlyContinue
+}
+
+function Write-ChapterTotals($Tallies) {
+	$compressed = $Run.Compressed - $Tallies.Compressed
+	$kept = $Run.Kept - $Tallies.Kept
+	$failed = $Run.Failed - $Tallies.Failed
+	$handled = $compressed + $kept + $failed
+	if ($handled -eq 0) { return }
+	$parts = @("$($Run.Claim.videos[0].chapter): $handled of $($Run.Rows.Count) videos", "$compressed compressed", "$kept kept", "$failed failed")
+	$before = $Run.Before - $Tallies.Before
+	$after = $Run.After - $Tallies.After
+	if ($before -gt 0) { $parts += "$(Format-Size $before) -> $(Format-Size $after) ($(Format-Change $before $after))" }
+	$parts += Format-Duration ($Run.WorkedSeconds - $Tallies.WorkedSeconds)
+	Write-Entry ($parts -join " $([char]0x00B7) ")
 }
 
 function Invoke-Claim($Claim) {
@@ -559,6 +694,9 @@ function Invoke-Claim($Claim) {
 	[void][IO.Directory]::CreateDirectory($Run.ClaimDir)
 	$Run.Gone = $false
 	$Run.HeartbeatAt = [DateTime]::UtcNow.AddSeconds($Claim.heartbeatSeconds)
+	$Run.CountedAt = [DateTime]::UtcNow
+	$Run.PausedBefore = Get-PausedSeconds
+	$tallies = @{ Compressed = $Run.Compressed; Kept = $Run.Kept; Failed = $Run.Failed; Before = $Run.Before; After = $Run.After; WorkedSeconds = $Run.WorkedSeconds }
 	$count = $Claim.videos.Count
 	$Run.Current = 0
 	$Run.Rows = @($Claim.videos | ForEach-Object { @{ Title = [string]$_.lectureTitle; State = 'waiting'; Percent = 0; Detail = "$(Format-Size $_.sizeBytes)  $(Format-Clock $_.durationSeconds)" } })
@@ -578,6 +716,7 @@ function Invoke-Claim($Claim) {
 			break
 		}
 	}
+	Write-ChapterTotals $tallies
 	Close-Claim
 }
 
@@ -585,6 +724,63 @@ function Wait-Idle {
 	$Run.Activity = 'idle'
 	$Run.IdleUntil = [DateTime]::UtcNow.AddSeconds($IdleSeconds)
 	while ([DateTime]::UtcNow -lt $Run.IdleUntil -and -not $Run.Stop) { Step }
+}
+
+function Test-WholeScript([string]$Text) {
+	if (-not $Text.TrimEnd().EndsWith('exit $exitCode') -or -not $Text.Contains("`$Server = '$Server'")) { return $false }
+	$problems = $null
+	[void][Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$problems)
+	return $problems.Count -eq 0
+}
+
+function Save-Run {
+	Write-Entry 'switching to a newer script'
+	$saved = @{
+		compressed = $Run.Compressed; kept = $Run.Kept; failed = $Run.Failed; before = $Run.Before; after = $Run.After
+		workedSeconds = $Run.WorkedSeconds; finishedLength = $Run.FinishedLength; startedTicks = $Run.Started.Ticks
+		logFile = $LogFile; log = @($Run.Log | Select-Object -Last $LogLinesCarried)
+	}
+	[IO.File]::WriteAllText("$UpdateFile.json", ($saved | ConvertTo-Json -Depth 4 -Compress), $Utf8)
+}
+
+function Restore-Run {
+	if ($UpdateFile -eq '' -or -not [IO.File]::Exists("$UpdateFile.json")) { return }
+	$saved = Read-Json "$UpdateFile.json"
+	Remove-Item -LiteralPath "$UpdateFile.json" -Force -ErrorAction SilentlyContinue
+	$Run.IsResumed = $true
+	if ($null -eq $saved) { return }
+	$Run.Compressed = [int]$saved.compressed
+	$Run.Kept = [int]$saved.kept
+	$Run.Failed = [int]$saved.failed
+	$Run.Before = [long]$saved.before
+	$Run.After = [long]$saved.after
+	$Run.WorkedSeconds = [double]$saved.workedSeconds
+	$Run.FinishedLength = [double]$saved.finishedLength
+	if ($saved.startedTicks) { $Run.Started = New-Object DateTime ([long]$saved.startedTicks), ([DateTimeKind]::Utc) }
+	foreach ($line in @($saved.log)) { if ($null -ne $line) { [void]$Run.Log.Add($line) } }
+	if ($saved.logFile -and [IO.File]::Exists($saved.logFile)) { $Run.LogFile = [string]$saved.logFile }
+}
+
+function Save-Update([string]$Path) {
+	$text = ''
+	if ([IO.File]::Exists($Path)) { $text = [IO.File]::ReadAllText($Path, $Utf8) }
+	if (-not (Test-WholeScript $text)) { throw 'the newer script did not arrive whole' }
+	if ($text -notmatch "(?m)^\`$ScriptVersion = '([0-9a-f]+)'" -or $Matches[1] -eq $ScriptVersion) { return $false }
+	Save-Run
+	Move-Item -LiteralPath $Path -Destination $UpdateFile -Force
+	return $true
+}
+
+function Get-Update {
+	if ($UpdateFile -eq '') { return $false }
+	$download = "update-$PID.ps1"
+	$status = Invoke-Api 'GET' '/api/compression/worker.ps1' $download @('--max-time', '60', '-H', "If-None-Match: `"$ScriptVersion`"") $WorkDir
+	if ($status -ne 200 -or $Run.Stop) { return $false }
+	try { return Save-Update (Join-Path $WorkDir $download) } catch {
+		if (-not $Run.HasBrokenUpdate) { Write-Entry "! $_; carrying on with this one" 'retry' }
+		$Run.HasBrokenUpdate = $true
+		return $false
+	}
 }
 
 # Invoke-Work claims and encodes until there is nothing left or it is stopped.
@@ -595,13 +791,25 @@ function Invoke-Work {
 	$answerFile = Join-Path $WorkDir "claim-$PID.json"
 	[IO.File]::WriteAllText((Join-Path $WorkDir $requestFile), ($request | ConvertTo-Json -Compress), $Utf8)
 	Write-Entry "helping $Server as $($Run.Name); Ctrl+C to stop"
+	$isFirst = $true
 	while (-not $Run.Stop) {
+		if (-not $isFirst -and (Get-Update)) {
+			$Run.IsUpdating = $true
+			$Run.SessionOpen = $false
+			return
+		}
+		$isFirst = $false
+		if ($Run.Stop) { return }
 		$status = Invoke-Api 'POST' '/api/compression/claims' "claim-$PID.json" @('-H', 'Content-Type: application/json', '--data-binary', "@$requestFile") $WorkDir
+		if ($null -ne $Run.AwaySince -and $status -ne 0) {
+			Write-Entry "! reached $Server again after $(Format-Duration ([DateTime]::UtcNow - $Run.AwaySince).TotalSeconds)" 'retry'
+			$Run.AwaySince = $null
+		}
 		switch ($status) {
 			200 {
 				$claim = Read-Json $answerFile
 				if ($null -ne $claim -and $claim.claimId -match '^[A-Za-z0-9_-]+$' -and @($claim.videos).Count -gt 0) { Invoke-Claim $claim } else {
-					Write-Entry "could not read the server's claim; asking again in $IdleSeconds s"
+					Write-Entry "! could not read the server's claim; asking again in $IdleSeconds s" 'retry'
 					Wait-Idle
 				}
 			}
@@ -620,11 +828,12 @@ function Invoke-Work {
 			{ $_ -eq 302 -or $_ -eq 403 } { throw "$Server asks for a login before it takes help; its proxy must let /api/compression/claims through" }
 			404 { throw "the server does not take help: $(Get-Problem $answerFile)" }
 			0 {
-				Write-Entry "cannot reach $Server; trying again in $IdleSeconds s"
+				if ($null -eq $Run.AwaySince) { $Run.AwaySince = [DateTime]::UtcNow }
+				Write-Entry "! cannot reach $Server for $(Format-Duration ([DateTime]::UtcNow - $Run.AwaySince).TotalSeconds); trying again in $IdleSeconds s" 'retry'
 				Wait-Idle
 			}
 			default {
-				Write-Entry "the server answered ${status}: $(Get-Problem $answerFile); trying again in $IdleSeconds s"
+				Write-Entry "! the server answered ${status}: $(Get-Problem $answerFile); trying again in $IdleSeconds s" 'retry'
 				Wait-Idle
 			}
 		}
@@ -639,6 +848,7 @@ $Rainbow = 196, 202, 208, 214, 220, 226, 190, 154, 118, 82, 46, 48, 50, 51, 45, 
 $Marks = @{
 	done = [char]0x221A; kept = [char]0x2013; failed = 'x'; waiting = [char]0x00B7; downloading = [char]0x2193; sending = [char]0x2191; encoding = [char]0x25BA
 }
+$LogStyles = @{ note = 'Dim'; title = 'Bold'; done = 'Good'; kept = 'Dim'; problem = 'Bad'; retry = 'Warn' }
 $RowStyles = @{ done = 'Good'; kept = 'Dim'; failed = 'Bad'; waiting = 'Dim'; downloading = 'Accent'; sending = 'Sending'; encoding = 'Bold' }
 
 function Get-Cut([string]$Text, [int]$Width) {
@@ -674,7 +884,7 @@ function Get-StatusLine {
 
 # Get-VideoLines shows the claim's videos, or those around the current one when the window is short.
 function Get-VideoLines([int]$Width, [int]$Height) {
-	$rows = [Math]::Max(1, $Height - 15)
+	$rows = [Math]::Max(1, $Height - 18)
 	$first = [Math]::Max(0, [Math]::Min($Run.Current - [Math]::Floor($rows / 2), $Run.Rows.Count - $rows))
 	$last = [Math]::Min($Run.Rows.Count, $first + $rows)
 	for ($index = $first; $index -lt $last; $index++) {
@@ -691,21 +901,58 @@ function Get-VideoLines([int]$Width, [int]$Height) {
 	}
 }
 
+function Get-LogLines([int]$Width, [int]$Height) {
+	$rows = [Math]::Max(1, $Height - 8)
+	$shown = $Run.Log
+	if ($Run.ProblemsOnly) { $shown = @($Run.Log | Where-Object { Test-Shown $_.Kind }) }
+	$Run.LogOffset = [Math]::Max(0, [Math]::Min($Run.LogOffset, $shown.Count - $rows))
+	if ($shown.Count -eq 0) { $Style.Dim + '  No problems in this run' }
+	$first = [Math]::Max(0, $shown.Count - $rows - $Run.LogOffset)
+	for ($index = $first; $index -lt [Math]::Min($shown.Count, $first + $rows); $index++) {
+		$Style[$LogStyles[$shown[$index].Kind]] + (Get-Cut "  $($shown[$index].Text)" $Width)
+	}
+	if ($Run.LogOffset -gt 0) { $Style.Dim + "  $([char]0x2193) $($Run.LogOffset) newer lines" } else { '' }
+	$problemsKey = 'problems only'
+	if ($Run.ProblemsOnly) { $problemsKey = 'everything' }
+	Get-Cut "  [$([char]0x2191)$([char]0x2193)] scroll  [e] $problemsKey  [l] back  [q] quit" $Width
+}
+
+function Get-TimeLeft {
+	$left = 0.0
+	$speed = 0.0
+	foreach ($job in @($Run.Jobs | Where-Object { $_.Index -ge $Run.Current })) {
+		if ($job.Encoded -or $job.Problem -ne '') { continue }
+		$left += [Math]::Max(0.0, $job.Video.durationSeconds - $job.Seconds)
+		if ($null -ne $job.Child) { $speed += $job.Speed }
+	}
+	if ($Run.FinishedLength -gt 0 -and $Run.WorkedSeconds -gt 0) { $speed = $Run.FinishedLength / $Run.WorkedSeconds }
+	if ($speed -le 0) { return '' }
+	$minutes = [int][Math]::Round($left / $speed / 60)
+	$separator = " $([char]0x00B7) "
+	if ($minutes -lt 1) { return "${separator}under a minute left" }
+	if ($minutes -lt 60) { return "$separator~$minutes min left" }
+	return "$separator~$([Math]::Floor($minutes / 60)) h $($minutes % 60) min left"
+}
+
 function Show-Screen {
 	$Run.DrawnAt = [DateTime]::UtcNow
 	if (-not $Run.Paused) { $Run.Tick++ }
 	$width = [Math]::Max(20, [Console]::WindowWidth - 1)
 	$height = [Math]::Max(10, [Console]::WindowHeight)
-	$lines = @('', ($Style.Bold + (Get-Rainbow (Get-Cut "  $([char]0x2666) Udemy Studio $([char]0x00B7) helping with compression $([char]0x2666)" $width))), ($Style.Dim + (Get-Cut "  $($Run.Name) -> $Server" $width)), '')
+	$lines = @('', ($Style.Bold + (Get-Rainbow (Get-Cut "  $([char]0x2666) Udemy Studio $([char]0x00B7) helping with compression $([char]0x2666)" $width))), ($Style.Dim + (Get-Cut "  $($Run.Name) -> $($Server -replace '^https?://')" $width)))
+	$machine = $Run.Machine
+	if ($null -ne $Run.Load) { $machine += " $([char]0x00B7) $(Format-Load $Run.Load.cpuPercent ($Run.Load.cpuPercent - $Run.Load.encodePercent))" }
+	$lines += @(($Style.Dim + (Get-Cut "  $machine" $width)), '')
 	if ($Run.ShowLog) {
-		$lines += @($Run.Log | Select-Object -Last ($height - 8) | ForEach-Object { $Style.Dim + (Get-Cut "  $_" $width) }) + @('', '  [l] back  [q] quit')
+		$lines += @(Get-LogLines $width $height)
 	} else {
 		$lines += @((Get-StatusLine), '')
 		if ($null -ne $Run.Claim) {
-			$lines += $Style.Bold + $Style.Accent + (Get-Cut "  $($Run.Claim.videos[0].chapter)  ($($Run.Current + 1)/$($Run.Rows.Count))" $width)
+			$lines += $Style.Bold + $Style.Accent + (Get-Cut "  $($Run.Claim.videos[0].chapter)  ($($Run.Current + 1)/$($Run.Rows.Count))$(Get-TimeLeft)" $width)
 			$lines += @(Get-VideoLines $width $height) + ''
 		}
 		if ($Run.Compressed -eq 0) { $lines += $Style.Dim + '  Nothing compressed yet in this run' } else { $lines += Get-Rainbow (Get-Cut "  $([char]0x2665) $(Get-Totals)" $width) }
+		if ($Run.Compressed + $Run.Kept + $Run.Failed -gt 0) { $lines += $Style.Dim + (Get-Cut "    $(Get-Tally)" $width) }
 		$notice = $Run.Notice
 		if ($Run.Stop) { $notice = 'Stopping once the running videos are sent.' }
 		$pauseKey = 'pause'
@@ -720,7 +967,17 @@ function Show-Screen {
 }
 
 function Get-Totals {
-	return "$($Run.Compressed) compressed, $(Format-Size $Run.Before) -> $(Format-Size $Run.After), saved $(Format-Size ($Run.Before - $Run.After))"
+	return "$($Run.Compressed) compressed, $(Format-Size $Run.Before) -> $(Format-Size $Run.After), saved $(Format-Size ($Run.Before - $Run.After)) ($(Format-Change $Run.Before $Run.After))"
+}
+
+function Get-Tally {
+	$dot = [char]0x00B7
+	$perHour = [Math]::Floor(3600 * ($Run.Compressed + $Run.Kept) / [Math]::Max(1.0, $Run.WorkedSeconds))
+	return "$($Run.Kept) kept $dot $($Run.Failed) failed $dot $perHour videos/hour"
+}
+
+function Move-Log([int]$Lines) {
+	if ($Run.ShowLog) { $Run.LogOffset = [Math]::Max(0, $Run.LogOffset + $Lines) }
 }
 
 function Read-Keys {
@@ -729,10 +986,23 @@ function Read-Keys {
 		$isInterrupt = $key.Key -eq 'C' -and ($key.Modifiers -band [ConsoleModifiers]::Control)
 		if ($isInterrupt -or ($Run.Screen -and $key.KeyChar -eq 'q')) { throw $Quitting }
 		if (-not $Run.Screen) { continue }
+		switch ([string]$key.Key) {
+			'UpArrow' { Move-Log $ScrollLines }
+			'DownArrow' { Move-Log (-$ScrollLines) }
+			'PageUp' { Move-Log ([Console]::WindowHeight - 8) }
+			'PageDown' { Move-Log (8 - [Console]::WindowHeight) }
+		}
 		switch ([string]$key.KeyChar) {
 			'p' { Switch-Pause }
 			's' { if ($Run.Activity -eq 'idle') { throw $Quitting } else { $Run.Stop = -not $Run.Stop } }
-			'l' { $Run.ShowLog = -not $Run.ShowLog }
+			'l' {
+				$Run.ShowLog = -not $Run.ShowLog
+				$Run.LogOffset = 0
+			}
+			'e' {
+				$Run.ProblemsOnly = -not $Run.ProblemsOnly
+				$Run.LogOffset = 0
+			}
 		}
 	}
 }
@@ -751,9 +1021,15 @@ function Switch-Pause {
 			if ($result -eq 0) { $changed++ }
 		}
 		if ($changed -eq 0) { throw "Windows answered $result" }
-		$Run.Paused = -not $Run.Paused
 		$Run.Notice = ''
-		if ($Run.Paused) { $Run.Notice = 'Paused. This machine keeps its videos; resume or quit when you are done.' }
+		if ($Run.Paused) {
+			Stop-Pause
+			return
+		}
+		$Run.Paused = $true
+		$Run.PausedAt = [DateTime]::UtcNow
+		Write-Entry 'paused'
+		$Run.Notice = 'Paused. This machine keeps its videos; resume or quit when you are done.'
 	} catch { $Run.Notice = 'This machine cannot pause an encode.' }
 }
 
@@ -761,7 +1037,12 @@ function Switch-Pause {
 
 function Open-Session {
 	$answerFile = Join-Path $WorkDir "session-$PID.json"
-	$status = Invoke-Api 'GET' '/api/compression/session' "session-$PID.json" @('--max-time', '20') $WorkDir
+	$attempt = 0
+	do {
+		if ($attempt -gt 0) { Wait-Seconds 10 }
+		$attempt++
+		$status = Invoke-Api 'GET' '/api/compression/session' "session-$PID.json" @('--max-time', '20') $WorkDir
+	} while ($Run.IsResumed -and ($status -lt 200 -or $status -ge 500) -and $attempt -lt $ResumedSessionAttempts)
 	$answer = Read-Json $answerFile
 	Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
 	if ($status -eq 0) { throw "cannot reach $Server. If that is a Tailscale address, is Tailscale running on this machine?" }
@@ -853,11 +1134,21 @@ function Expand-Ffmpeg([string]$ArchivePath, [string]$Program) {
 	} finally { $zip.Dispose() }
 }
 
+function Get-Machine {
+	$cores = "$([Environment]::ProcessorCount) cores"
+	try { $cpu = [string](Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString).ProcessorNameString } catch { return $cores }
+	return "$($cpu.Trim()) $([char]0x00B7) $cores"
+}
+
+function Remove-OldLogs {
+	Get-ChildItem -LiteralPath $LogDir -File | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d-\d{6}-\d+\.log$' } | Sort-Object Name -Descending | Select-Object -Skip $LogFilesKept | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
 # Remove-Leftovers clears what an earlier run that was killed left behind; only names this script makes.
 function Remove-Leftovers {
 	$now = [DateTime]::Now
 	Get-ChildItem -LiteralPath $WorkDir -Directory | Where-Object { $_.Name -cmatch '^[A-Z2-7]{26}$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-	Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -match '^((claim|request|session)-\d+\.json|ffmpeg-\d+\.(zip|exe))$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Force -ErrorAction SilentlyContinue
+	Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -match '^((claim|request|session)-\d+\.json|update-\d+\.ps1|ffmpeg-\d+\.(zip|exe))$' -and $_.LastWriteTime -lt $now.AddDays(-1) } | Remove-Item -Force -ErrorAction SilentlyContinue
 	Get-ChildItem -LiteralPath (Join-Path $WorkDir 'unsent') -File -Filter '*.mp4' | Where-Object { $_.LastWriteTime -lt $now.AddDays(-7) } | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
@@ -931,8 +1222,13 @@ $Server = $Server.TrimEnd('/')
 if ($WorkDir -eq '') { $WorkDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'udemy-studio-worker' }
 $WorkDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDir)
 [void][IO.Directory]::CreateDirectory((Join-Path $WorkDir 'unsent'))
-$LogFile = Join-Path $WorkDir 'last-run.log'
-try { [IO.File]::WriteAllText($LogFile, '', $Utf8) } catch { $null = $_ }
+$LogDir = Join-Path $WorkDir 'logs'
+[void][IO.Directory]::CreateDirectory($LogDir)
+$LogFile = Join-Path $LogDir ('{0:yyyy-MM-dd-HHmmss}-{1}.log' -f [DateTime]::Now, $PID)
+Restore-Run
+if ($Run.LogFile -ne '') { $LogFile = $Run.LogFile } else {
+	try { [IO.File]::WriteAllText($LogFile, '', $Utf8) } catch { $null = $_ }
+}
 
 $exitCode = 0
 $encodingBefore = [Console]::OutputEncoding
@@ -940,6 +1236,7 @@ $finished = $false
 try {
 	if ($Run.Token -eq '') { throw "run this instead: irm $Server/join | iex" }
 	Remove-Leftovers
+	Remove-OldLogs
 	Find-Curl
 	Add-Native
 	Open-Session
@@ -953,6 +1250,7 @@ try {
 	}
 	if (Test-Screen) {
 		$Run.Screen = $true
+		$Run.Machine = Get-Machine
 		[Console]::Write("$Escape[?1049h$Escape[?25l")
 	}
 	Invoke-Work
@@ -971,14 +1269,19 @@ try {
 	}
 	if ($Run.Keys) { [Console]::TreatControlCAsInput = $false }
 	if ($holdsVideos) { Write-Entry 'gave the unfinished videos back to the server' }
-	Remove-Item -LiteralPath (Join-Path $WorkDir "request-$PID.json"), (Join-Path $WorkDir "claim-$PID.json"), (Join-Path $WorkDir "session-$PID.json") -Force -ErrorAction SilentlyContinue
+	Remove-Item -LiteralPath (Join-Path $WorkDir "request-$PID.json"), (Join-Path $WorkDir "claim-$PID.json"), (Join-Path $WorkDir "session-$PID.json"), (Join-Path $WorkDir "update-$PID.ps1") -Force -ErrorAction SilentlyContinue
 	Set-Awake $false
 	if (-not $finished) { [Console]::OutputEncoding = $encodingBefore }
 }
+if ($Run.IsUpdating) {
+	[Console]::OutputEncoding = $encodingBefore
+	exit 0
+}
 if ($exitCode -ne 0) {
-	if ("$failure" -eq $Quitting) { $exitCode = 130 } else { Write-Entry "error: $failure" }
+	if ("$failure" -eq $Quitting) { $exitCode = 130 } else { Write-Entry "error: $failure" 'problem' }
 }
 if ($Run.Compressed -gt 0) { Write-Entry (Get-Totals) }
+if ($Run.Compressed + $Run.Kept + $Run.Failed -gt 0) { Write-Entry (Get-Tally) }
 Write-Entry "the full log is in $LogFile"
 [Console]::OutputEncoding = $encodingBefore
 exit $exitCode

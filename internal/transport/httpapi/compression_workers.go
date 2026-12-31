@@ -259,7 +259,8 @@ func (server apiServer) SubmitCompressionResult(ctx context.Context, request gen
 	if outcome.Kind == transcode.RemoteStaged {
 		outcome.Kind = transcode.RemoteCompressed
 	}
-	response := gen.SubmitCompressionResult200JSONResponse{Outcome: gen.CompressionResultOutcome(outcome.Kind)}
+	checkSeconds := outcome.CheckDuration.Seconds()
+	response := gen.SubmitCompressionResult200JSONResponse{Outcome: gen.CompressionResultOutcome(outcome.Kind), CheckSeconds: &checkSeconds}
 	if outcome.Reason != "" {
 		response.Reason = &outcome.Reason
 	}

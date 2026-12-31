@@ -15,6 +15,9 @@ set -uo pipefail
 
 SERVER_URL='__SERVER_URL__'
 DOCKER_IMAGE='__DOCKER_IMAGE__'
+SCRIPT_VERSION='__SCRIPT_VERSION__'
+UPDATED_STATUS=75
+RESUMED_SESSION_ATTEMPTS=30
 IDLE_SECONDS=60
 LOAD_SAMPLE_SECONDS=5
 LOAD_EVERY_SECONDS=15
@@ -22,6 +25,8 @@ DOWNLOAD_ATTEMPTS=5
 UPLOAD_ATTEMPTS=5
 # Asked every 10 s, a server that is away for as long as a lease lasts still gets the encode.
 UNREACHABLE_ATTEMPTS=18
+LOG_FILES_KEPT=10
+LOG_COPY=""
 # Cloudflare refuses a request over 100 MB, so an encode is sent in parts.
 PART_MEGABYTES=48
 FFMPEG_VERSION=9.1
@@ -39,7 +44,12 @@ Usage: curl -fsS __SERVER_URL__/join | bash -s -- [options]
 USAGE
 }
 
-log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
+log() {
+	local line
+	line="$(date +%H:%M:%S) $*"
+	printf '%s\n' "$line"
+	if [ -n "$LOG_COPY" ]; then printf '%s\n' "$line" >>"$LOG_COPY"; fi
+}
 fail() {
 	log "error: $*" >&2
 	exit 1
@@ -54,8 +64,10 @@ end_status_line() {
 }
 
 megabytes() { awk -v bytes="$1" 'BEGIN { printf "%.1f MB", bytes / 1000000 }'; }
-size_text() { awk -v bytes="$1" 'BEGIN { if (bytes >= 1e9) printf "%.2f GB", bytes / 1e9; else printf "%.0f MB", bytes / 1e6 }'; }
+size_text() { awk -v bytes="$1" 'BEGIN { if (bytes >= 1e9) printf "%.2f GB", bytes / 1e9; else if (bytes < 1e7) printf "%.1f MB", bytes / 1e6; else printf "%.0f MB", bytes / 1e6 }'; }
 clock() { awk -v seconds="$1" 'BEGIN { s = int(seconds); printf "%d:%02d", s / 60, s % 60 }'; }
+duration_text() { if [ "$1" -lt 60 ]; then printf '%ds' "$1"; else clock "$1"; fi; }
+change_text() { awk -v before="$1" -v after="$2" 'BEGIN { printf "%+.0f%%", (before > 0 ? 100 * after / before - 100 : 0) }'; }
 
 file_size() { wc -c <"$1" | tr -d ' '; }
 
@@ -119,9 +131,17 @@ parse_arguments() {
 	case $MAX_VIDEOS in '' | *[!0-9]*) MAX_VIDEOS="" ;; esac
 }
 
+ask_session() { api GET /api/compression/session "$1" --max-time 20; }
+
 open_session() {
-	local response="$WORK_DIR/session-$$.json" status state=""
-	status=$(api GET /api/compression/session "$response" --max-time 20)
+	local response="$WORK_DIR/session-$$.json" status state="" attempt=1
+	status=$(ask_session "$response")
+	while [ -n "$RESUMED_LOG" ] && [ "$attempt" -lt "$RESUMED_SESSION_ATTEMPTS" ]; do
+		case $status in 000 | 5*) ;; *) break ;; esac
+		sleep 10
+		attempt=$((attempt + 1))
+		status=$(ask_session "$response")
+	done
 	if [ "$status" = 200 ]; then state=$(json_strings state "$response" | head -1); fi
 	NAME=$(json_strings machineName "$response" 2>/dev/null | head -1)
 	case "$status $state" in
@@ -135,11 +155,31 @@ open_session() {
 	esac
 }
 
+open_log() {
+	local old
+	mkdir -p "$WORK_DIR/logs"
+	if [ -f "$RESUMED_LOG" ]; then
+		LOG_FILE=$RESUMED_LOG
+		LOG_COPY=$LOG_FILE
+		return
+	fi
+	LOG_FILE="$WORK_DIR/logs/$(date +%Y-%m-%d-%H%M%S)-$$.log"
+	: >"$LOG_FILE" || fail "cannot write to $WORK_DIR/logs"
+	LOG_COPY=$LOG_FILE
+	find "$WORK_DIR/logs" -type f -name '????-??-??-??????-*.log' | sort -r | tail -n +$((LOG_FILES_KEPT + 1)) |
+		while IFS= read -r old; do rm -f "$old"; done
+}
+
 end_session() {
 	rm -f "$WORK_DIR/session-$$.json"
 	if [ "$SESSION_OPEN" = 0 ]; then return; fi
 	SESSION_OPEN=0
 	api DELETE /api/compression/session /dev/null --max-time 15 >/dev/null
+}
+
+end_session_on_signal() {
+	trap on_leave_early INT TERM
+	trap 'exec >/dev/null 2>&1; on_leave_early' HUP
 }
 
 on_leave_early() {
@@ -240,6 +280,8 @@ keep_awake() {
 	# caffeinate keeps a Mac from sleeping while this script, and so the encode, runs.
 	if command -v caffeinate >/dev/null 2>&1; then
 		caffeinate -i -w $$ &
+		AWAKE_PID=$!
+		disown "$AWAKE_PID"
 	fi
 }
 
@@ -364,8 +406,32 @@ heat_json() {
 	done
 }
 
+heat_text() {
+	local celsius=${1##*:}
+	case $1 in
+	*celsius*) printf '%s°C' "${celsius%%.*}" ;;
+	*veryHot*) printf 'very hot' ;;
+	*thermalState*) printf '%s' "$celsius" | tr -d '"' ;;
+	esac
+}
+
+load_text() {
+	local others=" · other apps $2%"
+	if [ "$2" = - ]; then others=""; fi
+	printf 'CPU %s%%%s%s' "$1" "$others" "${3:+ · $3}"
+}
+
+average_load() {
+	local cpu others heat
+	read -r cpu others heat < <(awk '
+		{ cpu += $1; if ($2 != "-") { others += $2; known++ } $1 = $2 = ""; heat = $0 }
+		END { if (NR > 0) printf "%.0f %s %s\n", cpu / NR, (known > 0 ? sprintf("%.0f", others / known) : "-"), heat }
+	' "$CLAIM_DIR/samples" 2>/dev/null)
+	if [ -n "$cpu" ]; then load_text "$cpu" "$others" "$heat"; fi
+}
+
 load_loop() {
-	local cpu encode heat
+	local cpu encode heat others
 	while :; do
 		cpu=$(cpu_percent)
 		encode=$(encode_percent)
@@ -373,6 +439,13 @@ load_loop() {
 		if [ -n "$cpu" ]; then
 			printf '{"cpuPercent":%s%s%s}' "$cpu" "${encode:+,\"encodePercent\":$encode}" "${heat:+,$heat}" >"$CLAIM_DIR/load.new"
 			mv -f "$CLAIM_DIR/load.new" "$CLAIM_DIR/load"
+			others=-
+			if [ -n "$encode" ]; then others=$((cpu > encode ? cpu - encode : 0)); fi
+			heat=$(heat_text "$heat")
+			ui_put load "$(load_text "$cpu" "$others" "$heat")"
+			if [ -e "$CLAIM_DIR/encode.pid" ] && ! is_paused; then
+				printf '%s %s %s\n' "$cpu" "$others" "$heat" >>"$CLAIM_DIR/samples"
+			fi
 		fi
 		sleep "$LOAD_EVERY_SECONDS"
 	done
@@ -392,20 +465,47 @@ remove_leftovers() {
 	local claim_name
 	claim_name=$(printf '[A-Z2-7]%.0s' $(seq 26))
 	find "$WORK_DIR" -mindepth 1 -maxdepth 1 -type d \( -name "$claim_name" -o -name 'ui.??????' -o -name 'ffmpeg.??????' \) -mtime +1 -exec rm -rf {} + 2>/dev/null
+	find "$WORK_DIR" -mindepth 1 -maxdepth 1 -type f -name 'update-*' -mtime +1 -exec rm -f {} + 2>/dev/null
 	find "$WORK_DIR/unsent" -type f -name '*.mp4' -mtime +7 -exec rm -f {} + 2>/dev/null
+}
+
+title_of() { printf '%s' "${VIDEO_TITLES[$1]:-${VIDEO_IDS[$1]}}"; }
+
+received_bytes() {
+	local file="$CLAIM_DIR/${VIDEO_IDS[$1]}.source.mp4"
+	if [ -e "$file" ]; then file_size "$file"; else echo 0; fi
 }
 
 # download INDEX fetches a claimed video, resuming after a dropped connection.
 download() {
-	local id=${VIDEO_IDS[$1]} size=${VIDEO_SIZES[$1]} target attempt
+	local id=${VIDEO_IDS[$1]} size=${VIDEO_SIZES[$1]} target attempt started
 	if [ -e "$(encoded_path "$1")" ]; then return 0; fi
 	target="$CLAIM_DIR/$id.source.mp4"
+	started=$(date +%s)
 	for attempt in $(seq 1 "$DOWNLOAD_ATTEMPTS"); do
 		if [ -e "$target" ] && [ "$(file_size "$target")" -ge "$size" ]; then break; fi
-		curl -fsS --connect-timeout 10 -C - -o "$target" -H "Authorization: Bearer $TOKEN" \
-			"$SERVER_URL/api/compression/claims/$CLAIM_ID/videos/$id/source" 2>"$target.error" || sleep "$attempt"
+		if curl -fsS --connect-timeout 10 -C - -o "$target" -H "Authorization: Bearer $TOKEN" \
+			"$SERVER_URL/api/compression/claims/$CLAIM_ID/videos/$id/source" 2>"$target.error"; then
+			continue
+		fi
+		if claim_gone; then return 1; fi
+		end_status_line
+		log "  ! $(title_of "$1"): download broke off at $(megabytes "$(received_bytes "$1")"), try $attempt of $DOWNLOAD_ATTEMPTS: $(tail -1 "$target.error")"
+		sleep "$attempt"
 	done
-	[ -e "$target" ] && [ "$(file_size "$target")" = "$size" ]
+	if [ "$(received_bytes "$1")" != "$size" ]; then return 1; fi
+	printf '%s' $(($(date +%s) - started)) >"$CLAIM_DIR/$id.download"
+}
+
+show_download() {
+	local id=${VIDEO_IDS[$1]:-} size=${VIDEO_SIZES[$1]:-0}
+	if [ -z "$UI_DIR" ] || [ -z "$id" ]; then return; fi
+	if [ -n "$DOWNLOAD_PID" ] && kill -0 "$DOWNLOAD_PID" 2>/dev/null; then
+		ui_video "$1" downloading "$(awk -v received="$(received_bytes "$1")" -v size="$size" -v seconds=$(($(date +%s) - DOWNLOAD_STARTED)) \
+			'BEGIN { printf "downloading %.0f of %.0f MB  %.1f MB/s", received / 1e6, size / 1e6, received / 1e6 / (seconds > 0 ? seconds : 1) }')"
+	elif [ -e "$CLAIM_DIR/$id.download" ]; then
+		ui_video "$1" waiting "downloaded $(size_text "$size")  $(clock "${VIDEO_LENGTHS[$1]}")"
+	fi
 }
 
 start_download() {
@@ -413,21 +513,28 @@ start_download() {
 	if [ "$1" -lt "${#VIDEO_IDS[@]}" ]; then
 		download "$1" &
 		DOWNLOAD_PID=$!
+		DOWNLOAD_STARTED=$(date +%s)
 	fi
 }
 
+length_after() { printf '%s\n' "${VIDEO_LENGTHS[@]}" | awk -v index_shown=$(($1 + 1)) 'NR > index_shown { sum += $1 } END { print sum + 0 }'; }
+
 # encode INDEX encodes a downloaded video with the server's options, showing its progress.
 encode() {
-	local id=${VIDEO_IDS[$1]} length=${VIDEO_LENGTHS[$1]} source target progress encoded speed
+	local id=${VIDEO_IDS[$1]} length=${VIDEO_LENGTHS[$1]} source target progress encoded speed later started paused
 	source="$CLAIM_DIR/$id.source.mp4"
 	target="$CLAIM_DIR/$id.h265.mp4"
 	progress="$CLAIM_DIR/$id.progress"
+	later=$(length_after "$1")
+	: >"$CLAIM_DIR/samples"
+	started=$(date +%s) paused=$(paused_seconds)
 	nice -n 10 "${FFMPEG[@]}" -hide_banner -nostdin -loglevel error -y -i "$source" "${FFMPEG_ARGS[@]}" \
 		-progress "$progress" -f mp4 "$target" 2>"$CLAIM_DIR/$id.encode.error" &
 	ENCODE_PID=$!
 	printf '%s' "$ENCODE_PID" >"$CLAIM_DIR/encode.pid"
 	ui_put encode_pid "$ENCODE_PID"
 	ui_put activity encoding
+	ui_put percent 0
 	ui_video "$1" encoding "0%"
 	while kill -0 "$ENCODE_PID" 2>/dev/null; do
 		sleep 2
@@ -445,11 +552,17 @@ encode() {
 			printf "%d%%", (all > 0 ? 100 * done / all : 0)
 			if (speed > 0) { left = (all - done) / speed; if (left < 0) left = 0; printf "  %sx  %d:%02d left", speed, left / 60, left % 60 }
 		}')"
+		ui_put left "$(awk -v ahead="$length" -v encoded="$encoded" -v later="$later" -v speed="${speed%x}" -v finished="$FINISHED_LENGTH" -v worked="$WORKED_SECONDS" 'BEGIN {
+			if (finished > 0 && worked > 0) speed = finished / worked
+			printf "%d", (speed > 0 ? (ahead - encoded + later) / speed : -1)
+		}')"
+		show_download $(($1 + 1))
 		status_line "$(awk -v done="$encoded" -v all="$length" 'BEGIN { printf "encoding %d%%", (all > 0 ? 100 * done / all : 0) }') ${speed:+at $speed}"
 	done
 	wait "$ENCODE_PID"
 	local status=$?
 	ENCODE_PID=""
+	ENCODE_SECONDS=$(($(date +%s) - started - $(paused_seconds) + paused))
 	rm -f "$CLAIM_DIR/encode.pid"
 	ui_put encode_pid -
 	end_status_line
@@ -469,67 +582,127 @@ send_part() {
 		-H 'Content-Type: application/octet-stream' -T "$part"
 }
 
-# count_compressed INDEX BEFORE AFTER adds a video to what this run achieved.
-count_compressed() {
-	COMPRESSED=$((COMPRESSED + 1)) BYTES_BEFORE=$((BYTES_BEFORE + $2)) BYTES_AFTER=$((BYTES_AFTER + $3))
-	ui_video "$1" "done" "$(size_text "$2") → $(size_text "$3")"
-	ui_put totals "$COMPRESSED compressed · $(size_text "$BYTES_BEFORE") → $(size_text "$BYTES_AFTER") · saved $(size_text $((BYTES_BEFORE - BYTES_AFTER)))"
+timings_text() {
+	local id=${VIDEO_IDS[$1]} text="" check=${CHECK_SECONDS%%.*}
+	if [ -e "$CLAIM_DIR/$id.download" ]; then text="down $(duration_text "$(cat "$CLAIM_DIR/$id.download")") · "; fi
+	if [ -n "$ENCODE_SECONDS" ]; then
+		text="${text}encode $(duration_text "$ENCODE_SECONDS") ($(awk -v length_s="${VIDEO_LENGTHS[$1]}" -v seconds="$ENCODE_SECONDS" 'BEGIN { printf "%.1fx", length_s / (seconds > 0 ? seconds : 1) }')) · "
+	fi
+	if [ -z "$check" ]; then
+		text="${text}up and check $(duration_text "$SEND_SECONDS")"
+	else
+		text="${text}up $(duration_text $((SEND_SECONDS > check ? SEND_SECONDS - check : 0))) · check $(duration_text "$check")"
+	fi
+	printf '%s' "$text"
+}
+
+count_video() {
+	VIDEO_SECONDS=$(($(date +%s) - VIDEO_STARTED - $(paused_seconds) + VIDEO_PAUSED))
+	WORKED_SECONDS=$((WORKED_SECONDS + VIDEO_SECONDS))
+	if [ "$2" != failed ]; then
+		FINISHED_LENGTH=$(awk -v sum="$FINISHED_LENGTH" -v more="${VIDEO_LENGTHS[$1]}" 'BEGIN { printf "%.1f", sum + more }')
+	fi
+	case $2 in
+	compressed) COMPRESSED=$((COMPRESSED + 1)) ;;
+	kept) KEPT=$((KEPT + 1)) ;;
+	failed) FAILED=$((FAILED + 1)) ;;
+	esac
+	show_totals
+}
+
+show_totals() {
+	if [ "$COMPRESSED" -gt 0 ]; then
+		ui_put totals "$COMPRESSED compressed · $(size_text "$BYTES_BEFORE") → $(size_text "$BYTES_AFTER") · saved $(size_text $((BYTES_BEFORE - BYTES_AFTER))) ($(change_text "$BYTES_BEFORE" "$BYTES_AFTER"))"
+	fi
+	ui_put tally "$KEPT kept · $FAILED failed · $(((COMPRESSED + KEPT) * 3600 / (WORKED_SECONDS > 0 ? WORKED_SECONDS : 1))) videos/hour"
+}
+
+log_timings() {
+	local load
+	log "    $(timings_text "$1")"
+	load=$(average_load)
+	if [ -n "$load" ]; then log "    $load"; fi
+}
+
+finish_compressed() {
+	local size=${VIDEO_SIZES[$1]} change
+	BYTES_BEFORE=$((BYTES_BEFORE + size)) BYTES_AFTER=$((BYTES_AFTER + $2))
+	count_video "$1" compressed
+	change=$(change_text "$size" "$2")
+	log "  ✓ $(megabytes "$size") → $(megabytes "$2") ($change) · $(duration_text "$VIDEO_SECONDS")"
+	log_timings "$1"
+	ui_video "$1" "done" "$(size_text "$size") → $(size_text "$2")  $change  $(clock "$VIDEO_SECONDS")"
+}
+
+finish_kept() {
+	count_video "$1" kept
+	log "  – kept the original: $2 · $(duration_text "$VIDEO_SECONDS")"
+	log_timings "$1"
+	ui_video "$1" kept "original kept, it is already small"
+}
+
+finish_failed() {
+	count_video "$1" failed
+	log "  ✗ $(title_of "$1"): $2"
+	ui_video "$1" failed "$3"
 }
 
 # upload INDEX sends an encode back and prints what the server made of it. It fails, keeping the encode for a later
 # claim of the same video, if the server never answered or gave the video to another machine.
 upload() {
-	local id=${VIDEO_IDS[$1]} size=${VIDEO_SIZES[$1]} target sum status failures=0 unreachable=0 offset=0 outcome reason result
+	local id=${VIDEO_IDS[$1]} size=${VIDEO_SIZES[$1]} target sum status failures=0 unreachable=0 offset=0 outcome reason result started away_since
 	target=$(encoded_path "$1")
 	result="$CLAIM_DIR/$id.result.json"
 	sum=$(sha256 "$target")
 	set_state "$id" uploading
 	ui_put activity sending
-	ui_video "$1" sending "sending, then the server checks it"
+	ui_video "$1" sending "sending $(size_text "$(file_size "$target")"), then the server checks it"
+	started=$(date +%s)
 	while [ "$failures" -lt "$UPLOAD_ATTEMPTS" ]; do
 		status=$(send_part "$1" "$offset" "$sum" "$result")
+		case $status in
+		000 | 100 | 5*) ;;
+		*) if [ "$unreachable" -gt 0 ]; then log "  ! the server answers again after $(duration_text $(($(date +%s) - away_since)))"; fi ;;
+		esac
 		case $status in
 		202) offset=$((offset + PART_MEGABYTES * 1048576)) failures=0 unreachable=0 ;;
 		200)
 			outcome=$(json_strings outcome "$result" | head -1)
 			reason=$(json_strings reason "$result" | head -1)
+			CHECK_SECONDS=$(json_numbers checkSeconds "$result" | head -1)
+			SEND_SECONDS=$(($(date +%s) - started))
 			case $outcome in
-			compressed)
-				log "  ✓ $(megabytes "$size") → $(megabytes "$(file_size "$target")") ($(awk -v a="$(file_size "$target")" -v b="$size" 'BEGIN { printf "-%d%%", 100 - 100 * a / b }'))"
-				count_compressed "$1" "$size" "$(file_size "$target")"
-				;;
-			notWorthIt)
-				log "  – kept the original: $reason"
-				ui_video "$1" kept "original kept, it is already small"
-				;;
-			*)
-				log "  ✗ the server refused the encode and will encode it itself: $reason"
-				ui_video "$1" failed "left to the server"
-				;;
+			compressed) finish_compressed "$1" "$(file_size "$target")" ;;
+			notWorthIt) finish_kept "$1" "$reason" ;;
+			*) finish_failed "$1" "the server refused the encode and will encode it itself: $reason" "left to the server" ;;
 			esac
 			rm -f "$target"
 			return 0
 			;;
 		400)
-			log "  upload damaged on the way ($(problem_detail "$result")); sending it again"
-			offset=0 failures=$((failures + 1))
+			offset=0 failures=$((failures + 1)) unreachable=0
+			log "  ! upload damaged on the way, try $failures of $UPLOAD_ATTEMPTS: $(problem_detail "$result")"
 			;;
 		# A proxy gives up on a long check with a 5xx; asking again then gets the answer once the check is done.
-		000 | 5*)
+		000 | 100 | 5*)
 			unreachable=$((unreachable + 1))
+			if [ "$unreachable" = 1 ]; then away_since=$(date +%s); fi
 			if claim_gone || [ "$unreachable" -ge "$UNREACHABLE_ATTEMPTS" ]; then return 1; fi
-			log "  no answer from the server ($status); sending the last part again in 10 s"
-			ui_video "$1" sending "no answer, trying again"
+			log "  ! no answer from the server ($status), try $unreachable of $UNREACHABLE_ATTEMPTS; sending the last part again in 10 s"
+			ui_video "$1" sending "no answer, try $unreachable of $UNREACHABLE_ATTEMPTS"
 			sleep 10
 			;;
 		*)
-			log "  ✗ the server answered $status: $(problem_detail "$result")"
-			ui_video "$1" failed "the server answered $status"
+			reason="the server answered $status: $(problem_detail "$result")"
 			case $status in
-			# The machine may be let in again and get this video again.
-			401) : >"$CLAIM_DIR/gone" && return 1 ;;
-			409) return 1 ;;
+			401 | 409)
+				log "  ✗ $(title_of "$1"): $reason"
+				# The machine may be let in again and get this video again.
+				if [ "$status" = 401 ]; then : >"$CLAIM_DIR/gone"; fi
+				return 1
+				;;
 			esac
+			finish_failed "$1" "$reason; left to the server" "the server answered $status"
 			rm -f "$target"
 			return 0
 			;;
@@ -539,11 +712,11 @@ upload() {
 }
 
 report_failure() {
-	local id=${VIDEO_IDS[$1]}
+	local id=${VIDEO_IDS[$1]} line
 	api POST "/api/compression/claims/$CLAIM_ID/videos/$id/failure" /dev/null \
-		-H 'Content-Type: application/json' -d "{\"reason\":$(json_quote "$2")}" >/dev/null
-	log "  ✗ $2; left to the server"
-	ui_video "$1" failed "left to the server"
+		-H 'Content-Type: application/json' -d "{\"reason\":$(json_quote "$2: $(tail -3 "$3" 2>/dev/null)")}" >/dev/null
+	finish_failed "$1" "$2; left to the server" "$2, left to the server"
+	while IFS= read -r line; do log "    | $line"; done < <(grep -v '^[[:space:]]*$' "$3" 2>/dev/null | tail -5)
 }
 
 read_claim() {
@@ -563,19 +736,28 @@ read_claim() {
 		[ "${#VIDEO_SIZES[@]}" = "${#VIDEO_IDS[@]}" ] && [ "${#VIDEO_LENGTHS[@]}" = "${#VIDEO_IDS[@]}" ]
 }
 
+log_chapter() {
+	local chapter=${VIDEO_CHAPTERS[0]:-this chapter} handled=$((COMPRESSED + KEPT + FAILED - $1 - $2 - $3)) before=$((BYTES_BEFORE - $4)) after=$((BYTES_AFTER - $5)) sizes=""
+	if [ "$handled" = 0 ]; then return; fi
+	if [ "$before" -gt 0 ]; then sizes=" · $(size_text "$before") → $(size_text "$after") ($(change_text "$before" "$after"))"; fi
+	log "$chapter: $handled of ${#VIDEO_IDS[@]} videos · $((COMPRESSED - $1)) compressed · $((KEPT - $2)) kept · $((FAILED - $3)) failed$sizes · $(duration_text $((WORKED_SECONDS - $6)))"
+}
+
 work_on_claim() {
-	local count=${#VIDEO_IDS[@]} index started
+	local count=${#VIDEO_IDS[@]} index tallies
+	tallies=("$COMPRESSED" "$KEPT" "$FAILED" "$BYTES_BEFORE" "$BYTES_AFTER" "$WORKED_SECONDS")
 	CLAIM_DIR="$WORK_DIR/$CLAIM_ID"
 	mkdir -p "$CLAIM_DIR"
 	log "claimed $count video(s) of ${VIDEO_CHAPTERS[0]:-a chapter}"
 	ui_put activity downloading
 	ui_put count 0
 	for ((index = 0; index < count; index++)); do
-		ui_put "title.$index" "${VIDEO_TITLES[$index]:-${VIDEO_IDS[$index]}}"
+		ui_put "title.$index" "$(title_of "$index")"
 		ui_video "$index" waiting "$(size_text "${VIDEO_SIZES[$index]}")  $(clock "${VIDEO_LENGTHS[$index]}")"
 	done
 	ui_put chapter "${VIDEO_CHAPTERS[0]:-}"
 	ui_put current 0
+	ui_put left -1
 	ui_put count "$count"
 	heartbeat_loop "${HEARTBEAT_SECONDS:-30}" &
 	HEARTBEAT_PID=$!
@@ -585,11 +767,16 @@ work_on_claim() {
 	start_download 0
 	for ((index = 0; index < count; index++)); do
 		local id=${VIDEO_IDS[$index]}
-		log "[$((index + 1))/$count] ${VIDEO_TITLES[$index]:-$id} ($(megabytes "${VIDEO_SIZES[$index]}"), $(clock "${VIDEO_LENGTHS[$index]}"))"
+		VIDEO_STARTED=$(date +%s) VIDEO_PAUSED=$(paused_seconds) ENCODE_SECONDS="" SEND_SECONDS=0 CHECK_SECONDS=""
+		rm -f "$CLAIM_DIR/samples"
+		log "[$((index + 1))/$count] $(title_of "$index") ($(megabytes "${VIDEO_SIZES[$index]}"), $(clock "${VIDEO_LENGTHS[$index]}"))"
 		ui_put current "$index"
 		if kill -0 "$DOWNLOAD_PID" 2>/dev/null; then
 			ui_put activity downloading
-			ui_video "$index" downloading "downloading $(size_text "${VIDEO_SIZES[$index]}")"
+			while kill -0 "$DOWNLOAD_PID" 2>/dev/null; do
+				show_download "$index"
+				sleep 1
+			done
 		fi
 		wait "$DOWNLOAD_PID"
 		local downloaded=$?
@@ -600,23 +787,19 @@ work_on_claim() {
 		# The next video downloads while this one encodes, so the CPU never waits on the network.
 		start_download $((index + 1))
 		if [ "$downloaded" != 0 ]; then
-			report_failure "$index" "download failed: $(tail -1 "$CLAIM_DIR/$id.source.mp4.error" 2>/dev/null)"
+			report_failure "$index" "download failed" "$CLAIM_DIR/$id.source.mp4.error"
 			continue
 		fi
-		started=$(date +%s)
 		if [ -e "$(encoded_path "$index")" ]; then
 			log "  already encoded by an earlier run; sending it"
 		elif ! encode "$index"; then
 			claim_gone && continue
-			report_failure "$index" "ffmpeg failed: $(tail -3 "$CLAIM_DIR/$id.encode.error" 2>/dev/null)"
+			report_failure "$index" "ffmpeg failed" "$CLAIM_DIR/$id.encode.error"
 			rm -f "$CLAIM_DIR/$id".*
 			continue
 		fi
 		if ! upload "$index"; then
-			log "  ✗ could not send the encode; it is kept in case this machine gets the video again"
-			ui_video "$index" failed "not sent, kept for later"
-		else
-			log "    in $(clock $(($(date +%s) - started)))"
+			finish_failed "$index" "could not send the encode; it is kept in case this machine gets the video again" "not sent, kept for later"
 		fi
 		rm -f "$CLAIM_DIR/$id".*
 		if stop_requested; then
@@ -625,6 +808,8 @@ work_on_claim() {
 		fi
 	done
 	stop_background
+	log_chapter "${tallies[@]}"
+	ui_put load -
 	# Gives back whatever the loop did not get to, such as after a failed download.
 	api DELETE "/api/compression/claims/$CLAIM_ID" /dev/null >/dev/null
 	rm -rf "$CLAIM_DIR"
@@ -636,6 +821,8 @@ work_on_claim() {
 ui_put() { if [ -n "$UI_DIR" ]; then printf '%s\n' "$2" >"$UI_DIR/$1"; fi; }
 ui_video() { ui_put "video.$1" "$2 $3"; }
 stop_requested() { [ -n "$UI_DIR" ] && [ -e "$UI_DIR/stop" ]; }
+is_paused() { [ -n "$UI_DIR" ] && [ -e "$UI_DIR/paused" ]; }
+paused_seconds() { cat "$UI_DIR/paused_seconds" 2>/dev/null || echo 0; }
 
 # ui_get KEY VARIABLE reads a note, leaving VARIABLE alone while the note is missing or half written.
 ui_get() {
@@ -690,7 +877,7 @@ ui_bar() {
 
 # ui_videos shows the claim's videos, or those around the current one when the screen is short.
 ui_videos() {
-	local rows=$((UI_LINES - 15)) first=0 index title note state detail mark style room gap
+	local rows=$((UI_LINES - 17)) first=0 index title note state detail mark style room gap
 	if [ "$rows" -lt 1 ]; then rows=1; fi
 	if [ "$COUNT" -gt "$rows" ]; then
 		first=$((CURRENT - rows / 2))
@@ -738,8 +925,54 @@ ui_status() {
 	esac
 }
 
+ui_log_lines() {
+	awk -v rows="$1" -v offset="$LOG_OFFSET" -v seen="$LOG_TOTAL" -v only_problems="$ONLY_PROBLEMS" '
+		!only_problems || substr($0, 10) ~ /^(  ✗ |    \| |error: |(  )?! )/ { lines[++total] = $0 }
+		END {
+			if (offset > 0 && seen > 0) offset += total - seen
+			if (offset > total - rows) offset = total - rows
+			if (offset < 0) offset = 0
+			print total + 0, offset
+			for (at = total - offset - rows + 1; at <= total - offset; at++) if (at > 0) print lines[at]
+		}' "$LOG_FILE" 2>/dev/null
+}
+
+ui_log_view() {
+	local line style position="" problems_key="[e] problems only"
+	{
+		IFS=' ' read -r LOG_TOTAL LOG_OFFSET
+		if [ "$LOG_TOTAL" = 0 ]; then ui_line "$DIM" "  No problems in this run"; fi
+		while IFS= read -r line; do
+			case ${line:9} in
+			"  ✓ "*) style=$GOOD ;;
+			"  ✗ "* | "    | "* | "error: "*) style=$BAD ;;
+			"  ! "* | "! "*) style=$WARN ;;
+			"["*) style=$BOLD ;;
+			*) style=$DIM ;;
+			esac
+			ui_line "$style" "  $line"
+		done
+	} < <(ui_log_lines $((UI_LINES - 8)))
+	if [ "$LOG_OFFSET" -gt 0 ]; then position="  ↓ $LOG_OFFSET newer lines"; fi
+	if [ "$ONLY_PROBLEMS" = 1 ]; then problems_key="[e] everything"; fi
+	ui_line "$DIM" "$position"
+	ui_line "" "  [↑↓] scroll  $problems_key  [l] back  [q] quit"
+}
+
+ui_left() {
+	LEFT_TEXT=""
+	if [ "$LEFT" -lt 0 ]; then return; fi
+	if [ "$LEFT" -lt 60 ]; then
+		LEFT_TEXT=" · under a minute left"
+	elif [ "$LEFT" -lt 3600 ]; then
+		LEFT_TEXT=" · ~$(((LEFT + 30) / 60)) min left"
+	else
+		LEFT_TEXT=" · ~$((LEFT / 3600)) h $((LEFT % 3600 / 60)) min left"
+	fi
+}
+
 ui_draw() {
-	local line stop_key="[s] stop after this video" pause_key="[p] pause"
+	local machine=$MACHINE stop_key="[s] stop after this video" pause_key="[p] pause"
 	ui_get activity ACTIVITY
 	ui_get chapter CHAPTER
 	ui_get count COUNT
@@ -747,24 +980,29 @@ ui_draw() {
 	ui_get percent PERCENT
 	ui_get idle_until IDLE_UNTIL
 	ui_get totals TOTALS
+	ui_get tally TALLY
+	ui_get load LOAD
+	ui_get left LEFT
+	if [ "$LOAD" != - ]; then machine="$MACHINE · $LOAD"; fi
 	FRAME=""
 	ui_line "" ""
 	ui_rainbow_line "$BOLD" "  ★ Udemy Studio · helping with compression ★"
-	ui_line "$DIM" "  $NAME → $SERVER_URL"
+	ui_line "$DIM" "  $NAME → ${SERVER_URL#*://}"
+	ui_line "$DIM" "  $machine"
 	ui_line "" ""
 	if [ "$SHOW_LOG" = 1 ]; then
-		while IFS= read -r line; do ui_line "$DIM" "  $line"; done < <(tail -n $((UI_LINES - 8)) "$UI_DIR/log" 2>/dev/null)
-		ui_line "" ""
-		ui_line "" "  [l] back  [q] quit"
+		ui_log_view
 	else
 		ui_status
 		ui_line "" ""
 		if [ "$ACTIVITY" != idle ] && [ "$COUNT" -gt 0 ]; then
-			ui_line "$BOLD$ACCENT" "  $CHAPTER  ($((CURRENT + 1))/$COUNT)"
+			ui_left
+			ui_line "$BOLD$ACCENT" "  $CHAPTER  ($((CURRENT + 1))/$COUNT)$LEFT_TEXT"
 			ui_videos
 			ui_line "" ""
 		fi
 		if [ "$TOTALS" = "$NO_TOTALS" ]; then ui_line "$DIM" "  $TOTALS"; else ui_rainbow_line "" "  ♥ $TOTALS"; fi
+		ui_line "$DIM" "${TALLY:+    $TALLY}"
 		ui_line "" ""
 		if [ "$PAUSED" = 1 ]; then pause_key="[p] resume"; fi
 		if stop_requested; then
@@ -789,10 +1027,17 @@ ui_toggle_pause() {
 		NOTICE="An encode in Docker cannot be paused."
 	elif [ "$PAUSED" = 1 ]; then
 		PAUSED=0 NOTICE=""
+		PAUSED_SECONDS=$((PAUSED_SECONDS + SECONDS - PAUSED_AT))
+		ui_put paused_seconds "$PAUSED_SECONDS"
+		rm -f "$UI_DIR/paused"
+		log "resumed after $(duration_text $((SECONDS - PAUSED_AT)))" >>"$LOG_FILE"
 		if [ "$pid" != - ]; then kill -CONT "$pid" 2>/dev/null; fi
 	elif [ "$pid" = - ]; then
 		NOTICE="Only an encode can be paused; wait until one runs."
 	elif kill -STOP "$pid" 2>/dev/null; then
+		PAUSED_AT=$SECONDS
+		: >"$UI_DIR/paused"
+		log "paused" >>"$LOG_FILE"
 		PAUSED=1 NOTICE="Paused. This machine keeps its videos; resume or quit when you are done."
 	fi
 }
@@ -831,36 +1076,88 @@ ui_quit() {
 	fi
 }
 
+ui_scroll() {
+	if [ "$SHOW_LOG" = 0 ]; then return; fi
+	LOG_OFFSET=$((LOG_OFFSET + $1))
+	if [ "$LOG_OFFSET" -lt 0 ]; then LOG_OFFSET=0; fi
+}
+
+ui_key() {
+	case $1 in
+	p | P) ui_toggle_pause ;;
+	s | S) ui_toggle_stop ;;
+	l | L) SHOW_LOG=$((1 - SHOW_LOG)) LOG_OFFSET=0 LOG_TOTAL=0 ;;
+	e | E) ONLY_PROBLEMS=$((1 - ONLY_PROBLEMS)) LOG_OFFSET=0 LOG_TOTAL=0 ;;
+	q | Q | $'\003') ui_quit ;;
+	esac
+}
+
+ui_keys() {
+	local keys=$1
+	while [ -n "$keys" ] && [ "$QUIT" = 0 ]; do
+		case $keys in
+		$'\033[A'* | $'\033OA'*) ui_scroll "$SCROLL_LINES" && keys=${keys:3} ;;
+		$'\033[B'* | $'\033OB'*) ui_scroll "-$SCROLL_LINES" && keys=${keys:3} ;;
+		$'\033[5~'*) ui_scroll $((UI_LINES - 8)) && keys=${keys:4} ;;
+		$'\033[6~'*) ui_scroll $((8 - UI_LINES)) && keys=${keys:4} ;;
+		$'\033'*) keys="" ;;
+		*) ui_key "${keys:0:1}" && keys=${keys:1} ;;
+		esac
+	done
+}
+
+ui_describe_machine() {
+	local cpu cores
+	if [ "$(uname -s)" = Darwin ]; then
+		cpu=$(sysctl -n machdep.cpu.brand_string) cores=$(sysctl -n hw.ncpu)
+	else
+		cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1) cores=$(nproc)
+	fi
+	MACHINE="${cpu:+$cpu · }$cores cores"
+}
+
+ui_leave() {
+	ui_close
+	end_session
+}
+
 ui_close() {
-	trap - INT TERM HUP EXIT WINCH
+	end_session_on_signal
+	trap - EXIT WINCH
 	if [ "$QUIT" = 0 ] && kill -0 "$WORKER_PID" 2>/dev/null; then ui_quit; fi
 	wait "$WORKER_PID"
 	WORKER_STATUS=$?
 	printf '%s' "$CURSOR_SHOW$SCREEN_LEAVE"
 	stty "$SAVED_TERMINAL" <&3 2>/dev/null
 	ui_get totals TOTALS
-	mv -f "$UI_DIR/log" "$WORK_DIR/last-run.log" 2>/dev/null
+	ui_get tally TALLY
+	if stop_requested; then QUIT=1; fi
 	rm -rf "$UI_DIR"
 }
 
 run_with_ui() {
-	local key
 	# Titles are cut by characters, which bash counts only in a UTF-8 locale.
-	case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in *[Uu][Tt][Ff]*8*) ;; *) LC_ALL=en_US.UTF-8 ;; esac
+	case "$(uname -s) ${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+	*[Uu][Tt][Ff]*8*) ;;
+	Darwin*) LC_ALL=en_US.UTF-8 ;;
+	*) LC_ALL=C.UTF-8 ;;
+	esac
 	BOLD=$'\033[1m' DIM=$'\033[2m' GOOD=$'\033[32m' WARN=$'\033[33m' BAD=$'\033[31m' ACCENT=$'\033[96m' SENDING_STYLE=$'\033[95m' PLAIN_STYLE=$'\033[0m'
 	if [ -n "${NO_COLOR:-}" ]; then GOOD="" WARN="" BAD="" ACCENT="" SENDING_STYLE=""; fi
 	ERASE_LINE=$'\033[K' ERASE_BELOW=$'\033[J' CURSOR_HOME=$'\033[H' CURSOR_SHOW=$'\033[?25h' SCREEN_LEAVE=$'\033[?1049l'
 	ACTIVITY="" CHAPTER="" COUNT=0 CURRENT=0 PERCENT=0 IDLE_UNTIL=0 NO_TOTALS="Nothing compressed yet in this run" TICK=0 PAINTED=""
 	TOTALS=$NO_TOTALS
 	RAINBOW=(196 202 208 214 220 226 190 154 118 82 46 48 50 51 45 39 33 63 99 135 171 201 200 199 198 197)
+	SCROLL_LINES=3 LOG_OFFSET=0 LOG_TOTAL=0 ONLY_PROBLEMS=0 LOAD=- LEFT=-1 LEFT_TEXT="" TALLY="" PAUSED_AT=0 PAUSED_SECONDS=0
 	PAUSED=0 SHOW_LOG=0 NOTICE="" QUIT=0 REPEATED=""
 	exec 3</dev/tty
 	SAVED_TERMINAL=$(stty -g <&3)
 	UI_DIR=$(mktemp -d "$WORK_DIR/ui.XXXXXX") || fail "cannot write to $WORK_DIR"
-	: >"$UI_DIR/log"
-	work </dev/null >>"$UI_DIR/log" 2>&1 3<&- &
+	ui_describe_machine
+	LOG_COPY=""
+	work </dev/null >>"$LOG_FILE" 2>&1 3<&- &
 	WORKER_PID=$!
-	trap ui_close EXIT
+	trap ui_leave EXIT
 	trap 'exit 130' INT TERM
 	# Bash 3.2 keeps text a closed terminal refused, and would add it to the output of every $(command).
 	trap 'exec >/dev/null 2>&1; exit 130' HUP
@@ -872,37 +1169,96 @@ run_with_ui() {
 	while kill -0 "$WORKER_PID" 2>/dev/null && [ "$QUIT" = 0 ]; do
 		ui_draw
 		# The terminal answers after 0.3 s without a key, which paces the colors.
-		key=$(dd bs=1 count=1 <&3 2>/dev/null)
+		ui_keys "$(dd bs=64 count=1 <&3 2>/dev/null)"
 		if [ "$PAUSED" = 0 ]; then TICK=$((TICK + 1)); fi
-		case $key in
-		p | P) ui_toggle_pause ;;
-		s | S) ui_toggle_stop ;;
-		l | L) SHOW_LOG=$((1 - SHOW_LOG)) ;;
-		q | Q | $'\003') ui_quit ;;
-		esac
 	done
 	ui_close
-	if [ "$QUIT" = 0 ] && [ "$WORKER_STATUS" != 0 ]; then tail -n 5 "$WORK_DIR/last-run.log"; fi
+	if [ "$WORKER_STATUS" = "$UPDATED_STATUS" ]; then
+		if [ "$QUIT" = 0 ]; then restart_updated; fi
+		WORKER_STATUS=0
+	fi
+	end_session
+	if [ "$QUIT" = 0 ] && [ "$WORKER_STATUS" != 0 ]; then tail -n 5 "$LOG_FILE"; fi
+	LOG_COPY=$LOG_FILE
 	log "$TOTALS"
-	log "The full log is in $WORK_DIR/last-run.log"
+	if [ -n "$TALLY" ]; then log "$TALLY"; fi
+	log "The full log is in $LOG_FILE"
 	exit "$WORKER_STATUS"
 }
 
+is_whole_script() {
+	[ "$(tail -n 1 "$1" 2>/dev/null)" = 'main "$@"' ] && grep -qxF "SERVER_URL='$SERVER_URL'" "$1" && "$BASH" -n "$1" 2>/dev/null
+}
+
+fetch_update() {
+	local script="$WORK_DIR/update-$$.sh" status version
+	status=$(api GET /api/compression/worker.sh "$script.part" --max-time 60 -H "If-None-Match: \"$SCRIPT_VERSION\"")
+	if [ "$status" = 200 ]; then
+		version=$(sed -n "s/^SCRIPT_VERSION='\([0-9a-f]*\)'\$/\1/p" "$script.part" 2>/dev/null)
+		if is_whole_script "$script.part"; then
+			if [ -n "$version" ] && [ "$version" != "$SCRIPT_VERSION" ] && mv -f "$script.part" "$script"; then return 0; fi
+		elif [ "$HAS_BROKEN_UPDATE" = 0 ]; then
+			HAS_BROKEN_UPDATE=1
+			log "! the newer script did not arrive whole; carrying on with this one"
+		fi
+	fi
+	rm -f "$script.part"
+	return 1
+}
+
+leave_for_update() {
+	end_session_on_signal
+	trap - EXIT
+	stop_background
+	if [ -n "$AWAKE_PID" ]; then kill "$AWAKE_PID" 2>/dev/null; fi
+	printf '%s\n' "$COMPRESSED $KEPT $FAILED $BYTES_BEFORE $BYTES_AFTER $WORKED_SECONDS $FINISHED_LENGTH" >"$WORK_DIR/update-$$.tallies"
+	rm -f "$WORK_DIR/claim.json"
+	log "switching to a newer script"
+}
+
+restore_tallies() {
+	local saved="" file="$WORK_DIR/update-$$.tallies"
+	if [ -z "$RESUMED_LOG" ] || [ ! -e "$file" ]; then return; fi
+	IFS= read -r saved <"$file"
+	rm -f "$file"
+	if ! printf '%s\n' "$saved" | grep -qE '^([0-9]+ ){6}[0-9.]+$'; then return; fi
+	IFS=' ' read -r COMPRESSED KEPT FAILED BYTES_BEFORE BYTES_AFTER WORKED_SECONDS FINISHED_LENGTH <<<"$saved"
+	if [ $((COMPRESSED + KEPT + FAILED)) -gt 0 ]; then show_totals; fi
+}
+
+restart_updated() {
+	local script file="$WORK_DIR/update-$$.sh"
+	end_session_on_signal
+	trap end_session EXIT
+	script=$(cat "$file")
+	rm -f "$file"
+	export UDEMY_STUDIO_WORKER_LOG=$LOG_FILE UDEMY_STUDIO_WORKER_SECONDS=$SECONDS
+	shopt -s execfail
+	if [ -n "$script" ]; then exec "$BASH" -c "$script" udemy-studio ${ARGUMENTS[@]+"${ARGUMENTS[@]}"}; fi
+	end_session
+	fail "could not start the newer script; run the command again"
+}
+
 main() {
+	ARGUMENTS=("$@")
+	RESUMED_LOG=${UDEMY_STUDIO_WORKER_LOG:-}
+	SECONDS=${UDEMY_STUDIO_WORKER_SECONDS:-0}
 	UI_DIR=""
 	WORK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/udemy-studio-worker"
 	TOKEN=${UDEMY_STUDIO_WORKER_TOKEN:-}
 	[ -n "$TOKEN" ] || fail "run this instead: curl -fsS $SERVER_URL/join | bash"
 	SESSION_OPEN=1
-	trap on_leave_early INT TERM
-	trap 'exec >/dev/null 2>&1; on_leave_early' HUP
+	end_session_on_signal
 	trap end_session EXIT
 	parse_arguments "$@"
 	mkdir -p "$WORK_DIR/unsent" || fail "cannot create $WORK_DIR"
 	remove_leftovers
 	open_session
+	open_log
 	choose_ffmpeg
-	if ui_wanted; then run_with_ui; else work; fi
+	if ui_wanted; then run_with_ui; fi
+	work
+	if [ $? = "$UPDATED_STATUS" ]; then restart_updated; fi
 }
 
 idle() {
@@ -917,22 +1273,34 @@ idle() {
 # work claims and encodes until there is nothing left or it is stopped.
 work() {
 	CLAIM_ID="" CLAIM_DIR="" ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" LOAD_PID="" COMPRESSED=0 BYTES_BEFORE=0 BYTES_AFTER=0
+	KEPT=0 FAILED=0 WORKED_SECONDS=0 FINISHED_LENGTH=0 AWAY_SINCE="" AWAKE_PID="" HAS_BROKEN_UPDATE=0
 	trap on_interrupt INT TERM
 	trap 'exec >/dev/null 2>&1; on_interrupt' HUP
 	trap on_exit EXIT
 	keep_awake
-	local response status body
+	restore_tallies
+	local response status body is_first=1
 	body="{${MAX_VIDEOS:+\"maxVideos\":$MAX_VIDEOS}}"
 	response="$WORK_DIR/claim.json"
 	log "helping $SERVER_URL as $NAME; Ctrl+C to stop"
 	while ! stop_requested; do
+		if [ "$is_first" = 0 ] && fetch_update; then
+			leave_for_update
+			return "$UPDATED_STATUS"
+		fi
+		is_first=0
+		if stop_requested; then break; fi
 		status=$(api POST /api/compression/claims "$response" -H 'Content-Type: application/json' -d "$body")
+		if [ -n "$AWAY_SINCE" ] && [ "$status" != 000 ]; then
+			log "! reached $SERVER_URL again after $(duration_text $(($(date +%s) - AWAY_SINCE)))"
+			AWAY_SINCE=""
+		fi
 		case $status in
 		200)
 			if read_claim "$response"; then
 				work_on_claim
 			else
-				log "could not read the server's claim; asking again in $IDLE_SECONDS s"
+				log "! could not read the server's claim; asking again in $IDLE_SECONDS s"
 				idle
 			fi
 			;;
@@ -951,15 +1319,17 @@ work() {
 		302 | 403) fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/claims through" ;;
 		404) fail "the server does not take help: $(problem_detail "$response")" ;;
 		000)
-			log "cannot reach $SERVER_URL; trying again in $IDLE_SECONDS s"
+			AWAY_SINCE=${AWAY_SINCE:-$(date +%s)}
+			log "! cannot reach $SERVER_URL for $(duration_text $(($(date +%s) - AWAY_SINCE))); trying again in $IDLE_SECONDS s"
 			idle
 			;;
 		*)
-			log "the server answered $status: $(problem_detail "$response"); trying again in $IDLE_SECONDS s"
+			log "! the server answered $status: $(problem_detail "$response"); trying again in $IDLE_SECONDS s"
 			idle
 			;;
 		esac
 	done
+	exit 0
 }
 
 main "$@"
