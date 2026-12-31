@@ -161,6 +161,14 @@ describe('Machines', () => {
     expect(screen.getByRole('button', { name: 'Add a machine' })).toBeInTheDocument()
   })
 
+  it('shows both videos a machine encodes at once', async () => {
+    const videos = MAC_MINI.videos.map((video) => ({ ...video, state: 'encoding' as const }))
+    renderMachines([{ ...MAC_MINI, videos }])
+    await openMachine(/mac-mini/)
+    expect(screen.getAllByRole('progressbar')).toHaveLength(2)
+    expect(screen.getByText('Outer join')).toBeInTheDocument()
+  })
+
   it('adds a machine and shows its command right away', async () => {
     const changes = renderMachines([MAC_MINI])
     fireEvent.click(await screen.findByRole('button', { name: 'Add a machine' }))
