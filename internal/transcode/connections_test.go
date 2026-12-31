@@ -4,7 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strings"
+	"strconv"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -12,60 +12,51 @@ import (
 	"github.com/vukiman1/udemy-studio/internal/library"
 )
 
-var laptopHost = MachineHost{Name: "Ans-Laptop", OS: "darwin", Cores: 10}
+const laptopAddress = "192.0.2.1"
+
+var laptopHost = MachineHost{Name: "Ans-Laptop", OS: "macOS 27.3", CPU: "Apple M1 Pro", Cores: 10, MemoryBytes: 16 << 30}
 
 func connect(t *testing.T, service *Service, name string) (Machine, string) {
 	t.Helper()
-	if _, err := service.AddMachine(t.Context(), name); err != nil && !errors.Is(err, ErrMachineExists) {
-		t.Fatalf("AddMachine(%q): %v", name, err)
-	}
-	machine, _, err := service.deps.Machines.FindByName(t.Context(), strings.TrimSpace(name))
-	if err != nil {
-		t.Fatalf("FindByName(%q): %v", name, err)
-	}
-	token := requestConnection(t, service, machine.ID)
-	if err := service.ApproveRequest(t.Context(), waitingMachine(t, service, machine.ID).Request.ID); err != nil {
+	token := requestConnection(t, service)
+	if err := service.ApproveRequest(t.Context(), onlyRequest(t, service).ID, name); err != nil {
 		t.Fatalf("ApproveRequest: %v", err)
+	}
+	machine, err := service.Authenticate(t.Context(), token)
+	if err != nil {
+		t.Fatalf("Authenticate: %v", err)
 	}
 	return machine, token
 }
 
-func requestConnection(t *testing.T, service *Service, machineID string) string {
+func requestConnection(t *testing.T, service *Service) string {
 	t.Helper()
-	command, err := service.NewCommand(t.Context(), machineID)
-	if err != nil {
-		t.Fatalf("NewCommand: %v", err)
-	}
-	_, token, err := service.RequestConnection(t.Context(), command, laptopHost)
+	token, err := service.RequestConnection(t.Context(), laptopHost, HostUse{}, laptopAddress)
 	if err != nil {
 		t.Fatalf("RequestConnection: %v", err)
 	}
 	return token
 }
 
-func waitingMachine(t *testing.T, service *Service, machineID string) MachineStatus {
+func waitingRequests(t *testing.T, service *Service) []ConnectionRequest {
 	t.Helper()
-	status := machineStatus(t, service, machineID)
-	if status.Request == nil {
-		t.Fatalf("machine = %+v; want it waiting to be let in", status)
-	}
-	return status
-}
-
-func machineStatus(t *testing.T, service *Service, machineID string) MachineStatus {
-	t.Helper()
-	machines, err := service.Machines(t.Context())
+	requests, err := service.Requests(t.Context())
 	if err != nil {
-		t.Fatalf("Machines: %v", err)
+		t.Fatalf("Requests: %v", err)
 	}
-	index := slices.IndexFunc(machines, func(status MachineStatus) bool { return status.ID == machineID })
-	if index < 0 {
-		t.Fatalf("machine %s is not listed", machineID)
-	}
-	return machines[index]
+	return requests
 }
 
-func newClockedService(t *testing.T) (*Service, Machine, *time.Time) {
+func onlyRequest(t *testing.T, service *Service) ConnectionRequest {
+	t.Helper()
+	requests := waitingRequests(t, service)
+	if len(requests) != 1 {
+		t.Fatalf("requests = %+v; want one", requests)
+	}
+	return requests[0]
+}
+
+func newClockedService(t *testing.T) (*Service, *time.Time) {
 	t.Helper()
 	now := time.Now()
 	leases := newFakeLeases()
@@ -73,20 +64,15 @@ func newClockedService(t *testing.T) (*Service, Machine, *time.Time) {
 	if err != nil {
 		t.Fatalf("NewCatalog: %v", err)
 	}
-	service := NewService(Deps{
+	return NewService(Deps{
 		Catalog: catalog, Machines: newFakeMachines(), Leases: leases, History: leases, Events: &fakeEvents{},
 		Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return now },
-	})
-	machine, err := service.AddMachine(t.Context(), helper)
-	if err != nil {
-		t.Fatalf("AddMachine: %v", err)
-	}
-	return service, machine, &now
+	}), &now
 }
 
 func wantState(t *testing.T, service *Service, token string, want ConnectionState) {
 	t.Helper()
-	if state, err := service.ConnectionState(t.Context(), token); err != nil || state != want {
+	if state, _, err := service.ConnectionState(t.Context(), token); err != nil || state != want {
 		t.Errorf("ConnectionState = %q, %v; want %q", state, err, want)
 	}
 }
@@ -99,97 +85,170 @@ func wantLockedOut(t *testing.T, service *Service, token string) {
 }
 
 func TestAMachineIsLetInOnlyOnceApproved(t *testing.T) {
-	service, machine, _ := newClockedService(t)
-	command, err := service.NewCommand(t.Context(), machine.ID)
-	if err != nil {
-		t.Fatalf("NewCommand: %v", err)
-	}
-	if status := machineStatus(t, service, machine.ID); status.Command != CommandUnused {
-		t.Errorf("machine = %+v; want its command unused", status)
-	}
-	_, token, err := service.RequestConnection(t.Context(), command, laptopHost)
-	if err != nil {
-		t.Fatalf("RequestConnection: %v", err)
-	}
-	if _, _, err := service.RequestConnection(t.Context(), command, laptopHost); !errors.Is(err, ErrBadToken) {
-		t.Errorf("the same command run again = %v; want ErrBadToken", err)
-	}
+	service, _ := newClockedService(t)
+	token := requestConnection(t, service)
 	wantState(t, service, token, ConnectionWaiting)
 	wantLockedOut(t, service, token)
-	wantLockedOut(t, service, command)
-	status := waitingMachine(t, service, machine.ID)
-	if status.Request.Host != laptopHost || status.IsOnline || status.Command != "" {
-		t.Errorf("waiting machine = %+v; want the computer that asks, not online", status)
+	request := onlyRequest(t, service)
+	if request.Host != laptopHost || request.KnownAs != "" {
+		t.Errorf("request = %+v; want the computer that asks, not known yet", request)
 	}
 
-	if err := service.ApproveRequest(t.Context(), status.Request.ID); err != nil {
+	if err := service.ApproveRequest(t.Context(), request.ID, " Office PC "); err != nil {
 		t.Fatalf("ApproveRequest: %v", err)
 	}
-	wantState(t, service, token, ConnectionApproved)
-	if found, err := service.Authenticate(t.Context(), token); err != nil || found.ID != machine.ID {
-		t.Errorf("Authenticate = %+v, %v; want the machine", found, err)
+	if state, name, err := service.ConnectionState(t.Context(), token); err != nil || state != ConnectionApproved || name != "Office PC" {
+		t.Errorf("ConnectionState = %q, %q, %v; want it approved as Office PC", state, name, err)
 	}
-	wantLockedOut(t, service, command)
-	if err := service.ApproveRequest(t.Context(), status.Request.ID); !errors.Is(err, ErrRequestGone) {
+	if err := service.ApproveRequest(t.Context(), request.ID, "Office PC"); !errors.Is(err, ErrRequestGone) {
 		t.Errorf("approving it again = %v; want ErrRequestGone", err)
 	}
-	if status := machineStatus(t, service, machine.ID); !status.IsOnline || status.Request != nil {
-		t.Errorf("approved machine = %+v; want it online", status)
+	if status := onlyMachine(t, service); !status.IsOnline || status.Host != laptopHost {
+		t.Errorf("approved machine = %+v; want it online with what it runs on", status)
+	}
+	if requests := waitingRequests(t, service); len(requests) != 0 {
+		t.Errorf("requests = %+v; want none left", requests)
 	}
 }
 
+func TestAComputerUsedBeforeIsOfferedItsNameAndKeepsItsPlace(t *testing.T) {
+	service, now := newClockedService(t)
+	connect(t, service, "Old name")
+	*now = now.Add(time.Minute)
+	first, former := connect(t, service, "Office PC")
+	token := requestConnection(t, service)
+	request := onlyRequest(t, service)
+	if request.KnownAs != "Office PC" {
+		t.Errorf("known as %q; want the name it last ran under", request.KnownAs)
+	}
+	lookalike := laptopHost
+	lookalike.CPU = "Intel(R) Core(TM) i7-12700H"
+	if _, err := service.RequestConnection(t.Context(), lookalike, HostUse{}, laptopAddress); err != nil {
+		t.Fatalf("RequestConnection: %v", err)
+	}
+	for _, waiting := range waitingRequests(t, service) {
+		if waiting.Host == lookalike && waiting.KnownAs != "" {
+			t.Errorf("another computer of the same name is known as %q; want it unknown", waiting.KnownAs)
+		}
+	}
+	if err := service.ApproveRequest(t.Context(), request.ID, "OFFICE pc"); err != nil {
+		t.Fatalf("ApproveRequest: %v", err)
+	}
+	if again, err := service.Authenticate(t.Context(), token); err != nil || again.ID != first.ID || again.Name != first.Name {
+		t.Errorf("machine = %+v, %v; want %+v used again", again, err, first)
+	}
+	wantLockedOut(t, service, former)
+}
+
 func TestARejectedMachineHearsItAndStaysOut(t *testing.T) {
-	service, machine, _ := newClockedService(t)
-	token := requestConnection(t, service, machine.ID)
-	if err := service.RejectRequest(t.Context(), waitingMachine(t, service, machine.ID).Request.ID); err != nil {
+	service, now := newClockedService(t)
+	connect(t, service, helper)
+	*now = now.Add(time.Second)
+	token := requestConnection(t, service)
+	if err := service.RejectRequest(t.Context(), onlyRequest(t, service).ID); err != nil {
 		t.Fatalf("RejectRequest: %v", err)
 	}
 	wantState(t, service, token, ConnectionRejected)
 	wantLockedOut(t, service, token)
-	if status := machineStatus(t, service, machine.ID); status.Request != nil {
-		t.Errorf("machine = %+v; want nothing left to answer", status)
+	if requests := waitingRequests(t, service); len(requests) != 0 {
+		t.Errorf("requests = %+v; want nothing left to answer", requests)
 	}
-	if kinds, _ := machineEvents(t, service); !slices.Equal(kinds, []MachineEventKind{MachineRejected}) {
+	if kinds, _ := machineEvents(t, service); !slices.Equal(kinds, []MachineEventKind{MachineRejected, MachineConnected}) {
 		t.Errorf("history = %v; want the rejection", kinds)
 	}
 }
 
-func TestCommandsRequestsAndSessionsRunOut(t *testing.T) {
-	service, machine, now := newClockedService(t)
-	command, err := service.NewCommand(t.Context(), machine.ID)
-	if err != nil {
-		t.Fatalf("NewCommand: %v", err)
-	}
-	*now = now.Add(CommandLifetime)
-	if _, _, err := service.RequestConnection(t.Context(), command, laptopHost); !errors.Is(err, ErrBadToken) {
-		t.Errorf("an old command = %v; want ErrBadToken", err)
-	}
-	if status := machineStatus(t, service, machine.ID); status.Command != CommandExpired {
-		t.Errorf("machine = %+v; want its command expired", status)
-	}
-
-	token := requestConnection(t, service, machine.ID)
-	request := waitingMachine(t, service, machine.ID).Request
-	for range 3 {
-		*now = now.Add(requestLifetime - time.Second)
-		wantState(t, service, token, ConnectionWaiting)
-	}
-	*now = now.Add(requestLifetime)
-	if err := service.ApproveRequest(t.Context(), request.ID); !errors.Is(err, ErrRequestGone) {
+func TestRequestsAndSessionsRunOut(t *testing.T) {
+	service, now := newClockedService(t)
+	silent := requestConnection(t, service)
+	request := onlyRequest(t, service)
+	*now = now.Add(requestSilence)
+	if err := service.ApproveRequest(t.Context(), request.ID, helper); !errors.Is(err, ErrRequestGone) {
 		t.Errorf("approving a computer that gave up = %v; want ErrRequestGone", err)
 	}
-	wantLockedOut(t, service, token)
+	wantLockedOut(t, service, silent)
 
-	_, token = connect(t, service, helper)
+	patient := requestConnection(t, service)
+	asked := *now
+	for now.Sub(asked) < requestLifetime-requestSilence {
+		*now = now.Add(requestSilence - time.Second)
+		wantState(t, service, patient, ConnectionWaiting)
+	}
+	*now = asked.Add(requestLifetime)
+	if _, _, err := service.ConnectionState(t.Context(), patient); !errors.Is(err, ErrBadToken) {
+		t.Errorf("a request nobody answered = %v; want ErrBadToken", err)
+	}
+
+	_, token := connect(t, service, helper)
 	*now = now.Add(sessionLifetime - time.Second)
 	wantState(t, service, token, ConnectionApproved)
 	*now = now.Add(time.Second)
 	wantLockedOut(t, service, token)
 }
 
+func TestOnlyAFewMachinesMayWaitAndOneAddressMayNotKeepAsking(t *testing.T) {
+	service, now := newClockedService(t)
+	ask := func(address string) error {
+		_, err := service.RequestConnection(t.Context(), laptopHost, HostUse{}, address)
+		return err
+	}
+	for range maxWaitingRequests {
+		if err := ask(laptopAddress); err != nil {
+			t.Fatalf("RequestConnection: %v", err)
+		}
+	}
+	if err := ask("192.0.2.2"); !errors.Is(err, ErrTooManyRequests) {
+		t.Errorf("one more waiting = %v; want ErrTooManyRequests", err)
+	}
+	for range maxRequestsPerAddress - maxWaitingRequests {
+		*now = now.Add(requestSilence)
+		if err := ask(laptopAddress); err != nil {
+			t.Fatalf("RequestConnection: %v", err)
+		}
+	}
+	*now = now.Add(requestSilence)
+	if err := ask(laptopAddress); !errors.Is(err, ErrTooManyRequests) {
+		t.Errorf("an address that keeps asking = %v; want ErrTooManyRequests", err)
+	}
+	if err := ask("192.0.2.2"); err != nil {
+		t.Errorf("another address = %v; want it to wait", err)
+	}
+	*now = now.Add(requestLifetime)
+	if err := ask(laptopAddress); err != nil {
+		t.Errorf("the same address later = %v; want it to wait", err)
+	}
+}
+
+func TestManyAddressesTogetherAreLimitedToo(t *testing.T) {
+	service, _ := newClockedService(t)
+	for asked := range maxRecentRequests + 1 {
+		token, err := service.RequestConnection(t.Context(), laptopHost, HostUse{}, strconv.Itoa(asked))
+		if isOver := asked == maxRecentRequests; isOver != errors.Is(err, ErrTooManyRequests) {
+			t.Fatalf("request %d = %v", asked+1, err)
+		}
+		if err := service.EndSession(t.Context(), token); err != nil {
+			t.Fatalf("EndSession: %v", err)
+		}
+	}
+}
+
+func TestTurningRequestsOffDropsThoseWaitingAndKeepsSessions(t *testing.T) {
+	service, _ := newClockedService(t)
+	_, session := connect(t, service, helper)
+	waiting := requestConnection(t, service)
+	if err := service.SetAcceptsRequests(t.Context(), false); err != nil {
+		t.Fatalf("SetAcceptsRequests: %v", err)
+	}
+	if _, err := service.RequestConnection(t.Context(), laptopHost, HostUse{}, laptopAddress); !errors.Is(err, ErrRequestsOff) {
+		t.Errorf("RequestConnection = %v; want ErrRequestsOff", err)
+	}
+	wantLockedOut(t, service, waiting)
+	wantState(t, service, session, ConnectionApproved)
+}
+
 func TestQuittingEndsTheSessionAndGivesItsVideosBack(t *testing.T) {
 	service, _, _, leases := startHelped(t)
-	machine, token := connect(t, service, helper)
+	_, token := connect(t, service, helper)
 	claimed := claim(t, service, 0)
 	if err := service.EndSession(t.Context(), token); err != nil {
 		t.Fatalf("EndSession: %v", err)
@@ -198,7 +257,7 @@ func TestQuittingEndsTheSessionAndGivesItsVideosBack(t *testing.T) {
 	if held, _ := leases.snapshot(); held[deep].ClaimID == claimed.ID {
 		t.Errorf("%s is still leased to the machine that quit", deep)
 	}
-	if status := machineStatus(t, service, machine.ID); status.IsOnline || len(status.Videos) != 0 {
+	if status := onlyMachine(t, service); status.IsOnline || len(status.Videos) != 0 {
 		t.Errorf("machine after quitting = %+v; want it offline at once", status)
 	}
 	connect(t, service, helper)
@@ -209,46 +268,33 @@ func TestQuittingEndsTheSessionAndGivesItsVideosBack(t *testing.T) {
 }
 
 func TestQuittingWhileWaitingWithdrawsTheRequest(t *testing.T) {
-	service, machine, _ := newClockedService(t)
-	token := requestConnection(t, service, machine.ID)
+	service, _ := newClockedService(t)
+	token := requestConnection(t, service)
 	if err := service.EndSession(t.Context(), token); err != nil {
 		t.Fatalf("EndSession: %v", err)
 	}
-	if status := machineStatus(t, service, machine.ID); status.Request != nil {
-		t.Errorf("machine = %+v; want no request left", status)
+	if requests := waitingRequests(t, service); len(requests) != 0 {
+		t.Errorf("requests = %+v; want none left", requests)
 	}
 }
 
 func TestANewRunReplacesTheFormerOnlyOnceApproved(t *testing.T) {
 	service, _, _, _ := startHelped(t)
-	machine, former := connect(t, service, helper)
+	_, former := connect(t, service, helper)
 	claimed := claim(t, service, 0)
-	next := requestConnection(t, service, machine.ID)
-	if err := service.Heartbeat(t.Context(), claimed.ID, nil); err != nil {
+	next := requestConnection(t, service)
+	if err := service.Heartbeat(t.Context(), claimed.ID, nil, nil); err != nil {
 		t.Errorf("Heartbeat while the next run waits = %v; want the former to keep its videos", err)
 	}
 	if _, err := service.Authenticate(t.Context(), former); err != nil {
 		t.Errorf("Authenticate of the former run = %v", err)
 	}
-	if err := service.ApproveRequest(t.Context(), waitingMachine(t, service, machine.ID).Request.ID); err != nil {
+	if err := service.ApproveRequest(t.Context(), onlyRequest(t, service).ID, helper); err != nil {
 		t.Fatalf("ApproveRequest: %v", err)
 	}
 	wantLockedOut(t, service, former)
 	wantState(t, service, next, ConnectionApproved)
-	if err := service.Heartbeat(t.Context(), claimed.ID, nil); !errors.Is(err, ErrClaimGone) {
+	if err := service.Heartbeat(t.Context(), claimed.ID, nil, nil); !errors.Is(err, ErrClaimGone) {
 		t.Errorf("Heartbeat of the former run = %v; want ErrClaimGone", err)
 	}
-}
-
-func TestARemovedMachineCannotBeLetIn(t *testing.T) {
-	service, machine, _ := newClockedService(t)
-	token := requestConnection(t, service, machine.ID)
-	request := waitingMachine(t, service, machine.ID).Request
-	if err := service.RemoveMachine(t.Context(), machine.ID); err != nil {
-		t.Fatalf("RemoveMachine: %v", err)
-	}
-	if err := service.ApproveRequest(t.Context(), request.ID); !errors.Is(err, ErrRequestGone) {
-		t.Errorf("ApproveRequest = %v; want ErrRequestGone", err)
-	}
-	wantLockedOut(t, service, token)
 }

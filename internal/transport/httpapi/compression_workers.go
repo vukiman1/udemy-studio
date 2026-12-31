@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,12 +21,17 @@ const (
 	maxSessionBodyBytes = 4 << 10
 	compressionSource   = "GET " + workerRoutesPrefix + "/{claimId}/videos/{videoId}/source"
 	bearerPrefix        = "Bearer "
+	clientAddressHeader = "Cf-Connecting-Ip"
+	homeNetworkBits     = 64
 	workersOffDetail    = "compression is not available on this server"
 )
+
+var workerPaths = []string{sessionPath, joinPath, newMachinePath, workerScriptPath, windowsWorkerScriptPath}
 
 type (
 	machineKey struct{}
 	tokenKey   struct{}
+	addressKey struct{}
 )
 
 // requireMachineToken lets a machine reach the routes for helping machines only with a valid token, and passes on which
@@ -46,7 +53,8 @@ func requireMachineToken(compression *transcode.Service, logger *slog.Logger, ne
 		}
 		if isSession {
 			request.Body = http.MaxBytesReader(writer, request.Body, maxSessionBodyBytes)
-			next.ServeHTTP(writer, request.WithContext(context.WithValue(request.Context(), tokenKey{}, token)))
+			ctx := context.WithValue(request.Context(), tokenKey{}, token)
+			next.ServeHTTP(writer, request.WithContext(context.WithValue(ctx, addressKey{}, clientAddress(request))))
 			return
 		}
 		machine, err := compression.Authenticate(request.Context(), token)
@@ -62,8 +70,25 @@ func requireMachineToken(compression *transcode.Service, logger *slog.Logger, ne
 	})
 }
 
+func clientAddress(request *http.Request) string {
+	address, err := netip.ParseAddr(request.Header.Get(clientAddressHeader))
+	if err != nil {
+		peer, _ := netip.ParseAddrPort(request.RemoteAddr)
+		address = peer.Addr()
+	}
+	address = address.Unmap().WithZone("")
+	if !address.Is6() {
+		return address.String()
+	}
+	network, err := address.Prefix(homeNetworkBits)
+	if err != nil {
+		return address.String()
+	}
+	return network.String()
+}
+
 func isWorkerRoute(path string) bool {
-	return strings.HasPrefix(path, workerRoutesPrefix) || path == sessionPath || path == workerScriptPath || path == windowsWorkerScriptPath
+	return strings.HasPrefix(path, workerRoutesPrefix) || slices.Contains(workerPaths, path)
 }
 
 // serveCompressionSource sends a helping machine the original of a video its claim holds, with Range support.
@@ -89,28 +114,38 @@ func (server apiServer) RequestCompressionSession(ctx context.Context, request g
 		return gen.RequestCompressionSession404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
 	}
 	host := transcode.MachineHost{Name: request.Body.Name, OS: request.Body.Os, Cores: request.Body.Cores}
-	machine, token, err := server.deps.Compression.RequestConnection(ctx, presentedToken(ctx), host)
-	if errors.Is(err, transcode.ErrBadToken) {
-		return gen.RequestCompressionSession401ApplicationProblemPlusJSONResponse{UnauthorizedApplicationProblemPlusJSONResponse: unauthorized(err)}, nil
+	if request.Body.Cpu != nil {
+		host.CPU = *request.Body.Cpu
 	}
-	if err != nil {
+	if request.Body.MemoryBytes != nil {
+		host.MemoryBytes = *request.Body.MemoryBytes
+	}
+	use := transcode.HostUse{CPUPercent: request.Body.CpuPercent, FreeMemoryBytes: request.Body.FreeMemoryBytes}
+	address, _ := ctx.Value(addressKey{}).(string)
+	token, err := server.deps.Compression.RequestConnection(ctx, host, use, address)
+	switch {
+	case errors.Is(err, transcode.ErrRequestsOff):
+		return gen.RequestCompressionSession403ApplicationProblemPlusJSONResponse{ForbiddenApplicationProblemPlusJSONResponse: forbidden(err)}, nil
+	case errors.Is(err, transcode.ErrTooManyRequests):
+		return gen.RequestCompressionSession429ApplicationProblemPlusJSONResponse{TooManyRequestsApplicationProblemPlusJSONResponse: tooManyRequests(err)}, nil
+	case err != nil:
 		return nil, err
 	}
-	return gen.RequestCompressionSession201JSONResponse{Token: token, MachineName: machine.Name}, nil
+	return gen.RequestCompressionSession201JSONResponse{Token: token}, nil
 }
 
 func (server apiServer) GetCompressionSession(ctx context.Context, _ gen.GetCompressionSessionRequestObject) (gen.GetCompressionSessionResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.GetCompressionSession404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(workersOffDetail)}, nil
 	}
-	state, err := server.deps.Compression.ConnectionState(ctx, presentedToken(ctx))
+	state, name, err := server.deps.Compression.ConnectionState(ctx, presentedToken(ctx))
 	if errors.Is(err, transcode.ErrBadToken) {
 		return gen.GetCompressionSession401ApplicationProblemPlusJSONResponse{UnauthorizedApplicationProblemPlusJSONResponse: unauthorized(err)}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetCompressionSession200JSONResponse{State: gen.CompressionSessionStateState(state)}, nil
+	return gen.GetCompressionSession200JSONResponse{State: gen.CompressionSessionStateState(state), MachineName: optional(name)}, nil
 }
 
 func (server apiServer) EndCompressionSession(ctx context.Context, _ gen.EndCompressionSessionRequestObject) (gen.EndCompressionSessionResponseObject, error) {
@@ -170,7 +205,7 @@ func (server apiServer) HeartbeatCompressionClaim(ctx context.Context, request g
 			progress[position].Encoded = time.Duration(*video.EncodedSeconds * float64(time.Second))
 		}
 	}
-	err := server.deps.Compression.Heartbeat(ctx, request.ClaimId, progress)
+	err := server.deps.Compression.Heartbeat(ctx, request.ClaimId, progress, reportedLoad(request.Body.Load))
 	if errors.Is(err, transcode.ErrClaimGone) {
 		return gen.HeartbeatCompressionClaim409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
 	}
@@ -178,6 +213,17 @@ func (server apiServer) HeartbeatCompressionClaim(ctx context.Context, request g
 		return nil, err
 	}
 	return gen.HeartbeatCompressionClaim204Response{}, nil
+}
+
+func reportedLoad(load *gen.CompressionMachineLoad) *transcode.MachineLoad {
+	if load == nil {
+		return nil
+	}
+	reported := &transcode.MachineLoad{CPUPercent: load.CpuPercent, EncodePercent: load.EncodePercent, Celsius: load.Celsius}
+	if load.ThermalState != nil {
+		reported.Thermal = transcode.ThermalState(*load.ThermalState)
+	}
+	return reported
 }
 
 var errBadUploadRange = errors.New("X-Upload-Offset must be inside the X-Upload-Length")

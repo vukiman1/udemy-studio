@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, Clock, Plug } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
+import { ChevronLeft } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import {
   removeMachine,
@@ -7,26 +7,23 @@ import {
   useCompressionMachines,
   useStagedCompressions,
 } from '../../api/compression-queries'
-import { QUERY_KEYS } from '../../api/queries'
 import type { CompressionMachine, CompressionMachineVideo } from '../../api/types'
 import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { DialogBody, DialogHeader } from '../../app/Dialog'
 import { DISPLAY_LOCALE } from '../../app/display-locale'
 import { ProgressBar, completionPercent } from '../../app/ProgressBar'
-import { Button, ButtonVariant } from '../../ui/Button'
 import { IconButton } from '../../ui/IconButton'
 import { StatusBadge, StatusTone } from '../../ui/StatusBadge'
 import { ConfirmBox } from '../../ui/ConfirmBox'
-import { ConnectionRequest } from './ConnectionRequest'
+import { Switch } from '../../ui/Switch'
 import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
 import { MachineHistory } from './MachineHistory'
 import { MachineMenu } from './MachineMenu'
+import { describeHost, describeLoad } from './describe-host'
 import { activeVideos } from './machine-progress'
-import type { OpenMachine } from './Machines'
-import { RunCommand } from './RunCommand'
 import { StagedVideos } from './StagedVideos'
-import { useMachineCommand } from './use-machine-command'
+import { useRefreshMachines } from './use-refresh-machines'
 
 const SEEN_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
   dateStyle: 'medium',
@@ -34,19 +31,18 @@ const SEEN_FORMAT = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
 })
 
 interface MachineDetailProps {
-  readonly open: OpenMachine
+  readonly name: string
   readonly onBack: () => void
   readonly onClose: () => void
 }
 
-export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): ReactElement {
+export function MachineDetail({ name, onBack, onClose }: MachineDetailProps): ReactElement {
   const machines = useCompressionMachines()
   const staged = useStagedCompressions()
   const [isMenuUseful, setIsMenuUseful] = useState(true)
   const [isRemoving, setIsRemoving] = useState(false)
-  const machine = machines.data?.machines.find(({ name }) => name === open.name)
-  const waiting = (staged.data ?? []).filter(({ machineName }) => machineName === open.name)
-  const command = useMachineCommand(machine, open.command)
+  const machine = machines.data?.machines.find((listed) => listed.name === name)
+  const waiting = (staged.data ?? []).filter(({ machineName }) => machineName === name)
   const remove = useMutation({
     mutationFn: removeMachine,
     onMutate: () => {
@@ -61,7 +57,7 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
   return (
     <>
       <DialogHeader
-        title={open.name}
+        title={name}
         detail={
           machine === undefined ? (
             machines.isSuccess && <StatusBadge tone={StatusTone.Neutral}>Removed</StatusBadge>
@@ -74,7 +70,6 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
           machine !== undefined &&
           isMenuUseful && (
             <MachineMenu
-              onNewCommand={command.make}
               onRemove={() => {
                 setIsRemoving(true)
               }}
@@ -99,11 +94,9 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
             }}
           />
         )}
-        {command.error !== null && <ErrorText message={command.error.message} />}
         {remove.isError && <ErrorText message={remove.error.message} />}
-        {machine !== undefined && <Connect machine={machine} command={command} />}
         {machine !== undefined && <MachineWork machine={machine} />}
-        <MachineHistory machine={open.name} />
+        <MachineHistory machine={name} />
         {staged.isError && <ErrorText message={staged.error.message} />}
         <StagedVideos videos={waiting} />
       </DialogBody>
@@ -113,55 +106,6 @@ export function MachineDetail({ open, onBack, onClose }: MachineDetailProps): Re
         </div>
       )}
     </>
-  )
-}
-
-function useRefreshMachines(): () => Promise<void> {
-  const queryClient = useQueryClient()
-  return () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines })
-}
-
-interface ConnectProps {
-  readonly machine: CompressionMachine
-  readonly command: ReturnType<typeof useMachineCommand>
-}
-
-function Connect({ machine, command }: ConnectProps): ReactElement | null {
-  if (machine.request !== undefined)
-    return <ConnectionRequest title="Allow this machine?" request={machine.request} />
-  if (command.usable !== undefined)
-    return <RunCommand key={command.usable.token} {...command.usable} />
-  if (command.hasExpired)
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-page py-3 pr-3 pl-4">
-        <span className="flex items-center gap-2 text-danger">
-          <Clock className="size-[17px]" aria-hidden="true" />
-          Command expired
-        </span>
-        <ConnectButton label="New command" command={command} />
-      </div>
-    )
-  if (machine.isOnline) return null
-  return <ConnectButton label="Connect" command={command} />
-}
-
-interface ConnectButtonProps {
-  readonly label: string
-  readonly command: ConnectProps['command']
-}
-
-function ConnectButton({ label, command }: ConnectButtonProps): ReactElement {
-  return (
-    <Button
-      className="justify-self-start"
-      variant={ButtonVariant.Primary}
-      icon={Plug}
-      isLoading={command.isPending}
-      disabled={command.isPending}
-      onClick={command.make}
-    >
-      {label}
-    </Button>
   )
 }
 
@@ -178,6 +122,7 @@ function Connection({ machine }: MachineProps): ReactElement {
           Last seen {SEEN_FORMAT.format(new Date(machine.lastSeenAt))}
         </span>
       )}
+      {machine.host !== undefined && <span className="text-xs">{describeHost(machine.host)}</span>}
     </span>
   )
 }
@@ -187,13 +132,18 @@ function MachineWork({ machine }: MachineProps): ReactElement | null {
   if (videos.length === 0)
     return machine.isOnline ? <p className="text-muted">Waiting for videos</p> : null
   return (
-    <ul className="grid gap-2.5">
-      {videos.map((video) => (
-        <li key={`${video.courseId}/${video.chapter}/${video.lectureTitle}`}>
-          <VideoWork video={video} />
-        </li>
-      ))}
-    </ul>
+    <div className="grid gap-2.5">
+      <ul className="grid gap-2.5">
+        {videos.map((video) => (
+          <li key={`${video.courseId}/${video.chapter}/${video.lectureTitle}`}>
+            <VideoWork video={video} />
+          </li>
+        ))}
+      </ul>
+      {machine.load !== undefined && (
+        <p className="text-[13px] text-muted tabular-nums">{describeLoad(machine.load)}</p>
+      )}
+    </div>
   )
 }
 
@@ -227,28 +177,14 @@ function MergeAutomatically({ machine }: MachineProps): ReactElement {
     mutationFn: (isAutomatic: boolean) => setMergesAutomatically(machine.id, isAutomatic),
     onSuccess: useRefreshMachines(),
   })
-  const isOn = change.isPending ? change.variables : machine.mergesAutomatically
   return (
     <div className="grid gap-1">
-      <label className="flex cursor-pointer items-center justify-between gap-4 py-1 font-semibold">
-        Merge automatically
-        <input
-          type="checkbox"
-          role="switch"
-          className="peer sr-only"
-          checked={isOn}
-          disabled={change.isPending}
-          onChange={(event) => {
-            change.mutate(event.target.checked)
-          }}
-        />
-        <span
-          className={`flex h-7 w-12 shrink-0 items-center rounded-full p-[3px] transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent ${isOn ? 'justify-end bg-accent' : 'justify-start bg-track'}`}
-          aria-hidden="true"
-        >
-          <span className="size-[22px] rounded-full bg-white shadow-sm" />
-        </span>
-      </label>
+      <Switch
+        label="Merge automatically"
+        isOn={change.isPending ? change.variables : machine.mergesAutomatically}
+        isDisabled={change.isPending}
+        onChange={change.mutate}
+      />
       {change.isError && <ErrorText message={change.error.message} />}
     </div>
   )

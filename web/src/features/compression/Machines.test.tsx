@@ -9,7 +9,8 @@ import type {
 } from '../../api/types'
 import { useState, type ReactElement } from 'react'
 import { MachineDetail } from './MachineDetail'
-import { Machines, type OpenMachine } from './Machines'
+import { ConnectMachine } from './ConnectMachine'
+import { Machines } from './Machines'
 
 const MAC_MINI: CompressionMachine = {
   id: 'mini',
@@ -44,7 +45,14 @@ const OFFLINE: CompressionMachine = { ...MAC_MINI, isOnline: false, videos: [] }
 
 const REQUEST: CompressionConnectionRequest = {
   id: 'request-1',
-  host: { name: 'Ans-Mac-mini', os: 'darwin', cores: 10 },
+  host: {
+    name: 'Ans-Mac-mini',
+    os: 'macOS 27.3',
+    cpu: 'Apple M4',
+    cores: 10,
+    memoryBytes: 2 ** 34,
+  },
+  use: { cpuPercent: 35.4, freeMemoryBytes: 2 ** 33 },
   requestedAt: '2026-12-30T01:00:00Z',
 }
 
@@ -61,72 +69,59 @@ const WAITING: CompressionStagedVideo = {
 }
 
 function MachinePages(): ReactElement {
-  const [open, setOpen] = useState<OpenMachine>()
-  if (open === undefined) return <Machines onOpen={setOpen} />
+  const [name, setName] = useState<string>()
+  const [isConnecting, setIsConnecting] = useState(false)
+  const showAll = (): void => {
+    setName(undefined)
+    setIsConnecting(false)
+  }
+  if (isConnecting) return <ConnectMachine onBack={showAll} onClose={vi.fn()} />
+  if (name !== undefined) return <MachineDetail name={name} onBack={showAll} onClose={vi.fn()} />
   return (
-    <MachineDetail
-      open={open}
-      onBack={() => {
-        setOpen(undefined)
+    <Machines
+      onOpen={setName}
+      onConnect={() => {
+        setIsConnecting(true)
       }}
-      onClose={vi.fn()}
     />
   )
 }
 
-// renderMachines serves the API from memory and returns the requests that changed something.
-function renderMachines(
-  initial: readonly CompressionMachine[],
-  waiting: readonly CompressionStagedVideo[] = [],
-  events: readonly CompressionMachineEvent[] = [],
-  commandSeconds = 600,
-): string[] {
-  let staged = [...waiting]
-  let machines = [...initial]
+interface ServedCompression {
+  readonly machines?: readonly CompressionMachine[]
+  readonly staged?: readonly CompressionStagedVideo[]
+  readonly events?: readonly CompressionMachineEvent[]
+  readonly requests?: readonly CompressionConnectionRequest[]
+}
+
+function renderMachines(served: ServedCompression): string[] {
+  let { machines = [], staged = [], requests = [] } = served
+  let acceptsRequests = true
   const changes: string[] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const request = input as Request
     const { pathname } = new URL(request.url)
     if (pathname === '/api/compression/staged') return Response.json({ videos: staged })
-    if (pathname === '/api/compression/events') return Response.json({ events })
-    if (request.method === 'GET') return Response.json({ machines })
+    if (pathname === '/api/compression/events')
+      return Response.json({ events: served.events ?? [] })
+    if (request.method === 'GET') return Response.json({ machines, requests, acceptsRequests })
     if (pathname.startsWith('/api/compression/staged/')) {
       const { ids } = (await request.json()) as { ids: string[] }
       changes.push(`${pathname} ${ids.join(',')}`)
       staged = staged.filter((video) => !ids.includes(video.id))
       return Response.json({ failures: [] })
     }
+    if (pathname.startsWith('/api/compression/requests')) {
+      const body = await request.text()
+      changes.push(`${request.method} ${pathname} ${body}`)
+      if (request.method === 'PUT') acceptsRequests = body.includes('true')
+      requests = []
+      return new Response(null, { status: 204 })
+    }
     changes.push(`${request.method} ${pathname}`)
-    if (request.method === 'PATCH') return new Response(null, { status: 204 })
-    if (pathname.endsWith('/command')) {
-      machines = machines.map((machine) =>
-        pathname.includes(`/${machine.id}/`) ? { ...machine, command: 'unused' } : machine,
-      )
-      return Response.json({ token: 'SECRET', expiresInSeconds: commandSeconds }, { status: 201 })
-    }
-    if (pathname.startsWith('/api/compression/requests/')) {
-      const { isApproved } = (await request.json()) as { isApproved: boolean }
-      changes.push(`isApproved ${String(isApproved)}`)
-      machines = [{ ...OFFLINE, isOnline: isApproved }]
-      return new Response(null, { status: 204 })
-    }
-    if (request.method === 'DELETE') {
+    if (request.method === 'DELETE')
       machines = machines.filter((machine) => !pathname.endsWith(`/${machine.id}`))
-      return new Response(null, { status: 204 })
-    }
-    const { name } = (await request.json()) as { name: string }
-    const added: CompressionMachine = {
-      id: 'new',
-      name,
-      mergesAutomatically: false,
-      isOnline: false,
-      finished: 0,
-      bytesBefore: 0,
-      bytesAfter: 0,
-      videos: [],
-    }
-    machines = [...machines, added]
-    return Response.json(added, { status: 201 })
+    return new Response(null, { status: 204 })
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -152,93 +147,115 @@ function click(name: string): void {
 
 describe('Machines', () => {
   it('opens a machine to show its progress, and goes back', async () => {
-    renderMachines([MAC_MINI])
+    renderMachines({ machines: [MAC_MINI] })
     expect(await screen.findByText('Inner join')).toBeInTheDocument()
     await openMachine(/mac-mini/)
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
     expect(screen.getByText('09 - Joins')).toBeInTheDocument()
     click('All machines')
-    expect(screen.getByRole('button', { name: 'Add a machine' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect a machine' })).toBeInTheDocument()
   })
 
   it('shows both videos a machine encodes at once', async () => {
     const videos = MAC_MINI.videos.map((video) => ({ ...video, state: 'encoding' as const }))
-    renderMachines([{ ...MAC_MINI, videos }])
+    renderMachines({ machines: [{ ...MAC_MINI, videos }] })
     await openMachine(/mac-mini/)
     expect(screen.getAllByRole('progressbar')).toHaveLength(2)
     expect(screen.getByText('Outer join')).toBeInTheDocument()
   })
 
-  it('adds a machine and shows its command right away', async () => {
-    const changes = renderMachines([MAC_MINI])
-    fireEvent.click(await screen.findByRole('button', { name: 'Add a machine' }))
-    fireEvent.change(screen.getByLabelText('Name of the machine'), { target: { value: 'PC' } })
-    click('Add')
-    fireEvent.change(await screen.findByLabelText('Server address'), {
+  it('gives the same command for every machine, with nothing secret in it', async () => {
+    const changes = renderMachines({})
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect a machine' }))
+    fireEvent.change(screen.getByLabelText('Server address'), {
       target: { value: 'https://studio.example.com' },
     })
-    expect(
-      screen.getByText(
-        'curl -fsS https://studio.example.com/api/compression/worker.sh | bash -s -- --token SECRET',
-      ),
-    ).toBeInTheDocument()
-    click('Windows')
-    expect(screen.getByText(/worker\.ps1.* -Token SECRET/)).toBeInTheDocument()
-    expect(changes).toEqual([
-      'POST /api/compression/machines',
-      'POST /api/compression/machines/new/command',
-    ])
+    expect(screen.getByText('irm https://studio.example.com/join | iex')).toBeInTheDocument()
+    expect(screen.getByText('curl -fsS https://studio.example.com/join | bash')).toBeInTheDocument()
+    expect(changes).toEqual([])
   })
 
-  it('connects an offline machine with a new command that works once', async () => {
-    const changes = renderMachines([OFFLINE])
-    await openMachine(/mac-mini/)
-    click('Connect')
-    fireEvent.change(await screen.findByLabelText('Server address'), {
-      target: { value: 'https://studio.example.com' },
-    })
-    expect(screen.getByText(/--token SECRET/)).toBeInTheDocument()
-    expect(screen.getByText(/One use · (10:00|9:59)/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument()
-    expect(changes).toEqual(['POST /api/compression/machines/mini/command'])
-  })
-
-  it('offers a new command once the last one ran out', async () => {
-    const changes = renderMachines([OFFLINE], [], [], 0)
-    await openMachine(/mac-mini/)
-    click('Connect')
-    expect(await screen.findByText('Command expired')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Server address')).not.toBeInTheDocument()
-    click('New command')
+  it('stops new machines from asking', async () => {
+    const changes = renderMachines({})
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect a machine' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'New machines can ask' }))
     await vi.waitFor(() => {
-      expect(changes).toHaveLength(2)
+      const control = screen.getByRole('switch', { name: 'New machines can ask' })
+      expect(control).not.toBeChecked()
+      expect(control).toBeEnabled()
     })
+    expect(changes).toEqual(['PUT /api/compression/requests {"acceptsRequests":false}'])
   })
 
-  it.each([
-    ['Approve', true, 'Online'],
-    ['Reject', false, 'Offline'],
-  ])('answers a waiting machine with %s', async (answer, isApproved, state) => {
-    const changes = renderMachines([{ ...OFFLINE, request: REQUEST }])
-    expect(await screen.findByText('mac-mini wants to connect')).toBeInTheDocument()
-    expect(screen.getByText('Ans-Mac-mini · macOS · 10 cores')).toBeInTheDocument()
-    click(answer)
-    expect(await screen.findByText(state)).toBeInTheDocument()
-    expect(screen.queryByText('mac-mini wants to connect')).not.toBeInTheDocument()
+  it('approves a waiting machine under the name on its card', async () => {
+    const changes = renderMachines({ requests: [REQUEST] })
+    expect(await screen.findByText('macOS 27.3 · Apple M4 · 10 cores · 16 GB')).toBeInTheDocument()
+    expect(screen.getByText('CPU 35% busy · 8 of 16 GB free')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Office PC' } })
+    click('Approve')
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Wants to connect')).not.toBeInTheDocument()
+    })
     expect(changes).toEqual([
-      'POST /api/compression/requests/request-1',
-      `isApproved ${String(isApproved)}`,
+      'POST /api/compression/requests/request-1 {"isApproved":true,"name":"Office PC"}',
     ])
+  })
+
+  it('rejects a waiting machine', async () => {
+    const changes = renderMachines({ requests: [REQUEST] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }))
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Wants to connect')).not.toBeInTheDocument()
+    })
+    expect(changes).toEqual(['POST /api/compression/requests/request-1 {"isApproved":false}'])
+  })
+
+  it('offers a known machine its name, and warns when it is running', async () => {
+    renderMachines({
+      machines: [
+        OFFLINE,
+        { ...MAC_MINI, id: 'pc', name: 'Office PC' },
+        { ...OFFLINE, id: 'old', name: 'Old PC', host: REQUEST.host },
+      ],
+      requests: [{ ...REQUEST, knownAs: 'mac-mini' }],
+    })
+    const name = await screen.findByLabelText(/^Name/)
+    expect(name).toHaveValue('mac-mini')
+    expect(screen.getByText('Used before')).toBeInTheDocument()
+    fireEvent.change(name, { target: { value: 'office pc' } })
+    expect(screen.queryByText('Used before')).not.toBeInTheDocument()
+    expect(screen.getByText('Online now · approving stops the other run')).toBeInTheDocument()
+    fireEvent.change(name, { target: { value: 'Old PC' } })
+    expect(screen.queryByText('Used before')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('Name of another machine · approving takes its place'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows how busy and how warm a machine is while it encodes', async () => {
+    renderMachines({
+      machines: [
+        { ...MAC_MINI, load: { cpuPercent: 85, encodePercent: 70, celsius: 57.2 } },
+        { ...MAC_MINI, id: 'old', name: 'old-mac', load: { cpuPercent: 40, thermalState: 'warm' } },
+      ],
+    })
+    await openMachine(/mac-mini/)
+    expect(
+      screen.getByText('CPU 85% · compression 70% · other apps 15% · 57°C'),
+    ).toBeInTheDocument()
+    click('All machines')
+    await openMachine(/old-mac/)
+    expect(screen.getByText('CPU 40% · Warm')).toBeInTheDocument()
   })
 
   it('removes a machine only after asking', async () => {
-    const changes = renderMachines([MAC_MINI])
+    const changes = renderMachines({ machines: [MAC_MINI] })
     await openMachine(/mac-mini/)
     click('More')
     click('Remove')
     expect(changes).toEqual([])
     click('Remove')
-    expect(await screen.findByRole('button', { name: 'Add a machine' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Connect a machine' })).toBeInTheDocument()
     expect(changes).toEqual(['DELETE /api/compression/machines/mini'])
     await vi.waitFor(() => {
       expect(screen.queryByText('mac-mini')).not.toBeInTheDocument()
@@ -252,7 +269,7 @@ describe('Machines', () => {
       lectureTitle: 'Upper',
       problem: 'the original changed',
     }
-    const changes = renderMachines([MAC_MINI], [WAITING, changed])
+    const changes = renderMachines({ machines: [MAC_MINI], staged: [WAITING, changed] })
     expect(await screen.findByText('2 to merge')).toBeInTheDocument()
     await openMachine(/mac-mini/)
     expect(screen.getByText('1 video ready to merge')).toBeInTheDocument()
@@ -269,7 +286,7 @@ describe('Machines', () => {
   })
 
   it('compares both versions and discards one encode after asking', async () => {
-    const changes = renderMachines([MAC_MINI], [WAITING])
+    const changes = renderMachines({ machines: [MAC_MINI], staged: [WAITING] })
     await openMachine(/mac-mini/)
     click('Compare')
     expect(screen.getByLabelText('Compressed video')).toHaveAttribute(
@@ -288,7 +305,7 @@ describe('Machines', () => {
   })
 
   it('keeps what a removed machine left to merge', async () => {
-    renderMachines([], [WAITING])
+    renderMachines({ staged: [WAITING] })
     expect(await screen.findByText('Removed')).toBeInTheDocument()
     await openMachine(/mac-mini/)
     expect(screen.getByRole('button', { name: 'Merge all' })).toBeInTheDocument()
@@ -296,7 +313,7 @@ describe('Machines', () => {
   })
 
   it('turns merging automatically on for one machine', async () => {
-    const changes = renderMachines([MAC_MINI])
+    const changes = renderMachines({ machines: [MAC_MINI] })
     await openMachine(/mac-mini/)
     fireEvent.click(screen.getByRole('switch', { name: 'Merge automatically' }))
     await vi.waitFor(() => {
@@ -307,16 +324,15 @@ describe('Machines', () => {
   it('tells what the machine did, page by page', async () => {
     const at = '2026-12-30T04:00:00Z'
     const none = { at, videos: 0, bytesBefore: 0, bytesAfter: 0 }
-    renderMachines(
-      [MAC_MINI],
-      [],
-      [
+    renderMachines({
+      machines: [MAC_MINI],
+      events: [
         { ...none, kind: 'merged', videos: 8, bytesBefore: 2_000_000, bytesAfter: 1_000_000 },
         { ...none, kind: 'failed', videos: 1, lectureTitle: 'Upper', reason: 'ffmpeg crashed' },
         ...Array.from({ length: 8 }, () => ({ ...none, kind: 'disconnected' as const })),
         { ...none, kind: 'connected' },
       ],
-    )
+    })
     await openMachine(/mac-mini/)
     fireEvent.click(await screen.findByText('History'))
     expect(screen.getByText('Merged 8 videos · 2 MB → 1 MB')).toBeInTheDocument()

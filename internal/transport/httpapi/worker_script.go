@@ -8,6 +8,8 @@ import (
 )
 
 const (
+	joinPath                = "/join"
+	newMachinePath          = "/new"
 	workerScriptPath        = apiPrefix + "compression/worker.sh"
 	windowsWorkerScriptPath = apiPrefix + "compression/worker.ps1"
 	// workerImage runs ffmpeg on a machine that has Docker but no ffmpeg; it is this app's own image.
@@ -18,6 +20,8 @@ const (
 	shellContentType  = "text/x-shellscript; charset=utf-8"
 	// PowerShell runs what it downloads only if that is text to it.
 	powerShellContentType = "text/plain; charset=utf-8"
+	pageContentType       = "text/html; charset=utf-8"
+	powerShellAgent       = "PowerShell/"
 )
 
 var (
@@ -25,6 +29,12 @@ var (
 	workerScript string
 	//go:embed worker.ps1
 	windowsWorkerScript string
+	//go:embed join.sh
+	joinScript string
+	//go:embed join.ps1
+	windowsJoinScript string
+	//go:embed new_machine.html
+	newMachinePage string
 )
 
 var (
@@ -33,12 +43,27 @@ var (
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// serveWorkerScript sends the script a machine runs to help with compression, pointed back at the address it was
-// fetched from. It is no secret.
-func serveWorkerScript(template, contentType, version string) http.HandlerFunc {
+func serveJoinScript(version string) http.HandlerFunc {
+	unix := serveAddressed(joinScript, shellContentType, version)
+	windows := serveAddressed(windowsJoinScript, powerShellContentType, version)
+	return func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.UserAgent(), powerShellAgent) {
+			windows(writer, request)
+			return
+		}
+		unix(writer, request)
+	}
+}
+
+func refuseMachines(writer http.ResponseWriter, _ *http.Request) {
+	writeProblem(writer, http.StatusNotFound, workersOffDetail)
+}
+
+// serveAddressed sends a script or page pointed back at the address it was fetched from. It is no secret.
+func serveAddressed(template, contentType, version string) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		if !scriptHost.MatchString(request.Host) {
-			writeProblem(writer, http.StatusBadRequest, "fetch the script by the server's host name or IP address")
+			writeProblem(writer, http.StatusBadRequest, "fetch this by the server's host name or IP address")
 			return
 		}
 		scheme := "http"
@@ -53,7 +78,7 @@ func serveWorkerScript(template, contentType, version string) http.HandlerFunc {
 		writer.Header().Set("Content-Type", contentType)
 		writer.Header().Set("Cache-Control", "no-store")
 		writer.Header().Set("X-Content-Type-Options", "nosniff")
-		//nolint:gosec // reason: the only request value in it is a Host checked against scriptHost, and it is served as plain text or a shell script, never HTML
+		//nolint:gosec // reason: the only request value in it is a Host checked against scriptHost, which leaves no character that means anything in HTML or a script
 		_, _ = writer.Write([]byte(script))
 	}
 }

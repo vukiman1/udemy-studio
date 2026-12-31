@@ -2,7 +2,6 @@ package transcode
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,9 +17,8 @@ const maxMachineNameLength = 64
 
 var (
 	ErrMachineNotFound = errors.New("no such machine")
-	ErrMachineExists   = errors.New("a machine with this name is already there")
 	ErrBadMachineName  = errors.New("a machine's name must be 1 to 64 characters on one line, and not \"server\"")
-	ErrBadToken        = errors.New("the command was used or expired, or its session has ended")
+	ErrBadToken        = errors.New("the request or the session has ended; run the command again")
 )
 
 // Machine is a computer that may help with encoding.
@@ -32,6 +30,7 @@ type Machine struct {
 	LastSeen time.Time
 	// MergesAutomatically lets its verified encodes replace the originals at once instead of waiting.
 	MergesAutomatically bool
+	Host                MachineHost
 }
 
 // MachineStore keeps the machines, and only the SHA-256 of their session tokens. Names are unique whatever their case.
@@ -43,12 +42,14 @@ type MachineStore interface {
 	FindByName(ctx context.Context, name string) (Machine, bool, error)
 	FindByToken(ctx context.Context, hash string) (Machine, bool, error)
 	// StartSession replaces the machine's session and notes it as seen; it reports false for an unknown machine.
-	StartSession(ctx context.Context, id, hash string, at time.Time) (bool, error)
+	StartSession(ctx context.Context, id, hash string, host MachineHost, at time.Time) (bool, error)
 	EndSession(ctx context.Context, hash string) error
 	// SetMerging reports false for an unknown machine.
 	SetMerging(ctx context.Context, id string, isAutomatic bool) (bool, error)
 	See(ctx context.Context, name string, at time.Time) error
 	Delete(ctx context.Context, id string) error
+	AcceptsRequests(ctx context.Context) (bool, error)
+	SetAcceptsRequests(ctx context.Context, accepts bool) error
 }
 
 type VideoState string
@@ -67,6 +68,22 @@ type VideoProgress struct {
 	Encoded   time.Duration
 }
 
+type ThermalState string
+
+const (
+	ThermalNormal  ThermalState = "normal"
+	ThermalWarm    ThermalState = "warm"
+	ThermalHot     ThermalState = "hot"
+	ThermalVeryHot ThermalState = "veryHot"
+)
+
+type MachineLoad struct {
+	CPUPercent    float64
+	EncodePercent *float64
+	Celsius       *float64
+	Thermal       ThermalState
+}
+
 type MachineVideo struct {
 	CourseID     string
 	LectureID    string
@@ -81,8 +98,7 @@ type MachineStatus struct {
 	Machine
 	// IsOnline is false once the machine quit or has been silent for as long as a lease lasts.
 	IsOnline bool
-	Command  CommandState
-	Request  *ConnectionRequest
+	Load     *MachineLoad
 	// Totals are the videos it compressed that replaced their originals.
 	Totals WorkerTotals
 	// Videos are those it holds now.
@@ -93,6 +109,7 @@ type MachineStatus struct {
 type machineClaim struct {
 	id     string
 	videos []MachineVideo
+	load   *MachineLoad
 }
 
 // Machines lists the machines by name.
@@ -116,28 +133,10 @@ func (service *Service) Machines(ctx context.Context) ([]MachineStatus, error) {
 		}
 		if claim, ok := service.claims[machine.Name]; ok && statuses[position].IsOnline {
 			statuses[position].Videos = slices.Clone(claim.videos)
-		}
-		if attempt, ok := service.connections[machine.ID]; ok {
-			statuses[position].Command, statuses[position].Request = attempt.shown(now)
+			statuses[position].Load = claim.load
 		}
 	}
 	return statuses, nil
-}
-
-func (service *Service) AddMachine(ctx context.Context, name string) (Machine, error) {
-	name, err := machineName(name)
-	if err != nil {
-		return Machine{}, err
-	}
-	machine := Machine{ID: rand.Text(), Name: name}
-	added, err := service.deps.Machines.Add(ctx, machine.ID, name)
-	if err != nil {
-		return Machine{}, err
-	}
-	if !added {
-		return Machine{}, fmt.Errorf("%w: %s", ErrMachineExists, name)
-	}
-	return machine, nil
 }
 
 func machineName(name string) (string, error) {
@@ -170,9 +169,6 @@ func (service *Service) RemoveMachine(ctx context.Context, id string) error {
 	if err := service.deps.Machines.Delete(ctx, id); err != nil {
 		return err
 	}
-	service.mutex.Lock()
-	delete(service.connections, id)
-	service.mutex.Unlock()
 	return service.takeBack(ctx, machine.Name)
 }
 
@@ -231,7 +227,7 @@ func machineVideos(courseID string, candidates []Candidate) []MachineVideo {
 
 // noteProgress records what a machine says about its videos. After a restart the server knows a claim only by its
 // leases, so the list is built again from them once the course is planned.
-func (service *Service) noteProgress(name, claimID string, leases []Lease, progress []VideoProgress) {
+func (service *Service) noteProgress(name, claimID string, leases []Lease, progress []VideoProgress, load *MachineLoad) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	claim, ok := service.claims[name]
@@ -242,6 +238,7 @@ func (service *Service) noteProgress(name, claimID string, leases []Lease, progr
 		}
 		service.claims[name] = claim
 	}
+	claim.load = load
 	for _, reported := range progress {
 		for position := range claim.videos {
 			if claim.videos[position].LectureID == reported.LectureID {

@@ -209,7 +209,7 @@ func TestAnUploadNoSmallerThanTheOriginalIsNotWorthIt(t *testing.T) {
 func TestAVideoGivenBackIsEncodedByTheServer(t *testing.T) {
 	service, courseID, videos, _ := startHelped(t)
 	claimed := claim(t, service, 0)
-	if err := service.Heartbeat(t.Context(), claimed.ID, nil); err != nil {
+	if err := service.Heartbeat(t.Context(), claimed.ID, nil, nil); err != nil {
 		t.Fatalf("Heartbeat: %v", err)
 	}
 	if err := service.ReportFailure(t.Context(), "another-claim", claimed.Videos[0].LectureID, "ffmpeg crashed"); !errors.Is(err, ErrNotLeased) {
@@ -218,7 +218,7 @@ func TestAVideoGivenBackIsEncodedByTheServer(t *testing.T) {
 	if err := service.ReportFailure(t.Context(), claimed.ID, claimed.Videos[0].LectureID, "ffmpeg crashed"); err != nil {
 		t.Fatalf("ReportFailure: %v", err)
 	}
-	if err := service.Heartbeat(t.Context(), claimed.ID, nil); !errors.Is(err, ErrClaimGone) {
+	if err := service.Heartbeat(t.Context(), claimed.ID, nil, nil); !errors.Is(err, ErrClaimGone) {
 		t.Errorf("Heartbeat with nothing held = %v; want ErrClaimGone", err)
 	}
 

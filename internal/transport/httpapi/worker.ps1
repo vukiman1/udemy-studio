@@ -1,19 +1,18 @@
 # Udemy Studio compression worker for Windows: lends this machine's CPU to the server's H.265 compression.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm __SERVER_URL__/api/compression/worker.ps1))) -Token <TOKEN>"
+#   irm __SERVER_URL__/join | iex
 #
-# The command is the same in cmd and in PowerShell. It does what worker.sh does: claims videos, encodes them with the
+# It does what worker.sh does: claims videos, encodes them with the
 # server's own ffmpeg options and sends them back. The server checks every encode, so nothing here can damage the
 # library. Ctrl+C gives unfinished videos back.
 #
-# The token only asks to be let in. Once approved in the app, this run gets a token of its own, which ends with it.
+# That command asks to be let in and, once approved in the app, runs this with a token of its own, which ends with it.
 #
 # It has to run on the Windows PowerShell 5.1 every Windows comes with. That reads a script as Latin-1 unless told
 # otherwise, so this file is plain ASCII. One loop does it all: whatever takes time is a child process, and waiting for
 # one calls Step, which sends heartbeats, downloads the next video and draws the screen.
 
 param(
-	[string]$Token = $env:UDEMY_STUDIO_WORKER_TOKEN,
 	[string]$Server = '__SERVER_URL__',
 	[int]$MaxVideos = 0,
 	[switch]$Once,
@@ -26,7 +25,6 @@ $ErrorActionPreference = 'Stop'
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
 
 $IdleSeconds = 60
-$ApprovalSeconds = 3
 $DownloadAttempts = 5
 $UploadAttempts = 5
 # Asked every 10 s, a server that is away for as long as a lease lasts still gets the encode.
@@ -44,10 +42,10 @@ $RoomyCpuShare = 0.6
 $LoadSampleSeconds = 15
 
 $Run = @{
-	Token = $Token; Name = ''; SessionOpen = $false
+	Token = "$env:UDEMY_STUDIO_WORKER_TOKEN"; Name = ''; SessionOpen = $false
 	Curl = ''; Ffmpeg = ''; Children = New-Object Collections.ArrayList; Log = New-Object Collections.ArrayList
 	Claim = $null; ClaimDir = ''; Gone = $false; Heartbeat = $null; HeartbeatAt = [DateTime]::MaxValue
-	Jobs = @(); EncodeLimit = 1; Compressed = 0; Before = [long]0; After = [long]0
+	Jobs = @(); EncodeLimit = 1; Load = $null; MachineTimes = $null; SampledAt = [DateTime]::MinValue; Compressed = 0; Before = [long]0; After = [long]0
 	Stop = $false; Paused = $false; Keys = $false; Screen = $false; ShowLog = $false; Activity = 'connecting'; Notice = ''
 	Rows = @(); Current = 0; IdleUntil = [DateTime]::MinValue; Started = [DateTime]::UtcNow; DrawnAt = [DateTime]::MinValue; Tick = 0
 }
@@ -161,7 +159,9 @@ function Step {
 
 function Get-State {
 	$videos = @($Run.Jobs | Where-Object { $_.State -ne '' } | ForEach-Object { @{ id = $_.Video.id; state = $_.State; encodedSeconds = [Math]::Round($_.Seconds, 1) } })
-	return @{ videos = $videos } | ConvertTo-Json -Depth 4 -Compress
+	$state = @{ videos = $videos }
+	if ($null -ne $Run.Load) { $state.load = $Run.Load }
+	return $state | ConvertTo-Json -Depth 4 -Compress
 }
 
 function Step-Heartbeat {
@@ -196,7 +196,7 @@ function New-Job([int]$Index) {
 	$video = $Run.Claim.videos[$Index]
 	return @{
 		Index = $Index; Video = $video; State = ''; Titled = $false; Download = $null; Child = $null; Line = $null; Seconds = 0.0; Speed = 0.0
-		StartedAt = [DateTime]::MinValue; SampledAt = [DateTime]::MinValue; SampledCpu = 0.0; Encoded = [IO.File]::Exists((Get-EncodedPath $video)); Problem = ''
+		StartedAt = [DateTime]::MinValue; SampledCpu = 0.0; Encoded = [IO.File]::Exists((Get-EncodedPath $video)); Problem = ''
 	}
 }
 
@@ -283,7 +283,6 @@ function Start-Encode($Job) {
 	$Job.Line = $Job.Child.Process.StandardOutput.ReadLineAsync()
 	$Job.State = 'encoding'
 	$Job.StartedAt = [DateTime]::UtcNow
-	$Job.SampledAt = $Job.StartedAt
 }
 
 function Complete-Encode($Job) {
@@ -314,22 +313,57 @@ function Show-Progress($Job) {
 	$Run.Rows[$Job.Index].Percent = $percent
 }
 
-function Measure-Load($Job) {
-	if ($Run.EncodeLimit -ge $EncodesOnRoomyCpu) { return }
+function Get-MachineTimes {
+	if (-not ('UdemyStudio.Native' -as [type])) { return $null }
+	$idle = [long]0
+	$kernel = [long]0
+	$user = [long]0
+	if (-not [UdemyStudio.Native]::GetSystemTimes([ref]$idle, [ref]$kernel, [ref]$user)) { return $null }
+	return @{ Idle = $idle; Total = $kernel + $user }
+}
+
+function Measure-Load {
 	$now = [DateTime]::UtcNow
-	$elapsed = ($now - $Job.SampledAt).TotalSeconds
+	$sampledBefore = $Run.SampledAt
+	$elapsed = ($now - $sampledBefore).TotalSeconds
 	if ($elapsed -lt $LoadSampleSeconds -and -not $Run.Paused) { return }
+	$running = @(Get-RunningJob)
+	$used = 0.0
 	try {
-		$Job.Child.Process.Refresh()
-		$used = $Job.Child.Process.TotalProcessorTime.TotalSeconds
+		foreach ($job in $running) {
+			$job.Child.Process.Refresh()
+			$total = $job.Child.Process.TotalProcessorTime.TotalSeconds
+			$used += $total - $job.SampledCpu
+			$job.SampledCpu = $total
+		}
 	} catch { return }
-	$share = ($used - $Job.SampledCpu) / [Math]::Max(1, $elapsed) / [Environment]::ProcessorCount
-	$Job.SampledAt = $now
-	$Job.SampledCpu = $used
-	$wasAsleep = $elapsed -gt 2 * $LoadSampleSeconds
-	if ($Run.Paused -or $wasAsleep -or $share -ge $RoomyCpuShare) { return }
-	$Run.EncodeLimit = $EncodesOnRoomyCpu
-	Write-Entry "one encode uses $([Math]::Round(100 * $share))% of the CPU; encoding $EncodesOnRoomyCpu videos at once"
+	$timesBefore = $Run.MachineTimes
+	$Run.MachineTimes = Get-MachineTimes
+	$Run.SampledAt = $now
+	$Run.Load = $null
+	if ($Run.Paused -or $elapsed -gt 2 * $LoadSampleSeconds) { return }
+	$encodeShare = $used / $elapsed / [Environment]::ProcessorCount
+	$cpuShare = $encodeShare
+	if ($null -ne $timesBefore -and $null -ne $Run.MachineTimes -and $Run.MachineTimes.Total -gt $timesBefore.Total) {
+		$cpuShare = 1 - ($Run.MachineTimes.Idle - $timesBefore.Idle) / ($Run.MachineTimes.Total - $timesBefore.Total)
+		$Run.Load = @{ cpuPercent = [Math]::Round(100 * $cpuShare); encodePercent = [Math]::Round(100 * $encodeShare) }
+	}
+	$isWholeSample = @($running | Where-Object { $_.StartedAt -gt $sampledBefore }).Count -eq 0
+	if ($running.Count -gt 0 -and $isWholeSample) { Set-EncodeLimit $running.Count $cpuShare $encodeShare }
+}
+
+function Set-EncodeLimit([int]$Running, [double]$CpuShare, [double]$EncodeShare) {
+	$limit = $Run.EncodeLimit
+	if ($Running -ge $EncodesOnRoomyCpu) {
+		if ($CpuShare - $EncodeShare -ge 1 - $RoomyCpuShare) { $limit = 1 }
+	} elseif ($CpuShare -lt $RoomyCpuShare) {
+		$limit = $EncodesOnRoomyCpu
+	} else {
+		$limit = 1
+	}
+	if ($limit -eq $Run.EncodeLimit) { return }
+	$Run.EncodeLimit = $limit
+	Write-Entry "the CPU is $([Math]::Round(100 * $CpuShare))% busy; encoding at most $limit video(s) at once"
 }
 
 function Step-Encodes {
@@ -342,9 +376,9 @@ function Step-Encodes {
 		} else {
 			Read-Progress $job
 			Show-Progress $job
-			Measure-Load $job
 		}
 	}
+	Measure-Load
 	$running = @(Get-RunningJob).Count
 	if ($running -eq 0) { $Run.Paused = $false }
 	if ($Run.Gone -or $Run.Paused -or $running -ge $Run.EncodeLimit) { return }
@@ -485,45 +519,6 @@ function Close-Session {
 	Remove-Claim
 }
 
-# Request-Session uses the command's token up to ask to be let in. The token kept is then that of this run.
-function Request-Session {
-	$requestFile = "request-$PID.json"
-	$answerFile = Join-Path $WorkDir "session-$PID.json"
-	$computer = @{ name = [Environment]::MachineName; os = 'windows'; cores = [Environment]::ProcessorCount }
-	[IO.File]::WriteAllText((Join-Path $WorkDir $requestFile), ($computer | ConvertTo-Json -Compress), $Utf8)
-	$status = Invoke-Api 'POST' '/api/compression/session' "session-$PID.json" @('-H', 'Content-Type: application/json', '--data-binary', "@$requestFile") $WorkDir
-	$answer = Read-Json $answerFile
-	Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
-	if ($status -eq 0) { throw "cannot reach $Server" }
-	if ($status -eq 401) { throw 'this command was already used or has expired; make a new one in the app' }
-	if ($status -eq 302 -or $status -eq 403) { throw "$Server asks for a login before it takes help; its proxy must let /api/compression/session through" }
-	if ($status -ne 201 -or -not $answer.token) { throw "the server answered ${status}: $($answer.detail)" }
-	$Run.Token = [string]$answer.token
-	$Run.Name = [string]$answer.machineName
-	$Run.SessionOpen = $true
-	if ('UdemyStudio.Native' -as [type]) { [UdemyStudio.Native]::EndSessionOnClose("$Server/api/compression/session", $Run.Token) }
-}
-
-function Wait-Approval {
-	$answerFile = Join-Path $WorkDir "session-$PID.json"
-	Write-Entry 'waiting for approval in the app...'
-	while ($true) {
-		$status = Invoke-Api 'GET' '/api/compression/session' "session-$PID.json" @('--max-time', '20') $WorkDir
-		$state = ''
-		if ($status -eq 200) { $state = [string](Read-Json $answerFile).state }
-		if ($state -eq 'approved') {
-			Write-Entry 'approved'
-			return
-		}
-		if ($state -eq 'rejected' -or $status -eq 401) {
-			$Run.SessionOpen = $false
-			if ($state -eq 'rejected') { throw 'rejected in the app' }
-			throw 'the server no longer knows this request; make a new command in the app'
-		}
-		Wait-Seconds $ApprovalSeconds
-	}
-}
-
 function Complete-Job($Job) {
 	$video = $Job.Video
 	Write-Title $Job
@@ -620,7 +615,7 @@ function Invoke-Work {
 			}
 			401 {
 				$Run.SessionOpen = $false
-				throw "this machine's access has ended; make a new command in the app"
+				throw "this machine's access has ended; run the command again"
 			}
 			{ $_ -eq 302 -or $_ -eq 403 } { throw "$Server asks for a login before it takes help; its proxy must let /api/compression/claims through" }
 			404 { throw "the server does not take help: $(Get-Problem $answerFile)" }
@@ -764,6 +759,19 @@ function Switch-Pause {
 
 # --- Getting ready
 
+function Open-Session {
+	$answerFile = Join-Path $WorkDir "session-$PID.json"
+	$status = Invoke-Api 'GET' '/api/compression/session' "session-$PID.json" @('--max-time', '20') $WorkDir
+	$answer = Read-Json $answerFile
+	Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+	if ($status -eq 0) { throw "cannot reach $Server. If that is a Tailscale address, is Tailscale running on this machine?" }
+	if ($status -eq 401 -or ($status -eq 200 -and $answer.state -ne 'approved')) { throw 'this run was not approved or its access has ended; run the command again' }
+	if ($status -ne 200) { throw "the server answered ${status}: $($answer.detail)" }
+	$Run.Name = [string]$answer.machineName
+	$Run.SessionOpen = $true
+	if ('UdemyStudio.Native' -as [type]) { [UdemyStudio.Native]::EndSessionOnClose("$Server/api/compression/session", $Run.Token) }
+}
+
 function Find-Program([string]$Program) {
 	$found = Get-Command $Program -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 	if ($null -eq $found) { return '' }
@@ -845,13 +853,6 @@ function Expand-Ffmpeg([string]$ArchivePath, [string]$Program) {
 	} finally { $zip.Dispose() }
 }
 
-function Test-Server {
-	$child = Start-Curl 'GET' '/healthz' "health-$PID" @('--max-time', '20') $WorkDir
-	$status = Complete-Curl $child
-	Remove-Item -LiteralPath (Join-Path $WorkDir "health-$PID") -Force -ErrorAction SilentlyContinue
-	if ($status -eq 0) { throw "cannot reach $Server. If that is a Tailscale address, is Tailscale running on this machine?" }
-}
-
 # Remove-Leftovers clears what an earlier run that was killed left behind; only names this script makes.
 function Remove-Leftovers {
 	$now = [DateTime]::Now
@@ -865,6 +866,7 @@ function Add-Native {
 	try {
 		Add-Type -IgnoreWarnings -WarningAction SilentlyContinue -Namespace UdemyStudio -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+[DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int handle);
 [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr console, out uint mode);
 [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr console, uint mode);
@@ -936,12 +938,12 @@ $exitCode = 0
 $encodingBefore = [Console]::OutputEncoding
 $finished = $false
 try {
-	if ("$Token" -eq '') { throw 'copy the whole command from the app; it ends with -Token <TOKEN>' }
+	if ($Run.Token -eq '') { throw "run this instead: irm $Server/join | iex" }
 	Remove-Leftovers
 	Find-Curl
-	Test-Server
-	Find-Ffmpeg
 	Add-Native
+	Open-Session
+	Find-Ffmpeg
 	Set-Awake $true
 	[Console]::OutputEncoding = $Utf8
 	if (-not [Console]::IsInputRedirected) {
@@ -949,8 +951,6 @@ try {
 		[Console]::TreatControlCAsInput = $true
 		$Run.Keys = $true
 	}
-	Request-Session
-	Wait-Approval
 	if (Test-Screen) {
 		$Run.Screen = $true
 		[Console]::Write("$Escape[?1049h$Escape[?25l")

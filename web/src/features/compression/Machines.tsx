@@ -1,42 +1,25 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Plus } from 'lucide-react'
-import { useState, type ReactElement, type ReactNode } from 'react'
-import {
-  addMachine,
-  createMachineCommand,
-  useCompressionMachines,
-  useStagedCompressions,
-} from '../../api/compression-queries'
-import { QUERY_KEYS } from '../../api/queries'
-import type { CompressionRun, CompressionSetupCommand } from '../../api/types'
+import type { ReactElement, ReactNode } from 'react'
+import { useCompressionMachines, useStagedCompressions } from '../../api/compression-queries'
+import type { CompressionRun } from '../../api/types'
 import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { ProgressBar, completionPercent } from '../../app/ProgressBar'
-import { Button, ButtonSize, ButtonVariant } from '../../ui/Button'
+import { Button, ButtonSize } from '../../ui/Button'
 import { StatusBadge, StatusTone } from '../../ui/StatusBadge'
-import { TEXT_FIELD } from '../../ui/text-field'
-import { ConnectionRequest } from './ConnectionRequest'
+import { ConnectionRequests } from './ConnectionRequests'
 import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
 import { activeVideo } from './machine-progress'
 
-const MAX_NAME_LENGTH = 64
-
-// OpenMachine is known by its name, since what a removed machine left to merge has nothing else.
-export interface OpenMachine {
-  readonly name: string
-  // command is there right after adding the machine, the only time it can be shown.
-  readonly command?: CompressionSetupCommand
-}
-
 interface MachinesProps {
   readonly run?: CompressionRun
-  readonly onOpen: (machine: OpenMachine) => void
+  readonly onOpen: (machineName: string) => void
+  readonly onConnect: () => void
 }
 
-export function Machines({ run, onOpen }: MachinesProps): ReactElement {
+export function Machines({ run, onOpen, onConnect }: MachinesProps): ReactElement {
   const machines = useCompressionMachines()
   const staged = useStagedCompressions()
-  const [isAdding, setIsAdding] = useState(false)
   if (machines.data === undefined)
     return machines.isError ? (
       <ErrorText message={machines.error.message} />
@@ -48,55 +31,28 @@ export function Machines({ run, onOpen }: MachinesProps): ReactElement {
   for (const { machineName } of staged.data ?? [])
     toMerge.set(machineName, (toMerge.get(machineName) ?? 0) + 1)
   const names = new Set(machines.data.machines.map((machine) => machine.name))
-  const waiting = machines.data.machines.flatMap(({ name, request }) =>
-    request === undefined ? [] : [{ name, request }],
-  )
-  const listed = machines.data.machines.filter(
-    ({ name, request, isOnline }) => request === undefined || isOnline || toMerge.has(name),
-  )
   const removed = [...toMerge.keys()].filter((name) => !names.has(name))
 
   return (
     <section className="grid gap-3" aria-label="Machines">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-[15px] font-semibold">Machines</h3>
-        {!isAdding && (
-          <Button
-            size={ButtonSize.Large}
-            icon={Plus}
-            onClick={() => {
-              setIsAdding(true)
-            }}
-          >
-            Add a machine
-          </Button>
-        )}
+        <Button size={ButtonSize.Large} icon={Plus} onClick={onConnect}>
+          Connect a machine
+        </Button>
       </div>
-      {isAdding && (
-        <AddMachineForm
-          onCancel={() => {
-            setIsAdding(false)
-          }}
-          onAdded={(machine) => {
-            setIsAdding(false)
-            onOpen(machine)
-          }}
-        />
-      )}
-      {waiting.map(({ name, request }) => (
-        <ConnectionRequest key={request.id} title={`${name} wants to connect`} request={request} />
-      ))}
+      <ConnectionRequests listed={machines.data} />
       <ul className="grid gap-2.5">
         {run?.current !== undefined && (
           <li className="rounded-2xl bg-surface-raised px-4 py-3.5">
             <RowContent name="This server" video={run.current} />
           </li>
         )}
-        {listed.map((machine) => (
+        {machines.data.machines.map((machine) => (
           <li key={machine.id}>
             <OpenRow
               onOpen={() => {
-                onOpen({ name: machine.name })
+                onOpen(machine.name)
               }}
             >
               <RowContent
@@ -112,7 +68,7 @@ export function Machines({ run, onOpen }: MachinesProps): ReactElement {
           <li key={name}>
             <OpenRow
               onOpen={() => {
-                onOpen({ name })
+                onOpen(name)
               }}
             >
               <RowContent
@@ -191,61 +147,5 @@ function RowContent({ name, badge, toMerge, video }: RowContentProps): ReactElem
         </>
       )}
     </span>
-  )
-}
-
-interface AddMachineFormProps {
-  readonly onAdded: (machine: OpenMachine) => void
-  readonly onCancel: () => void
-}
-
-function AddMachineForm({ onAdded, onCancel }: AddMachineFormProps): ReactElement {
-  const queryClient = useQueryClient()
-  const [name, setName] = useState('')
-  const add = useMutation({
-    mutationFn: async (wanted: string): Promise<OpenMachine> => {
-      const machine = await addMachine(wanted)
-      // Without its command the machine is still there, and its page offers to make one.
-      const command = await createMachineCommand(machine.id).catch(() => undefined)
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.compressionMachines })
-      return command === undefined ? { name: machine.name } : { name: machine.name, command }
-    },
-  })
-  return (
-    <form
-      className="grid gap-2"
-      onSubmit={(event) => {
-        event.preventDefault()
-        // Given here so that it is left out once the dialog is closed.
-        add.mutate(name, { onSuccess: onAdded })
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          className={`${TEXT_FIELD} min-w-0 flex-1 basis-48`}
-          aria-label="Name of the machine"
-          autoComplete="off"
-          autoFocus
-          maxLength={MAX_NAME_LENGTH}
-          placeholder="Name"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value)
-          }}
-        />
-        <Button variant={ButtonVariant.Ghost} onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant={ButtonVariant.Primary}
-          isLoading={add.isPending}
-          disabled={add.isPending || name.trim() === ''}
-        >
-          Add
-        </Button>
-      </div>
-      {add.isError && <ErrorText message={add.error.message} />}
-    </form>
   )
 }
