@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -277,6 +278,26 @@ func TestTheWorkerScriptPointsBackAtTheServerItCameFrom(t *testing.T) {
 	// Windows PowerShell 5.1 may read it as another encoding.
 	if strings.ContainsFunc(string(script), func(character rune) bool { return character > unicode.MaxASCII }) {
 		t.Error("the script for Windows holds more than ASCII")
+	}
+}
+
+func TestAMachineHearsOfANewerWorkerScriptOnly(t *testing.T) {
+	app := newWorkerApp(t)
+	for path, versionLine := range map[string]*regexp.Regexp{
+		"/api/compression/worker.sh":  regexp.MustCompile(`(?m)^SCRIPT_VERSION='([0-9a-f]+)'$`),
+		"/api/compression/worker.ps1": regexp.MustCompile(`(?m)^\$ScriptVersion = '([0-9a-f]+)'$`),
+	} {
+		_, script := app.send(t, http.MethodGet, path, "", "", nil)
+		version := versionLine.FindSubmatch(script)
+		if version == nil {
+			t.Fatalf("%s names no version", path)
+		}
+		if status, _ := app.send(t, http.MethodGet, path, "", "", map[string]string{"If-None-Match": `"` + string(version[1]) + `"`}); status != http.StatusNotModified {
+			t.Errorf("%s asked with its own version = %d, want 304", path, status)
+		}
+		if status, _ := app.send(t, http.MethodGet, path, "", "", map[string]string{"If-None-Match": `"0ld"`}); status != http.StatusOK {
+			t.Errorf("%s asked with another version = %d, want the script", path, status)
+		}
 	}
 }
 

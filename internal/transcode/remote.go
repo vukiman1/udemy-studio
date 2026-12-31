@@ -78,8 +78,9 @@ const (
 )
 
 type RemoteOutcome struct {
-	Kind   RemoteOutcomeKind
-	Reason string
+	Kind          RemoteOutcomeKind
+	Reason        string
+	CheckDuration time.Duration
 }
 
 // Claim leases a machine the last chapter of the queue that still has videos nobody holds, so it works
@@ -359,7 +360,9 @@ func (service *Service) AcceptResult(ctx context.Context, claimID, lectureID str
 		progress.received = 0
 		return RemoteOutcome{}, ErrUploadDamaged
 	}
+	checkStarted := service.now()
 	outcome := service.settleRemote(ctx, claimID, lectureID, lease, original, max(upload.Total, progress.received), temporary)
+	outcome.CheckDuration = service.now().Sub(checkStarted)
 	progress.sha256, progress.settled = upload.SHA256, &outcome
 	return outcome, nil
 }

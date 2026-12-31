@@ -1248,6 +1248,8 @@ paths:
             text/x-shellscript:
               schema:
                 type: string
+        "304":
+          description: The script the caller names in If-None-Match is still the current one
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -1266,6 +1268,8 @@ paths:
             text/plain:
               schema:
                 type: string
+        "304":
+          description: The script the caller names in If-None-Match is still the current one
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2634,6 +2638,10 @@ components:
           description: failed leaves the video to the server, which encodes it itself
         reason:
           type: string
+        checkSeconds:
+          type: number
+          format: double
+          description: how long the server took to check the encode
 
     CompressionFailure:
       type: object

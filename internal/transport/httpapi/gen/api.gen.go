@@ -882,6 +882,9 @@ type CompressionRequestSetting struct {
 
 // CompressionResult defines model for CompressionResult.
 type CompressionResult struct {
+	// CheckSeconds how long the server took to check the encode
+	CheckSeconds *float64 `json:"checkSeconds,omitempty"`
+
 	// Outcome failed leaves the video to the server, which encodes it itself
 	Outcome CompressionResultOutcome `json:"outcome"`
 	Reason  *string                  `json:"reason,omitempty"`

@@ -1747,6 +1747,11 @@ export interface components {
              */
             outcome: "compressed" | "notWorthIt" | "failed";
             reason?: string;
+            /**
+             * Format: double
+             * @description how long the server took to check the encode
+             */
+            checkSeconds?: number;
         };
         CompressionFailure: {
             reason: string;
@@ -4085,6 +4090,13 @@ export interface operations {
                     "text/x-shellscript": string;
                 };
             };
+            /** @description The script the caller names in If-None-Match is still the current one */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
@@ -4106,6 +4118,13 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+            /** @description The script the caller names in If-None-Match is still the current one */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];

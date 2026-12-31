@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"net/http"
 	"regexp"
 	"strings"
@@ -17,6 +19,7 @@ const (
 	workerImageLatest = "latest"
 	serverURLMarker   = "__SERVER_URL__"
 	imageMarker       = "__DOCKER_IMAGE__"
+	versionMarker     = "__SCRIPT_VERSION__"
 	shellContentType  = "text/x-shellscript; charset=utf-8"
 	// PowerShell runs what it downloads only if that is text to it.
 	powerShellContentType = "text/plain; charset=utf-8"
@@ -61,9 +64,17 @@ func refuseMachines(writer http.ResponseWriter, _ *http.Request) {
 
 // serveAddressed sends a script or page pointed back at the address it was fetched from. It is no secret.
 func serveAddressed(template, contentType, version string) http.HandlerFunc {
+	templateVersion := versionOf(template)
+	entityTag := `"` + templateVersion + `"`
 	return func(writer http.ResponseWriter, request *http.Request) {
 		if !scriptHost.MatchString(request.Host) {
 			writeProblem(writer, http.StatusBadRequest, "fetch this by the server's host name or IP address")
+			return
+		}
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("ETag", entityTag)
+		if strings.TrimPrefix(request.Header.Get("If-None-Match"), "W/") == entityTag {
+			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
 		scheme := "http"
@@ -74,13 +85,18 @@ func serveAddressed(template, contentType, version string) http.HandlerFunc {
 		script := strings.NewReplacer(
 			serverURLMarker, scheme+"://"+request.Host,
 			imageMarker, workerImage+":"+imageTag(version),
+			versionMarker, templateVersion,
 		).Replace(template)
 		writer.Header().Set("Content-Type", contentType)
-		writer.Header().Set("Cache-Control", "no-store")
 		writer.Header().Set("X-Content-Type-Options", "nosniff")
 		//nolint:gosec // reason: the only request value in it is a Host checked against scriptHost, which leaves no character that means anything in HTML or a script
 		_, _ = writer.Write([]byte(script))
 	}
+}
+
+func versionOf(template string) string {
+	sum := sha256.Sum256([]byte(template))
+	return hex.EncodeToString(sum[:])
 }
 
 // imageTag is the image this server was built into: CI builds with the commit and tags the image sha-<7 characters>.

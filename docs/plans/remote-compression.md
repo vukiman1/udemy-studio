@@ -167,7 +167,9 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 - Một tiến trình chạy nền gửi heartbeat 30 giây một lần, kèm tiến độ đọc từ `ffmpeg -progress`.
 - Trên macOS, script chạy dưới `caffeinate -i` để máy không ngủ giữa chừng.
 - Bấm Ctrl+C thì script gọi `DELETE /api/compression/session` để kết thúc phiên và trả việc, rồi dọn file tạm. Trên Windows, đóng cửa sổ cũng làm vậy.
-- Trên terminal, script hiện toàn màn hình: tiến độ, danh sách video, dung lượng đã tiết kiệm; phím `p` tạm dừng, `s` dừng sau video này, `l` xem log, `q` hoặc Ctrl+C dừng ngay. `--plain` để in từng dòng như cũ. Log lần chạy cuối nằm ở `last-run.log` trong thư mục làm việc.
+- Trên terminal, script hiện toàn màn hình: tiến độ, danh sách video, dung lượng đã tiết kiệm; cấu hình và mức CPU của máy, thời gian còn lại; phím `p` tạm dừng, `s` dừng sau video này, `l` xem log (↑ ↓ để cuộn, `e` chỉ xem lỗi và lần thử lại), `q` hoặc Ctrl+C dừng ngay. `--plain` để in từng dòng như cũ.
+- Log ghi từng video: thời gian tải, nén, gửi, server kiểm tra (`checkSeconds` trong câu trả lời), CPU trung bình lúc nén; ffmpeg lỗi thì kèm vài dòng cuối nó báo. 10 lần chạy gần nhất nằm trong `logs/` ở thư mục làm việc.
+- Giữa hai lần nhận việc, script hỏi server xem có bản script mới không (`If-None-Match` với `SCRIPT_VERSION`, là hash của script; chưa đổi thì trả 304). Có bản mới, tải đủ và đọc được thì script tự chạy lại bằng bản đó trong cùng cửa sổ, giữ phiên đã duyệt, số liệu và file log. Tải hỏng thì chạy tiếp bản cũ. Trên Windows, `join.ps1` là bên chạy lại, nên `worker.ps1` để bản mới ở `UDEMY_STUDIO_WORKER_UPDATE` rồi thoát.
 - Bản nén đã xong nằm trong `unsent/` cho tới khi server trả lời. Mất mạng lâu hoặc bị tắt đột ngột thì lần sau nhận lại đúng video đó, script gửi luôn mà không nén lại; file quá 7 ngày bị xoá.
 - Hết việc (`204`) thì script chờ 60 giây rồi hỏi lại. Tuỳ chọn `--once` để thoát luôn khi hết việc.
 - Terminal hiện từng dòng: chương, bài, tốc độ nén, dung lượng trước → sau, kết quả kiểm tra của server.
