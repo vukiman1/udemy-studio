@@ -8,7 +8,7 @@ import {
   useStagedCompressions,
 } from '../../api/compression-queries'
 import { QUERY_KEYS } from '../../api/queries'
-import type { CompressionMachine } from '../../api/types'
+import type { CompressionMachine, CompressionMachineVideo } from '../../api/types'
 import { DialogSkeleton } from '../../app/DialogSkeleton'
 import { DialogBody, DialogHeader } from '../../app/Dialog'
 import { DISPLAY_LOCALE } from '../../app/display-locale'
@@ -22,7 +22,7 @@ import { ErrorText } from './ErrorText'
 import { MachineBadge } from './MachineBadge'
 import { MachineHistory } from './MachineHistory'
 import { MachineMenu } from './MachineMenu'
-import { activeVideo } from './machine-progress'
+import { activeVideos } from './machine-progress'
 import type { OpenMachine } from './Machines'
 import { RunCommand } from './RunCommand'
 import { StagedVideos } from './StagedVideos'
@@ -183,9 +183,25 @@ function Connection({ machine }: MachineProps): ReactElement {
 }
 
 function MachineWork({ machine }: MachineProps): ReactElement | null {
-  const video = activeVideo(machine)
-  if (video === undefined)
+  const videos = activeVideos(machine)
+  if (videos.length === 0)
     return machine.isOnline ? <p className="text-muted">Waiting for videos</p> : null
+  return (
+    <ul className="grid gap-2.5">
+      {videos.map((video) => (
+        <li key={`${video.courseId}/${video.chapter}/${video.lectureTitle}`}>
+          <VideoWork video={video} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+interface VideoWorkProps {
+  readonly video: CompressionMachineVideo
+}
+
+function VideoWork({ video }: VideoWorkProps): ReactElement {
   const encoded = Math.min(video.encodedSeconds, video.lengthSeconds)
   return (
     <div className="grid gap-3 rounded-2xl bg-surface-raised p-4">
