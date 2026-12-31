@@ -3,20 +3,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectionRequestToast } from './ConnectionRequestToast'
 
-const MACHINE = {
-  id: 'mini',
-  name: 'Mac mini',
-  mergesAutomatically: false,
-  isOnline: false,
-  finished: 0,
-  bytesBefore: 0,
-  bytesAfter: 0,
-  videos: [],
-}
-
 const REQUEST = {
   id: 'request-1',
-  host: { name: 'mac-mini', os: 'windows', cores: 8 },
+  host: { name: 'mac-mini', os: 'macOS 27.3', cores: 8 },
+  use: {},
   requestedAt: '2026-12-30T01:00:00Z',
 }
 
@@ -32,8 +22,8 @@ function renderToast(role: 'library' | 'cloud'): string[] {
       isWaiting = false
       return Promise.resolve(new Response(null, { status: 204 }))
     }
-    const machines = [isWaiting ? { ...MACHINE, request: REQUEST } : MACHINE]
-    return Promise.resolve(Response.json({ machines }))
+    const requests = isWaiting ? [REQUEST] : []
+    return Promise.resolve(Response.json({ machines: [], requests, acceptsRequests: true }))
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -51,10 +41,10 @@ describe('ConnectionRequestToast', () => {
 
   it('shows a waiting machine until it is answered', async () => {
     const paths = renderToast('library')
-    expect(await screen.findByText('Mac mini wants to connect')).toBeInTheDocument()
+    expect(await screen.findByText('Wants to connect')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await vi.waitFor(() => {
-      expect(screen.queryByText('Mac mini wants to connect')).not.toBeInTheDocument()
+      expect(screen.queryByText('Wants to connect')).not.toBeInTheDocument()
     })
     expect(paths).toContain('/api/compression/requests/request-1')
   })

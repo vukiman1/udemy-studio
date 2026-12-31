@@ -9,7 +9,7 @@ import { ChapterPicker } from '../../ui/ChapterPicker'
 import { StatTile } from '../../ui/StatTile'
 import { formatRoughDuration } from '../../app/rough-duration'
 import { formatBytes } from './format'
-import { Machines, type OpenMachine } from './Machines'
+import { Machines } from './Machines'
 import { estimatedSizeAfter, selectionTotals, type SizeEstimate } from './selection-totals'
 
 const NOTHING_SELECTED = '—'
@@ -19,7 +19,8 @@ interface CompressionPlanSummaryProps {
   readonly isStarting: boolean
   readonly onStart: (chapters: readonly string[]) => void
   readonly onDismiss: () => void
-  readonly onOpenMachine: (machine: OpenMachine) => void
+  readonly onOpenMachine: (machineName: string) => void
+  readonly onConnectMachine: () => void
   readonly children: ReactNode
 }
 
@@ -56,7 +57,7 @@ export function CompressionPlanSummary({
             <SkippedVideos {...plan.data} />
           </>
         )}
-        <Machines onOpen={actions.onOpenMachine} />
+        <Machines onOpen={actions.onOpenMachine} onConnect={actions.onConnectMachine} />
       </DialogBody>
       <DialogFooter>
         <Button variant={ButtonVariant.Primary} onClick={actions.onDismiss}>
@@ -77,6 +78,7 @@ function CompressionPlanForm({
   onStart,
   onDismiss,
   onOpenMachine,
+  onConnectMachine,
   children,
 }: CompressionPlanFormProps): ReactElement {
   const [selected, setSelected] = useState<ReadonlySet<string>>(
@@ -111,7 +113,7 @@ function CompressionPlanForm({
           onChange={setSelected}
         />
         <SkippedVideos {...plan} />
-        <Machines onOpen={onOpenMachine} />
+        <Machines onOpen={onOpenMachine} onConnect={onConnectMachine} />
       </DialogBody>
       <DialogFooter>
         <Button onClick={onDismiss}>Cancel</Button>

@@ -16,11 +16,34 @@ func (server apiServer) ListCompressionMachines(ctx context.Context, _ gen.ListC
 	if err != nil {
 		return nil, err
 	}
+	waiting, err := server.deps.Compression.Requests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accepts, err := server.deps.Compression.AcceptsRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
 	machines := make([]gen.CompressionMachine, len(statuses))
 	for position, status := range statuses {
 		machines[position] = machineResponse(status)
 	}
-	return gen.ListCompressionMachines200JSONResponse{Machines: machines}, nil
+	requests := make([]gen.CompressionConnectionRequest, len(waiting))
+	for position, request := range waiting {
+		requests[position] = gen.CompressionConnectionRequest{
+			Id: request.ID, RequestedAt: request.RequestedAt, KnownAs: optional(request.KnownAs), Host: hostResponse(request.Host),
+			Use: gen.CompressionHostUse{CpuPercent: request.Use.CPUPercent, FreeMemoryBytes: request.Use.FreeMemoryBytes},
+		}
+	}
+	return gen.ListCompressionMachines200JSONResponse{Machines: machines, Requests: requests, AcceptsRequests: accepts}, nil
+}
+
+func hostResponse(host transcode.MachineHost) gen.CompressionHost {
+	response := gen.CompressionHost{Name: host.Name, Os: host.OS, Cpu: optional(host.CPU), Cores: host.Cores}
+	if host.MemoryBytes > 0 {
+		response.MemoryBytes = &host.MemoryBytes
+	}
+	return response
 }
 
 func machineResponse(status transcode.MachineStatus) gen.CompressionMachine {
@@ -39,33 +62,18 @@ func machineResponse(status transcode.MachineStatus) gen.CompressionMachine {
 	if !status.LastSeen.IsZero() {
 		machine.LastSeenAt = &status.LastSeen
 	}
-	if status.Command != "" {
-		command := gen.CompressionMachineCommand(status.Command)
-		machine.Command = &command
+	if status.Host.Name != "" {
+		host := hostResponse(status.Host)
+		machine.Host = &host
 	}
-	if request := status.Request; request != nil {
-		machine.Request = &gen.CompressionConnectionRequest{
-			Id: request.ID, RequestedAt: request.RequestedAt,
-			Host: gen.CompressionHost{Name: request.Host.Name, Os: request.Host.OS, Cores: request.Host.Cores},
+	if load := status.Load; load != nil {
+		machine.Load = &gen.CompressionMachineLoad{CpuPercent: load.CPUPercent, EncodePercent: load.EncodePercent, Celsius: load.Celsius}
+		if load.Thermal != "" {
+			thermal := gen.CompressionMachineLoadThermalState(load.Thermal)
+			machine.Load.ThermalState = &thermal
 		}
 	}
 	return machine
-}
-
-func (server apiServer) AddCompressionMachine(ctx context.Context, request gen.AddCompressionMachineRequestObject) (gen.AddCompressionMachineResponseObject, error) {
-	if server.deps.Compression == nil {
-		return gen.AddCompressionMachine503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
-	}
-	machine, err := server.deps.Compression.AddMachine(ctx, request.Body.Name)
-	switch {
-	case errors.Is(err, transcode.ErrBadMachineName):
-		return gen.AddCompressionMachine400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
-	case errors.Is(err, transcode.ErrMachineExists):
-		return gen.AddCompressionMachine409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: conflict(err)}, nil
-	case err != nil:
-		return nil, err
-	}
-	return gen.AddCompressionMachine201JSONResponse(machineResponse(transcode.MachineStatus{Machine: machine})), nil
 }
 
 func (server apiServer) UpdateCompressionMachine(ctx context.Context, request gen.UpdateCompressionMachineRequestObject) (gen.UpdateCompressionMachineResponseObject, error) {
@@ -96,29 +104,24 @@ func (server apiServer) RemoveCompressionMachine(ctx context.Context, request ge
 	return gen.RemoveCompressionMachine204Response{}, nil
 }
 
-func (server apiServer) CreateCompressionMachineCommand(ctx context.Context, request gen.CreateCompressionMachineCommandRequestObject) (gen.CreateCompressionMachineCommandResponseObject, error) {
+func (server apiServer) SetCompressionRequests(ctx context.Context, request gen.SetCompressionRequestsRequestObject) (gen.SetCompressionRequestsResponseObject, error) {
 	if server.deps.Compression == nil {
-		return gen.CreateCompressionMachineCommand503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
+		return gen.SetCompressionRequests503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
 	}
-	token, err := server.deps.Compression.NewCommand(ctx, request.MachineId)
-	if errors.Is(err, transcode.ErrMachineNotFound) {
-		return gen.CreateCompressionMachineCommand404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
-	}
-	if err != nil {
+	if err := server.deps.Compression.SetAcceptsRequests(ctx, request.Body.AcceptsRequests); err != nil {
 		return nil, err
 	}
-	return gen.CreateCompressionMachineCommand201JSONResponse{Token: token, ExpiresInSeconds: int(transcode.CommandLifetime.Seconds())}, nil
+	return gen.SetCompressionRequests204Response{}, nil
 }
 
 func (server apiServer) AnswerCompressionRequest(ctx context.Context, request gen.AnswerCompressionRequestRequestObject) (gen.AnswerCompressionRequestResponseObject, error) {
 	if server.deps.Compression == nil {
 		return gen.AnswerCompressionRequest503ApplicationProblemPlusJSONResponse{CompressionUnavailableApplicationProblemPlusJSONResponse: compressionUnavailable()}, nil
 	}
-	answer := server.deps.Compression.RejectRequest
-	if request.Body.IsApproved {
-		answer = server.deps.Compression.ApproveRequest
+	err := server.answerRequest(ctx, request.RequestId, *request.Body)
+	if errors.Is(err, transcode.ErrBadMachineName) {
+		return gen.AnswerCompressionRequest400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: badRequest(err)}, nil
 	}
-	err := answer(ctx, request.RequestId)
 	if errors.Is(err, transcode.ErrRequestGone) || errors.Is(err, transcode.ErrMachineNotFound) {
 		return gen.AnswerCompressionRequest404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFound(err.Error())}, nil
 	}
@@ -126,6 +129,17 @@ func (server apiServer) AnswerCompressionRequest(ctx context.Context, request ge
 		return nil, err
 	}
 	return gen.AnswerCompressionRequest204Response{}, nil
+}
+
+func (server apiServer) answerRequest(ctx context.Context, requestID string, answer gen.CompressionRequestAnswer) error {
+	if !answer.IsApproved {
+		return server.deps.Compression.RejectRequest(ctx, requestID)
+	}
+	name := ""
+	if answer.Name != nil {
+		name = *answer.Name
+	}
+	return server.deps.Compression.ApproveRequest(ctx, requestID, name)
 }
 
 func (server apiServer) ListCompressionMachineEvents(ctx context.Context, request gen.ListCompressionMachineEventsRequestObject) (gen.ListCompressionMachineEventsResponseObject, error) {

@@ -62,7 +62,7 @@ func TestTheHistoryTellsWhatAMachineDid(t *testing.T) {
 func TestASilenceIsInTheHistoryOnceTheMachineIsBack(t *testing.T) {
 	service, _, _, _ := startHelped(t)
 	claimed := claim(t, service, 1)
-	if err := service.Heartbeat(t.Context(), claimed.ID, nil); err != nil {
+	if err := service.Heartbeat(t.Context(), claimed.ID, nil, nil); err != nil {
 		t.Fatalf("Heartbeat: %v", err)
 	}
 	if kinds, _ := machineEvents(t, service); !slices.Equal(kinds, []MachineEventKind{MachineConnected}) {

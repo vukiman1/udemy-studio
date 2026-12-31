@@ -971,7 +971,7 @@ paths:
   /api/compression/machines:
     get:
       operationId: listCompressionMachines
-      summary: The machines that may help with compression, and what each is working on
+      summary: The machines that may help with compression, what each is working on, and those waiting to be let in
       responses:
         "200":
           description: The machines, by name
@@ -979,28 +979,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CompressionMachines"
-        "503":
-          $ref: "#/components/responses/CompressionUnavailable"
-    post:
-      operationId: addCompressionMachine
-      summary: Add a machine; it can help once a command is made for it, run there and approved
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CompressionMachineRequest"
-      responses:
-        "201":
-          description: The machine
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CompressionMachine"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "409":
-          $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
@@ -1036,22 +1014,19 @@ paths:
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
-  /api/compression/machines/{machineId}/command:
-    post:
-      operationId: createCompressionMachineCommand
-      summary: Make the setup token for the command that connects a machine, replacing one not used yet
-      description: It works once, for 10 minutes, and only asks to be let in. What runs on the machine now carries on until the new run is approved.
-      parameters:
-        - $ref: "#/components/parameters/MachineId"
+  /api/compression/requests:
+    put:
+      operationId: setCompressionRequests
+      summary: Choose whether machines may ask to be let in; turning it off drops those waiting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressionRequestSetting"
       responses:
-        "201":
-          description: The setup token, shown only in this response
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CompressionSetupCommand"
-        "404":
-          $ref: "#/components/responses/NotFound"
+        "204":
+          description: Saved
         "503":
           $ref: "#/components/responses/CompressionUnavailable"
 
@@ -1074,6 +1049,8 @@ paths:
       responses:
         "204":
           description: Answered
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -1082,15 +1059,13 @@ paths:
   /api/compression/session:
     post:
       operationId: requestCompressionSession
-      summary: Use up a setup token to ask to be let in
-      security:
-        - workerToken: []
+      summary: Ask to be let in; it opens nothing until approved
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CompressionHost"
+              $ref: "#/components/schemas/CompressionSessionRequest"
       responses:
         "201":
           description: The token of the session, which opens nothing until the request is approved
@@ -1098,13 +1073,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CompressionSession"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
     get:
       operationId: getCompressionSession
-      summary: Whether the machine was let in; a request nobody asks about for 30 seconds is dropped
+      summary: Whether the machine was let in; a request is dropped after 10 minutes, or once nobody asks about it for 30 seconds
       security:
         - workerToken: []
       responses:
@@ -1227,6 +1204,36 @@ paths:
           description: Requested byte range
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /join:
+    get:
+      tags: [raw]
+      operationId: getCompressionJoinScript
+      summary: The script that asks to be let in and, once approved, runs the one that helps; PowerShell gets one of its own
+      responses:
+        "200":
+          description: The script, pointed at the address it was fetched from
+          content:
+            text/plain:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /new:
+    get:
+      tags: [raw]
+      operationId: getCompressionJoinPage
+      summary: A page with the command to run on a new machine
+      responses:
+        "200":
+          description: The page
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
 
   /api/compression/worker.sh:
     get:
@@ -1827,7 +1834,7 @@ components:
     workerToken:
       type: http
       scheme: bearer
-      description: The setup token of createCompressionMachineCommand to ask for a session, then the token of that session
+      description: The token of the session
 
   parameters:
     MachineId:
@@ -1919,6 +1926,18 @@ components:
             $ref: "#/components/schemas/Problem"
     NotFound:
       description: No such course, lecture or attachment
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: It is turned off in the app
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooManyRequests:
+      description: Too many machines wait, or this address asked too often
       content:
         application/problem+json:
           schema:
@@ -2253,46 +2272,54 @@ components:
           type: integer
           description: Videos ffprobe cannot read, such as an unfinished download
 
-    CompressionSetupCommand:
-      type: object
-      required: [token, expiresInSeconds]
-      properties:
-        token:
-          type: string
-        expiresInSeconds:
-          type: integer
-
-    CompressionMachineRequest:
-      type: object
-      required: [name]
-      properties:
-        name:
-          type: string
-          description: Unique whatever its case, and kept in the history of each video the machine encodes
-          minLength: 1
-          maxLength: 64
-
     CompressionHost:
       type: object
+      description: A computer as it describes itself
       required: [name, os, cores]
       properties:
         name:
           type: string
-          description: The computer's own host name, shown for the learner to recognize it by
+          description: Its own host name
         os:
+          type: string
+        cpu:
           type: string
         cores:
           type: integer
+        memoryBytes:
+          type: integer
+          format: int64
+
+    CompressionHostUse:
+      type: object
+      description: How busy the computer was when it asked
+      properties:
+        cpuPercent:
+          type: number
+          format: double
+        freeMemoryBytes:
+          type: integer
+          format: int64
+
+    CompressionSessionRequest:
+      allOf:
+        - $ref: "#/components/schemas/CompressionHost"
+        - $ref: "#/components/schemas/CompressionHostUse"
 
     CompressionConnectionRequest:
       type: object
       description: A computer waiting to be let in
-      required: [id, host, requestedAt]
+      required: [id, host, use, requestedAt]
       properties:
         id:
           type: string
         host:
           $ref: "#/components/schemas/CompressionHost"
+        use:
+          $ref: "#/components/schemas/CompressionHostUse"
+        knownAs:
+          type: string
+          description: The machine that last ran on a computer with this host name
         requestedAt:
           type: string
           format: date-time
@@ -2303,14 +2330,23 @@ components:
       properties:
         isApproved:
           type: boolean
+        name:
+          type: string
+          description: Needed to approve. A machine with this name, whatever its case, is used again and its running session ends; otherwise one is added.
+          maxLength: 64
+
+    CompressionRequestSetting:
+      type: object
+      required: [acceptsRequests]
+      properties:
+        acceptsRequests:
+          type: boolean
 
     CompressionSession:
       type: object
-      required: [token, machineName]
+      required: [token]
       properties:
         token:
-          type: string
-        machineName:
           type: string
 
     CompressionSessionState:
@@ -2320,6 +2356,9 @@ components:
         state:
           type: string
           enum: [waiting, approved, rejected]
+        machineName:
+          type: string
+          description: The name it was given; only once approved
 
     CompressionMachineChange:
       type: object
@@ -2427,12 +2466,19 @@ components:
 
     CompressionMachines:
       type: object
-      required: [machines]
+      required: [machines, requests, acceptsRequests]
       properties:
         machines:
           type: array
           items:
             $ref: "#/components/schemas/CompressionMachine"
+        requests:
+          type: array
+          description: The computers waiting to be let in, the first to ask first
+          items:
+            $ref: "#/components/schemas/CompressionConnectionRequest"
+        acceptsRequests:
+          type: boolean
 
     CompressionMachine:
       type: object
@@ -2452,12 +2498,10 @@ components:
           type: string
           format: date-time
           description: Absent until it is first let in
-        command:
-          type: string
-          enum: [unused, expired]
-          description: What became of the command last made for it; absent when there is none or it was used
-        request:
-          $ref: "#/components/schemas/CompressionConnectionRequest"
+        host:
+          $ref: "#/components/schemas/CompressionHost"
+        load:
+          $ref: "#/components/schemas/CompressionMachineLoad"
         finished:
           type: integer
           description: Its encodes that replaced their originals, over all courses
@@ -2472,6 +2516,27 @@ components:
           description: The videos it holds now
           items:
             $ref: "#/components/schemas/CompressionMachineVideo"
+
+    CompressionMachineLoad:
+      type: object
+      description: How busy the machine is while it works
+      required: [cpuPercent]
+      properties:
+        cpuPercent:
+          type: number
+          format: double
+        encodePercent:
+          type: number
+          format: double
+          description: The part of the whole CPU its encodes use
+        celsius:
+          type: number
+          format: double
+          description: Temperature of the CPU; absent where it cannot be read without administrator rights
+        thermalState:
+          type: string
+          enum: [normal, warm, hot, veryHot]
+          description: What the system says of its heat, where it gives no temperature
 
     CompressionMachineVideo:
       type: object
@@ -2543,6 +2608,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CompressionVideoProgress"
+        load:
+          $ref: "#/components/schemas/CompressionMachineLoad"
 
     CompressionVideoProgress:
       type: object

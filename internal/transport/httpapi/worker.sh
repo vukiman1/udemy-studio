@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Udemy Studio compression worker: lends this machine's CPU to the server's H.265 compression.
 #
-#   curl -fsS __SERVER_URL__/api/compression/worker.sh | bash -s -- --token <TOKEN>
+#   curl -fsS __SERVER_URL__/join | bash
 #
-# The token only asks to be let in. Once approved in the app, this run gets a token of its own, which ends with it.
+# That asks to be let in and, once approved in the app, runs this with a token of its own, which ends with it.
 #
 # It claims one chapter at a time from the end of the server's compression queue, downloads each video,
 # encodes it with the server's own ffmpeg options and sends it back. The server checks every encode before it
@@ -16,7 +16,8 @@ set -uo pipefail
 SERVER_URL='__SERVER_URL__'
 DOCKER_IMAGE='__DOCKER_IMAGE__'
 IDLE_SECONDS=60
-APPROVAL_SECONDS=3
+LOAD_SAMPLE_SECONDS=5
+LOAD_EVERY_SECONDS=15
 DOWNLOAD_ATTEMPTS=5
 UPLOAD_ATTEMPTS=5
 # Asked every 10 s, a server that is away for as long as a lease lasts still gets the encode.
@@ -28,10 +29,8 @@ FFMPEG_DOWNLOADS=https://ffmpeg.martin-riedl.de/download
 
 usage() {
 	cat <<'USAGE'
-Usage: worker.sh --token TOKEN [options]
+Usage: curl -fsS __SERVER_URL__/join | bash -s -- [options]
 
-  --token TOKEN      the token of the command made under Machines in the app; it works once (or env UDEMY_STUDIO_WORKER_TOKEN)
-  --server URL       the server to help (default: the one the script came from)
   --max-videos N     claim at most N videos at a time (the server caps a claim at 15 videos and 2 GB)
   --once             stop when there is nothing left instead of asking again every minute
   --docker           encode in the server's Docker image even if ffmpeg is installed
@@ -100,18 +99,13 @@ api() {
 }
 
 parse_arguments() {
-	TOKEN=${UDEMY_STUDIO_WORKER_TOKEN:-}
 	NAME=""
-	SESSION_OPEN=0
 	MAX_VIDEOS=""
 	ONCE=0
 	USE_DOCKER=0
 	PLAIN=0
-	WORK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/udemy-studio-worker"
 	while [ $# -gt 0 ]; do
 		case $1 in
-		--token) TOKEN=${2:-} && shift ;;
-		--server) SERVER_URL=${2%/} && shift ;;
 		--max-videos) MAX_VIDEOS=${2:-} && shift ;;
 		--work-dir) WORK_DIR=${2:-} && shift ;;
 		--once) ONCE=1 ;;
@@ -122,57 +116,23 @@ parse_arguments() {
 		esac
 		shift
 	done
-	[ -n "$TOKEN" ] || fail "copy the whole command from the app; it ends with --token <TOKEN>"
 	case $MAX_VIDEOS in '' | *[!0-9]*) MAX_VIDEOS="" ;; esac
 }
 
-# request_session uses the command's token up to ask to be let in. TOKEN is then that of this run.
-request_session() {
-	local response="$WORK_DIR/session-$$.json" status host os cores
-	host=$(scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null || echo unknown)
-	os=$(uname -s | tr '[:upper:]' '[:lower:]')
-	cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 0)
-	(umask 077 && : >"$response")
-	status=$(api POST /api/compression/session "$response" -H 'Content-Type: application/json' \
-		-d "{\"name\":$(json_quote "$host"),\"os\":\"$os\",\"cores\":$cores}")
-	case $status in
-	201) ;;
-	401) rm -f "$response" && fail "this command was already used or has expired; make a new one in the app" ;;
-	302 | 403) rm -f "$response" && fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/session through" ;;
-	000) rm -f "$response" && fail "cannot reach $SERVER_URL" ;;
+open_session() {
+	local response="$WORK_DIR/session-$$.json" status state=""
+	status=$(api GET /api/compression/session "$response" --max-time 20)
+	if [ "$status" = 200 ]; then state=$(json_strings state "$response" | head -1); fi
+	NAME=$(json_strings machineName "$response" 2>/dev/null | head -1)
+	case "$status $state" in
+	'200 approved') rm -f "$response" ;;
+	401* | 200*)
+		SESSION_OPEN=0
+		fail "this run was not approved or its access has ended; run the command again"
+		;;
+	000*) fail "cannot reach $SERVER_URL. If that is a Tailscale address, is Tailscale running on this machine?" ;;
 	*) fail "the server answered $status: $(problem_detail "$response")" ;;
 	esac
-	TOKEN=$(json_strings token "$response" | head -1)
-	NAME=$(json_strings machineName "$response" | head -1)
-	rm -f "$response"
-	[ -n "$TOKEN" ] || fail "could not read the server's answer"
-	SESSION_OPEN=1
-}
-
-wait_for_approval() {
-	local response="$WORK_DIR/session-$$.json" status state
-	log "waiting for approval in the app…"
-	while :; do
-		status=$(api GET /api/compression/session "$response" --max-time 20)
-		state=""
-		if [ "$status" = 200 ]; then state=$(json_strings state "$response" | head -1); fi
-		rm -f "$response"
-		case "$status $state" in
-		'200 approved')
-			log "approved"
-			return
-			;;
-		'200 rejected')
-			SESSION_OPEN=0
-			fail "rejected in the app"
-			;;
-		401*)
-			SESSION_OPEN=0
-			fail "the server no longer knows this request; make a new command in the app"
-			;;
-		esac
-		sleep "$APPROVAL_SECONDS"
-	done
 }
 
 end_session() {
@@ -182,19 +142,11 @@ end_session() {
 	api DELETE /api/compression/session /dev/null --max-time 15 >/dev/null
 }
 
-on_leave_while_waiting() {
+on_leave_early() {
 	trap '' INT TERM HUP
 	trap - EXIT
 	end_session
 	exit 130
-}
-
-check_server() {
-	local status
-	status=$(curl -sS --connect-timeout 5 -o /dev/null -w '%{http_code}' "$SERVER_URL/healthz" 2>/dev/null || true)
-	if [ "$status" = 000 ]; then
-		fail "cannot reach $SERVER_URL. If that is a Tailscale address, is Tailscale running on this machine?"
-	fi
 }
 
 can_encode() { "$1" -hide_banner -encoders 2>/dev/null | grep libx265 >/dev/null; }
@@ -293,11 +245,11 @@ keep_awake() {
 
 stop_background() {
 	local pid
-	for pid in "${ENCODE_PID:-}" "${DOWNLOAD_PID:-}" "${HEARTBEAT_PID:-}" "${IDLE_PID:-}"; do
+	for pid in "${ENCODE_PID:-}" "${DOWNLOAD_PID:-}" "${HEARTBEAT_PID:-}" "${LOAD_PID:-}" "${IDLE_PID:-}"; do
 		# A paused encode has to run again to notice it was told to stop.
 		if [ -n "$pid" ]; then kill "$pid" 2>/dev/null && kill -CONT "$pid" 2>/dev/null; fi
 	done
-	ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" IDLE_PID=""
+	ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" LOAD_PID="" IDLE_PID=""
 }
 
 on_exit() {
@@ -323,16 +275,106 @@ set_state() {
 }
 
 heartbeat_loop() {
-	local seconds=$1 body status
+	local seconds=$1 videos load body status
 	while sleep "$seconds"; do
-		body='{"videos":[]}'
-		if [ -s "$CLAIM_DIR/state" ]; then body="{\"videos\":[$(cat "$CLAIM_DIR/state")]}"; fi
+		videos=$(cat "$CLAIM_DIR/state" 2>/dev/null)
+		load=$(cat "$CLAIM_DIR/load" 2>/dev/null)
+		body="{\"videos\":[$videos]${load:+,\"load\":$load}}"
 		status=$(api POST "/api/compression/claims/$CLAIM_ID/heartbeat" "$CLAIM_DIR/heartbeat.json" \
 			-H 'Content-Type: application/json' -d "$body")
 		if [ "$status" = 409 ] || [ "$status" = 401 ]; then
 			: >"$CLAIM_DIR/gone"
 			return
 		fi
+	done
+}
+
+cpu_times() { awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 + $9, $5 + $6 }' /proc/stat; }
+
+cpu_percent() {
+	local before
+	if [ "$(uname -s)" = Darwin ]; then
+		iostat -n 0 -c 2 -w "$LOAD_SAMPLE_SECONDS" | awk 'END { printf "%d", 100 - $3 }'
+		return
+	fi
+	before=$(cpu_times)
+	sleep "$LOAD_SAMPLE_SECONDS"
+	printf '%s %s' "$before" "$(cpu_times)" | awk '{ all = $3 + $4 - $1 - $2; printf "%d", (all > 0 ? 100 * ($3 - $1) / all : 0) }'
+}
+
+encode_percent() {
+	local pid cores
+	pid=$(cat "$CLAIM_DIR/encode.pid" 2>/dev/null)
+	if [ -z "$pid" ] || [ "${FFMPEG[0]}" = docker ]; then return; fi
+	cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 1)
+	ps -o %cpu= -p "$pid" 2>/dev/null | awk -v cores="$cores" '{ printf "%d", $1 / cores }'
+}
+
+# shellcheck disable=SC2016 # JavaScript, not shell
+MAC_HEAT_SCRIPT='
+ObjC.import("Foundation")
+ObjC.import("IOKit")
+const APPLE_VENDOR_PAGE = 0xff00
+const TEMPERATURE_SENSOR = 5
+const TEMPERATURE_EVENT = 15
+function dieTemperatures() {
+	ObjC.bindFunction("IOHIDEventSystemClientCreate", ["id", ["id"]])
+	ObjC.bindFunction("IOHIDEventSystemClientSetMatching", ["int", ["id", "id"]])
+	ObjC.bindFunction("IOHIDEventSystemClientCopyServices", ["id", ["id"]])
+	ObjC.bindFunction("IOHIDServiceClientCopyProperty", ["id", ["id", "id"]])
+	ObjC.bindFunction("IOHIDServiceClientCopyEvent", ["id", ["id", "int64", "int32", "int64"]])
+	ObjC.bindFunction("IOHIDEventGetFloatValue", ["double", ["id", "int32"]])
+	const client = $.IOHIDEventSystemClientCreate($())
+	$.IOHIDEventSystemClientSetMatching(client, $({ PrimaryUsagePage: APPLE_VENDOR_PAGE, PrimaryUsage: TEMPERATURE_SENSOR }))
+	const services = $.IOHIDEventSystemClientCopyServices(client)
+	const temperatures = []
+	for (let index = 0; index < services.count; index++) {
+		const service = services.objectAtIndex(index)
+		const name = ObjC.unwrap($.IOHIDServiceClientCopyProperty(service, $("Product")))
+		if (!String(name).startsWith("PMU tdie")) continue
+		const event = $.IOHIDServiceClientCopyEvent(service, TEMPERATURE_EVENT, 0, 0)
+		if (!event.isNil()) temperatures.push($.IOHIDEventGetFloatValue(event, TEMPERATURE_EVENT << 16))
+	}
+	return temperatures.filter((celsius) => celsius > 0)
+}
+function heat() {
+	try {
+		const temperatures = dieTemperatures()
+		if (temperatures.length > 0) return `"celsius":${Math.max(...temperatures).toFixed(1)}`
+	} catch (error) {}
+	const state = ["normal", "warm", "hot", "veryHot"][Number($.NSProcessInfo.processInfo.thermalState)]
+	return state === undefined ? "" : `"thermalState":"${state}"`
+}
+heat()
+'
+
+heat_json() {
+	local sensor
+	if [ "$(uname -s)" = Darwin ]; then
+		osascript -l JavaScript -e "$MAC_HEAT_SCRIPT" 2>/dev/null
+		return
+	fi
+	for sensor in /sys/class/hwmon/hwmon*; do
+		case $(cat "$sensor/name" 2>/dev/null) in
+		coretemp | k10temp | zenpower | cpu_thermal)
+			awk '{ printf "\"celsius\":%.1f", $1 / 1000 }' "$sensor/temp1_input" 2>/dev/null
+			return
+			;;
+		esac
+	done
+}
+
+load_loop() {
+	local cpu encode heat
+	while :; do
+		cpu=$(cpu_percent)
+		encode=$(encode_percent)
+		heat=$(heat_json)
+		if [ -n "$cpu" ]; then
+			printf '{"cpuPercent":%s%s%s}' "$cpu" "${encode:+,\"encodePercent\":$encode}" "${heat:+,$heat}" >"$CLAIM_DIR/load.new"
+			mv -f "$CLAIM_DIR/load.new" "$CLAIM_DIR/load"
+		fi
+		sleep "$LOAD_EVERY_SECONDS"
 	done
 }
 
@@ -383,6 +425,7 @@ encode() {
 	nice -n 10 "${FFMPEG[@]}" -hide_banner -nostdin -loglevel error -y -i "$source" "${FFMPEG_ARGS[@]}" \
 		-progress "$progress" -f mp4 "$target" 2>"$CLAIM_DIR/$id.encode.error" &
 	ENCODE_PID=$!
+	printf '%s' "$ENCODE_PID" >"$CLAIM_DIR/encode.pid"
 	ui_put encode_pid "$ENCODE_PID"
 	ui_put activity encoding
 	ui_video "$1" encoding "0%"
@@ -407,6 +450,7 @@ encode() {
 	wait "$ENCODE_PID"
 	local status=$?
 	ENCODE_PID=""
+	rm -f "$CLAIM_DIR/encode.pid"
 	ui_put encode_pid -
 	end_status_line
 	# Moved only once complete, so what is kept is never half an encode.
@@ -535,6 +579,8 @@ work_on_claim() {
 	ui_put count "$count"
 	heartbeat_loop "${HEARTBEAT_SECONDS:-30}" &
 	HEARTBEAT_PID=$!
+	load_loop 2>/dev/null &
+	LOAD_PID=$!
 	set_state "${VIDEO_IDS[0]}" downloading
 	start_download 0
 	for ((index = 0; index < count; index++)); do
@@ -843,17 +889,19 @@ run_with_ui() {
 }
 
 main() {
+	UI_DIR=""
+	WORK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/udemy-studio-worker"
+	TOKEN=${UDEMY_STUDIO_WORKER_TOKEN:-}
+	[ -n "$TOKEN" ] || fail "run this instead: curl -fsS $SERVER_URL/join | bash"
+	SESSION_OPEN=1
+	trap on_leave_early INT TERM
+	trap 'exec >/dev/null 2>&1; on_leave_early' HUP
+	trap end_session EXIT
 	parse_arguments "$@"
 	mkdir -p "$WORK_DIR/unsent" || fail "cannot create $WORK_DIR"
-	UI_DIR=""
 	remove_leftovers
-	check_server
+	open_session
 	choose_ffmpeg
-	trap on_leave_while_waiting INT TERM
-	trap 'exec >/dev/null 2>&1; on_leave_while_waiting' HUP
-	trap end_session EXIT
-	request_session
-	wait_for_approval
 	if ui_wanted; then run_with_ui; else work; fi
 }
 
@@ -868,7 +916,7 @@ idle() {
 
 # work claims and encodes until there is nothing left or it is stopped.
 work() {
-	CLAIM_ID="" CLAIM_DIR="" ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" COMPRESSED=0 BYTES_BEFORE=0 BYTES_AFTER=0
+	CLAIM_ID="" CLAIM_DIR="" ENCODE_PID="" DOWNLOAD_PID="" HEARTBEAT_PID="" LOAD_PID="" COMPRESSED=0 BYTES_BEFORE=0 BYTES_AFTER=0
 	trap on_interrupt INT TERM
 	trap 'exec >/dev/null 2>&1; on_interrupt' HUP
 	trap on_exit EXIT
@@ -898,7 +946,7 @@ work() {
 			;;
 		401)
 			SESSION_OPEN=0
-			fail "this machine's access has ended; make a new command in the app"
+			fail "this machine's access has ended; run the command again"
 			;;
 		302 | 403) fail "$SERVER_URL asks for a login before it takes help; its proxy must let /api/compression/claims through" ;;
 		404) fail "the server does not take help: $(problem_detail "$response")" ;;

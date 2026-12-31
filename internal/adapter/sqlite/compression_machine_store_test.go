@@ -26,15 +26,16 @@ func TestMachinesAreFoundByNameAndByTheTokenOfTheirSession(t *testing.T) {
 	if machine, found, err := store.FindByName(t.Context(), "MACBOOK"); err != nil || !found || machine.ID != "1" || machine.HasSession || !machine.LastSeen.IsZero() {
 		t.Errorf("FindByName = %+v, %v, %v; want the first, never seen and without a session", machine, found, err)
 	}
+	host := transcode.MachineHost{Name: "Ans-Laptop", OS: "macOS 27.3", CPU: "Apple M1 Pro", Cores: 10, MemoryBytes: 16 << 30}
 	started := time.UnixMilli(1_700_000_000_000)
-	if found, err := store.StartSession(t.Context(), "1", "hash", started); err != nil || !found {
+	if found, err := store.StartSession(t.Context(), "1", "hash", host, started); err != nil || !found {
 		t.Fatalf("StartSession = %v, %v", found, err)
 	}
-	if found, err := store.StartSession(t.Context(), "gone", "other", started); err != nil || found {
+	if found, err := store.StartSession(t.Context(), "gone", "other", host, started); err != nil || found {
 		t.Errorf("StartSession of an unknown machine = %v, %v; want false", found, err)
 	}
-	if machine, _, _ := store.Find(t.Context(), "1"); !machine.HasSession || !machine.LastSeen.Equal(started) {
-		t.Errorf("machine after StartSession = %+v; want it seen", machine)
+	if machine, _, _ := store.Find(t.Context(), "1"); !machine.HasSession || !machine.LastSeen.Equal(started) || machine.Host != host {
+		t.Errorf("machine after StartSession = %+v; want it seen, with what it runs on", machine)
 	}
 	if machine, _, _ := store.Find(t.Context(), "1"); machine.MergesAutomatically {
 		t.Error("a new machine merges automatically; want its encodes to wait")
@@ -66,6 +67,24 @@ func TestMachinesAreFoundByNameAndByTheTokenOfTheirSession(t *testing.T) {
 	}
 	if machines, err := store.List(t.Context()); err != nil || len(machines) != 1 || machines[0].Name != "mac-mini" {
 		t.Errorf("List = %+v, %v; want the one left", machines, err)
+	}
+}
+
+func TestMachinesMayAskUntilThatIsTurnedOff(t *testing.T) {
+	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	store := NewCompressionMachineStore(database)
+	if accepts, err := store.AcceptsRequests(t.Context()); err != nil || !accepts {
+		t.Errorf("AcceptsRequests at first = %v, %v; want true", accepts, err)
+	}
+	if err := store.SetAcceptsRequests(t.Context(), false); err != nil {
+		t.Fatalf("SetAcceptsRequests: %v", err)
+	}
+	if accepts, err := store.AcceptsRequests(t.Context()); err != nil || accepts {
+		t.Errorf("AcceptsRequests once off = %v, %v; want false", accepts, err)
 	}
 }
 

@@ -38,9 +38,11 @@ Thư viện hiện có 981 video, 67 GB. Ước lượng thô: server nén một
 - **Máy nén không bao giờ ghi vào bản gốc.** Nó chỉ tải về một bản sao. Server nhận kết quả vào file tạm ẩn (`.<tên>.h265.remote.tmp`, đã bị lệnh quét thư viện bỏ qua), kiểm tra đạt mới `rename` đè lên bản gốc. Đây là cách `compressFile` đang làm cho bước nén trên server.
 - **Không bao giờ nén trùng.** Mỗi video phải có khoá trong SQLite thì mới được nén, kể cả bước nén trên server.
 - **Lỗi ở đâu cũng không mất bản gốc.** Mac tắt, mất mạng, ffmpeg lỗi hay gửi file hỏng: khoá hết hạn, video quay lại hàng chờ, bản gốc giữ nguyên.
-- **Máy nào cũng phải được duyệt mỗi lần chạy.** Lệnh dán vào máy chỉ mang token khởi tạo: dùng một lần, hết hạn sau 10 phút, tự nó không tải được gì. Nó chỉ đổi lấy token phiên, và token phiên chỉ có hiệu lực sau khi bấm Approve trên web.
-- **Token phiên chết theo phiên.** Thoát script thì token bị huỷ và video được trả lại ngay. Tắt đột ngột thì token hết hạn sau 30 phút im lặng, còn khoá video vẫn hết hạn sau 3 phút. Bấm Approve cho lần chạy mới thì lần chạy cũ của máy đó dừng. Server chỉ lưu SHA-256 của token phiên trong `compression_machines`; token khởi tạo và yêu cầu đang chờ chỉ nằm trong bộ nhớ, nên khởi động lại server thì phải tạo lệnh mới, còn máy đã duyệt vẫn chạy tiếp.
-- **Qua domain:** Cloudflare Access bỏ qua đăng nhập cho đúng `/api/compression/claims`, `/api/compression/session`, `/api/compression/worker.sh` và `/api/compression/worker.ps1`; trang web, các route quản lý máy và route duyệt vẫn phải đăng nhập.
+- **Máy nào cũng phải được duyệt mỗi lần chạy.** Lệnh dán vào máy là cố định, công khai và không chứa bí mật gì (`/join`). Nó chỉ xin một token phiên, và token đó chỉ có hiệu lực sau khi bấm Approve trên web. Tối đa 3 máy chờ cùng lúc, 10 lần xin mỗi địa chỉ và 60 lần tổng cộng trong 10 phút, mỗi yêu cầu sống 10 phút; tắt "New machines can ask" thì không ai xin được.
+- **Máy cũ:** chỉ được nhận ra khi trùng cả tên máy, CPU và số nhân. Dùng tên của một máy khác thì thẻ duyệt cảnh báo.
+- **Máy gửi gì khi xin:** tên máy, hệ điều hành, CPU, số nhân, RAM, mức CPU đang bận và RAM trống. Script in ra đúng những gì đã gửi. Không gửi vị trí, số serial, địa chỉ MAC, tên người dùng, danh sách phần mềm. Địa chỉ IP chỉ nằm trong bộ nhớ để giới hạn số lần xin, không lưu, không ghi log.
+- **Token phiên chết theo phiên.** Thoát script thì token bị huỷ và video được trả lại ngay. Tắt đột ngột thì token hết hạn sau 30 phút im lặng, còn khoá video vẫn hết hạn sau 3 phút. Bấm Approve cho lần chạy mới thì lần chạy cũ của máy đó dừng. Server chỉ lưu SHA-256 của token phiên trong `compression_machines`; yêu cầu đang chờ chỉ nằm trong bộ nhớ, nên khởi động lại server thì máy đang chờ phải chạy lại lệnh, còn máy đã duyệt vẫn chạy tiếp.
+- **Qua domain:** Cloudflare Access bỏ qua đăng nhập cho đúng `/join`, `/new`, `/api/compression/claims`, `/api/compression/session`, `/api/compression/worker.sh` và `/api/compression/worker.ps1`; trang web, các route quản lý máy và route duyệt vẫn phải đăng nhập.
 - **Tắt mặc định.** Chưa duyệt máy nào thì mọi request vào API máy nén đều bị trả 401.
 
 ## 3. Thiết kế
@@ -83,13 +85,14 @@ Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims
 
 | Route | Việc |
 |---|---|
-| `GET`, `POST /api/compression/machines` | Danh sách máy kèm tiến trình; thêm máy. |
+| `GET /api/compression/machines` | Danh sách máy kèm tiến trình, cấu hình, tải CPU và nhiệt độ; các máy đang xin; `acceptsRequests`. |
 | `DELETE /api/compression/machines/{id}` | Xoá máy: token hết hiệu lực, video nó giữ trả về hàng chờ. |
-| `POST /api/compression/machines/{id}/command` | Tạo token khởi tạo cho lệnh dán vào máy, trả `{token, expiresInSeconds}`. Lệnh cũ chưa dùng của máy đó hết hiệu lực. |
-| `POST /api/compression/session` | Script đổi token khởi tạo lấy token phiên, body `{name, os, cores}`. Trả `201 {token, machineName}`; token này còn phải chờ duyệt. |
-| `GET /api/compression/session` | Script hỏi 3 giây một lần: `waiting`, `approved` hoặc `rejected`. Ngừng hỏi 30 giây thì yêu cầu bị bỏ. |
+| `GET /join`, `GET /new` | Script xin kết nối (Windows hay Mac/Linux tuỳ `User-Agent`); trang hiện lệnh để dán. Không cần đăng nhập. |
+| `POST /api/compression/session` | Script xin kết nối, body `{name, os, cpu, cores, memoryBytes, cpuPercent, freeMemoryBytes}`. Trả `201 {token}`, token này còn phải chờ duyệt; `403` khi đang tắt, `429` khi quá nhiều. |
+| `GET /api/compression/session` | Script hỏi 3 giây một lần: `{state: waiting/approved/rejected, machineName}`. Ngừng hỏi 30 giây thì yêu cầu bị bỏ. |
 | `DELETE /api/compression/session` | Script thoát: huỷ token phiên, trả video. |
-| `POST /api/compression/requests/{id}` | Web trả lời yêu cầu, body `{isApproved}`. |
+| `POST /api/compression/requests/{id}` | Web trả lời yêu cầu, body `{isApproved, name}`. Tên đã có thì dùng lại máy đó, tên mới thì thêm máy. |
+| `PUT /api/compression/requests` | Bật tắt việc cho máy xin kết nối. Tắt thì bỏ các yêu cầu đang chờ. |
 | `PATCH /api/compression/machines/{id}` | Bật tắt tự merge cho một máy (mặc định tắt). |
 | `GET /api/compression/staged`, `GET /api/compression/staged/{id}/video` | Các bản nén chờ merge; phát một bản để so với bản gốc. |
 | `POST /api/compression/staged/merge`, `/discard` | Thay bản gốc bằng bản nén (không hoàn tác được); hoặc xoá bản nén, giữ bản gốc. |
@@ -97,7 +100,7 @@ Khai báo trong `api/openapi.yaml`. Mọi route dưới `/api/compression/claims
 | `GET /api/compression/worker.ps1` | Như trên, cho Windows (PowerShell 5.1 trở lên; máy chưa có ffmpeg thì script tự tải bản riêng về thư mục của nó) |
 | `POST /api/compression/claims` | Body `{maxVideos?}`. Trả `200 {claimId, heartbeatSeconds, ffmpegArgs, videos: [{id, chapter, lectureTitle, sizeBytes, durationSeconds}]}` hoặc `204` khi hết việc. |
 | `GET /api/compression/claims/{claimId}/videos/{videoId}/source` | Tải bản gốc qua `http.ServeContent`, hỗ trợ `Range` để tải tiếp khi đứt mạng. |
-| `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}]}`. Gia hạn mọi khoá của claim; trả 409 khi claim không còn giữ video nào. Phase 4 dùng phần tiến độ để hiện trên trang Nén. |
+| `POST /api/compression/claims/{claimId}/heartbeat` | Body `{videos: [{id, state: downloading/encoding/uploading, encodedSeconds}], load?: {cpuPercent, encodePercent?, celsius?, thermalState?}}`. Gia hạn mọi khoá của claim; trả 409 khi claim không còn giữ video nào. Phase 4 dùng phần tiến độ để hiện trên trang Nén. |
 | `PUT /api/compression/claims/{claimId}/videos/{videoId}/result` | Body là file mp4, header `X-Content-SHA256`. Server ghi ra file tạm, kiểm tra, rồi trả `{outcome: compressed/notWorthIt/failed, reason}` và bỏ khoá. Gửi theo từng phần 48 MB (header `X-Upload-Offset`, `X-Upload-Length`; phần chưa cuối trả 202) vì Cloudflare chỉ nhận tối đa 100 MB mỗi request. Gửi lại phần cuối thì nhận lại đúng kết quả cũ. Sai hash trả 400 và giữ khoá để gửi lại. Khoá đã mất trả 409. |
 | `POST /api/compression/claims/{claimId}/videos/{videoId}/failure` | Máy nén báo nén lỗi. Video được trả về hàng chờ. |
 | `DELETE /api/compression/claims/{claimId}` | Trả lại các video chưa làm, khi bấm Ctrl+C. |
@@ -135,12 +138,14 @@ Bỏ cách so một khung hình (`-frames:v 1`) vì ffmpeg đôi khi thoát trư
 Chạy bằng:
 
 ```sh
-curl -fsS http://homeserver:8765/api/compression/worker.sh | bash -s -- --token <TOKEN>
+curl -fsS http://homeserver:8765/join | bash
 ```
+
+Windows: `irm http://homeserver:8765/join | iex`. Script nhỏ này xin kết nối và chờ duyệt, được duyệt mới tải `worker.sh` hoặc `worker.ps1` về chạy, truyền token phiên qua biến môi trường `UDEMY_STUDIO_WORKER_TOKEN`.
 
 App chỉ nhận `localhost`, địa chỉ IP và các tên trong `UDEMY_STUDIO_PUBLIC_HOST` (server hiện có `homeserver`); tên khác bị trả 403.
 
-Script xin kết nối, chờ duyệt trên web, rồi làm liên tục cho tới khi hết việc hoặc bị Ctrl+C:
+Được duyệt rồi, script làm liên tục cho tới khi hết việc hoặc bị Ctrl+C:
 
 ```
 lặp:
@@ -156,7 +161,8 @@ hết việc: chờ 60 giây rồi hỏi lại (--once: thoát luôn)
 - Server điền sẵn địa chỉ (lấy từ header `Host` của request tải script) và tag image (`sha-<7 ký tự commit>` của bản đang chạy, hoặc `latest` với bản build local).
 - Dùng `ffmpeg` có sẵn trên máy nếu nó có `libx265`. Nếu không thì tự tải bản ffmpeg đã ghim phiên bản và SHA-256 về thư mục làm việc, chỉ script dùng. Không tải được thì dùng `docker run --rm --entrypoint ffmpeg ghcr.io/vukiman1/udemy-studio:<tag>`, mount thư mục làm việc vào cùng đường dẫn. Tuỳ chọn `--docker` để luôn dùng Docker.
 - Thư mục làm việc là `~/.cache/udemy-studio-worker/` (`--work-dir` để đổi), và mỗi video được xoá ngay sau khi gửi trả.
-- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng gần hết các nhân (đo trên Mac mini: khoảng 7,8 nhân bận trong lúc nén), nên bỏ tuỳ chọn `--parallel`. Nén chạy dưới `nice -n 10`. Riêng Windows chạy ở mức ưu tiên thường và tắt tiết kiệm điện cho ffmpeg, vì mức ưu tiên thấp có thể khiến Windows chỉ dùng các nhân tiết kiệm điện. Trên Windows, nếu đo thấy một lần nén dùng dưới 60% CPU (máy nhiều nhân), script nén hai video cùng lúc, vẫn với tham số ffmpeg của server.
+- Trong lúc nén một video, script tải sẵn video tiếp theo. Mỗi lúc chỉ nén một video vì x265 đã dùng gần hết các nhân (đo trên Mac mini: khoảng 7,8 nhân bận trong lúc nén), nên bỏ tuỳ chọn `--parallel`. Nén chạy dưới `nice -n 10`. Riêng Windows chạy ở mức ưu tiên thường và tắt tiết kiệm điện cho ffmpeg, vì mức ưu tiên thấp có thể khiến Windows chỉ dùng các nhân tiết kiệm điện. Trên Windows, nếu cả máy bận dưới 60% CPU trong lúc nén một video, script nén hai video cùng lúc, vẫn với tham số ffmpeg của server; các ứng dụng khác chiếm từ 40% CPU thì quay về một video.
+- Heartbeat kèm mức CPU và nhiệt độ. Nhiệt độ lấy được không cần quyền admin: Linux đọc `/sys/class/hwmon`, Mac Apple Silicon đọc cảm biến qua `osascript` (không được thì gửi mức `normal/warm/hot/veryHot`). Windows không có.
 - Tải bị đứt thì tải tiếp bằng `curl -C -`, tối đa 5 lần. Gửi kết quả bị server báo sai hash hoặc mất mạng thì gửi lại, tối đa 3 lần.
 - Một tiến trình chạy nền gửi heartbeat 30 giây một lần, kèm tiến độ đọc từ `ffmpeg -progress`.
 - Trên macOS, script chạy dưới `caffeinate -i` để máy không ngủ giữa chừng.
@@ -177,8 +183,9 @@ Mục **"Machines"** nằm trong hộp thoại Compress. Đã có: thêm máy, m
 - Xoá máy không xoá các bản đang chờ của nó.
 - Ổ đĩa chỉ nhẹ đi sau khi merge.
 
-- Add a machine hoặc Connect hiện lệnh ở 3.5 kèm đồng hồ đếm ngược và nút sao chép. Lệnh chỉ hiện một lần.
-- Máy xin kết nối hiện trong mục Machines và trên một thẻ nổi ở mọi trang, kèm tên máy tính, hệ điều hành và số nhân.
+- Connect a machine hiện hai lệnh cố định ở 3.5 kèm nút sao chép, và công tắc New machines can ask.
+- Máy xin kết nối hiện trong mục Machines và trên một thẻ nổi ở mọi trang, kèm cấu hình và mức CPU đang bận. Tên máy sửa ngay trên thẻ; máy cũ thì điền sẵn tên cũ.
+- Trang của máy hiện cấu hình, và trong lúc nén thì hiện CPU (cả máy, phần nén, ứng dụng khác) cùng nhiệt độ.
 - Danh sách máy: tên, lần cuối liên lạc, video đang làm, tốc độ, số video đã xong.
 - Công tắc bật hoặc tắt "chờ duyệt", và danh sách video đang chờ duyệt.
 - Trên tiến độ của từng khoá học, video đang nén ở máy khác có nhãn tên máy.

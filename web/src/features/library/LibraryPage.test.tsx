@@ -126,7 +126,8 @@ describe('LibraryPage with a dialog in the address', () => {
         Response.json([
           { courseId: 'c1', translation: { missingLectures: 0 }, compression: { run } },
         ]),
-      '/api/compression/machines': () => Response.json({ machines: [machine] }),
+      '/api/compression/machines': () =>
+        Response.json({ machines: [machine], requests: [], acceptsRequests: true }),
       '/api/compression/staged': () => Response.json({ videos: [] }),
     })
   }
