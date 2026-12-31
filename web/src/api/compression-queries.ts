@@ -2,12 +2,11 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { apiClient } from './client'
 import { ApiRequestError, QUERY_KEYS } from './queries'
 import type {
-  CompressionMachine,
   CompressionMachineEvent,
   CompressionMachines,
   CompressionPlan,
+  CompressionRequestAnswer,
   CompressionRun,
-  CompressionSetupCommand,
   CompressionStagedResult,
   CompressionStagedVideo,
 } from './types'
@@ -75,15 +74,6 @@ export function useCompressionMachines(): UseQueryResult<CompressionMachines> {
   })
 }
 
-export async function addMachine(name: string): Promise<CompressionMachine> {
-  const { data, error, response } = await apiClient.POST('/api/compression/machines', {
-    body: { name },
-  })
-  if (data === undefined)
-    throw new ApiRequestError(`add machine ${name}`, response.status, error.detail)
-  return data
-}
-
 export async function setMergesAutomatically(
   machineId: string,
   mergesAutomatically: boolean,
@@ -102,22 +92,20 @@ export async function removeMachine(machineId: string): Promise<void> {
   if (!response.ok) throw new ApiRequestError('remove the machine', response.status, error?.detail)
 }
 
-export async function createMachineCommand(machineId: string): Promise<CompressionSetupCommand> {
-  const { data, error, response } = await apiClient.POST(
-    '/api/compression/machines/{machineId}/command',
-    { params: { path: { machineId } } },
-  )
-  if (data === undefined) throw new ApiRequestError('make a command', response.status, error.detail)
-  return data
+export async function setAcceptsRequests(acceptsRequests: boolean): Promise<void> {
+  const { error, response } = await apiClient.PUT('/api/compression/requests', {
+    body: { acceptsRequests },
+  })
+  if (!response.ok) throw new ApiRequestError('change who may ask', response.status, error?.detail)
 }
 
 export async function answerConnectionRequest(
   requestId: string,
-  isApproved: boolean,
+  answer: CompressionRequestAnswer,
 ): Promise<void> {
   const { error, response } = await apiClient.POST('/api/compression/requests/{requestId}', {
     params: { path: { requestId } },
-    body: { isApproved },
+    body: answer,
   })
   if (!response.ok) throw new ApiRequestError('answer the machine', response.status, error?.detail)
 }

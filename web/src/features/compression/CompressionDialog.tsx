@@ -10,8 +10,9 @@ import { Button, ButtonVariant } from '../../ui/Button'
 import { CompressionPlanSummary } from './CompressionPlanSummary'
 import { CompressionProgress } from './CompressionProgress'
 import { CompressionResult } from './CompressionResult'
+import { ConnectMachine } from './ConnectMachine'
 import { MachineDetail } from './MachineDetail'
-import { Machines, type OpenMachine } from './Machines'
+import { Machines } from './Machines'
 
 interface CompressionDialogProps {
   readonly courseId: string
@@ -28,11 +29,9 @@ export function CompressionDialog({
 }: CompressionDialogProps): ReactElement {
   const queryClient = useQueryClient()
   const [machineName, setMachineName] = useDialogView()
-  // Only the name goes in the address: the token is a secret.
-  const [opened, setOpened] = useState<OpenMachine>()
-  const openMachine = (machine: OpenMachine): void => {
-    setOpened(machine)
-    setMachineName(machine.name)
+  const [isConnecting, setIsConnecting] = useState(false)
+  const connect = (): void => {
+    setIsConnecting(true)
   }
   const refresh = (): Promise<void> =>
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.courseTools })
@@ -58,16 +57,23 @@ export function CompressionDialog({
       {machineName !== undefined && (
         <MachineDetail
           key={machineName}
-          open={opened?.name === machineName ? opened : { name: machineName }}
+          name={machineName}
           onBack={() => {
-            setOpened(undefined)
             setMachineName(undefined)
           }}
           onClose={onClose}
         />
       )}
+      {isConnecting && (
+        <ConnectMachine
+          onBack={() => {
+            setIsConnecting(false)
+          }}
+          onClose={onClose}
+        />
+      )}
       {/* Kept while a machine is open, so the chapters chosen are still there afterwards. */}
-      <div hidden={machineName !== undefined}>
+      <div hidden={machineName !== undefined || isConnecting}>
         <DialogHeader
           title={isRunning ? 'Compressing videos' : 'Compress videos'}
           detail={title}
@@ -77,7 +83,7 @@ export function CompressionDialog({
           <>
             <DialogBody>
               <CompressionProgress run={run} />
-              <Machines run={run} onOpen={openMachine} />
+              <Machines run={run} onOpen={setMachineName} onConnect={connect} />
               {errorNote}
             </DialogBody>
             <DialogFooter>
@@ -97,7 +103,8 @@ export function CompressionDialog({
         ) : (
           <CompressionPlanSummary
             courseId={courseId}
-            onOpenMachine={openMachine}
+            onOpenMachine={setMachineName}
+            onConnectMachine={connect}
             isStarting={start.isPending}
             onStart={(chapters) => {
               start.mutate(chapters)

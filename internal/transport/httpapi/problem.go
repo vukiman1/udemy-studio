@@ -26,6 +26,14 @@ func unauthorized(err error) gen.UnauthorizedApplicationProblemPlusJSONResponse 
 	return gen.UnauthorizedApplicationProblemPlusJSONResponse(problem(http.StatusUnauthorized, err.Error()))
 }
 
+func forbidden(err error) gen.ForbiddenApplicationProblemPlusJSONResponse {
+	return gen.ForbiddenApplicationProblemPlusJSONResponse(problem(http.StatusForbidden, err.Error()))
+}
+
+func tooManyRequests(err error) gen.TooManyRequestsApplicationProblemPlusJSONResponse {
+	return gen.TooManyRequestsApplicationProblemPlusJSONResponse(problem(http.StatusTooManyRequests, err.Error()))
+}
+
 func notFound(detail string) gen.NotFoundApplicationProblemPlusJSONResponse {
 	return gen.NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, detail))
 }

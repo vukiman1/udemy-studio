@@ -1,29 +1,32 @@
 package transcode
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 )
 
 const (
-	CommandLifetime   = 10 * time.Minute
-	requestLifetime   = 30 * time.Second
-	sessionLifetime   = 30 * time.Minute
-	maxHostTextLength = 64
+	requestLifetime       = 10 * time.Minute
+	requestSilence        = 30 * time.Second
+	sessionLifetime       = 30 * time.Minute
+	maxHostTextLength     = 64
+	maxWaitingRequests    = 3
+	maxRequestsPerAddress = 10
+	maxRecentRequests     = 60
 )
 
-var ErrRequestGone = errors.New("the machine is no longer waiting; run a new command on it")
-
-type CommandState string
-
-const (
-	CommandUnused  CommandState = "unused"
-	CommandExpired CommandState = "expired"
+var (
+	ErrRequestGone     = errors.New("the machine is no longer waiting; run the command on it again")
+	ErrRequestsOff     = errors.New("new machines are turned off in Studio")
+	ErrTooManyRequests = errors.New("too many machines are waiting; try again in a few minutes")
 )
 
 type ConnectionState string
@@ -35,104 +38,181 @@ const (
 )
 
 type MachineHost struct {
-	Name  string
-	OS    string
-	Cores int
+	Name        string
+	OS          string
+	CPU         string
+	Cores       int
+	MemoryBytes int64
+}
+
+type HostUse struct {
+	CPUPercent      *float64
+	FreeMemoryBytes *int64
 }
 
 type ConnectionRequest struct {
 	ID          string
 	Host        MachineHost
+	Use         HostUse
 	RequestedAt time.Time
+	KnownAs     string
 }
 
 type connection struct {
-	tokenHash  string
+	request    ConnectionRequest
 	expiresAt  time.Time
-	request    *ConnectionRequest
 	isRejected bool
 }
 
 func (attempt *connection) isWaiting(now time.Time) bool {
-	return attempt.request != nil && !attempt.isRejected && now.Before(attempt.expiresAt)
+	return !attempt.isRejected && now.Before(attempt.expiresAt)
 }
 
-func (attempt *connection) shown(now time.Time) (CommandState, *ConnectionRequest) {
-	switch {
-	case attempt.isWaiting(now):
-		request := *attempt.request
-		return "", &request
-	case attempt.request != nil:
-		return "", nil
-	case now.Before(attempt.expiresAt):
-		return CommandUnused, nil
-	default:
-		return CommandExpired, nil
+func (attempt *connection) heardFrom(now time.Time) {
+	attempt.expiresAt = now.Add(requestSilence)
+	if deadline := attempt.request.RequestedAt.Add(requestLifetime); attempt.expiresAt.After(deadline) {
+		attempt.expiresAt = deadline
 	}
 }
 
-func (service *Service) NewCommand(ctx context.Context, id string) (string, error) {
-	if _, err := service.machine(ctx, id); err != nil {
-		return "", err
-	}
-	token := rand.Text()
+func (service *Service) AcceptsRequests(ctx context.Context) (bool, error) {
+	return service.deps.Machines.AcceptsRequests(ctx)
+}
+
+func (service *Service) SetAcceptsRequests(ctx context.Context, accepts bool) error {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	service.connections[id] = &connection{tokenHash: tokenHash(token), expiresAt: service.now().Add(CommandLifetime)}
-	return token, nil
+	if err := service.deps.Machines.SetAcceptsRequests(ctx, accepts); err != nil {
+		return err
+	}
+	if !accepts {
+		clear(service.connections)
+	}
+	return nil
 }
 
-func (service *Service) RequestConnection(ctx context.Context, setupToken string, host MachineHost) (Machine, string, error) {
+func (service *Service) Requests(ctx context.Context) ([]ConnectionRequest, error) {
+	machines, err := service.deps.Machines.List(ctx)
+	if err != nil {
+		return nil, err
+	}
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	now := service.now()
-	id, attempt := service.connectionByToken(setupToken)
-	if attempt == nil || attempt.request != nil || !now.Before(attempt.expiresAt) {
-		return Machine{}, "", ErrBadToken
+	var waiting []ConnectionRequest
+	for _, attempt := range service.connections {
+		if attempt.isWaiting(now) {
+			request := attempt.request
+			request.KnownAs = knownAs(machines, request.Host)
+			waiting = append(waiting, request)
+		}
 	}
-	machine, err := service.machine(ctx, id)
-	if err != nil {
-		return Machine{}, "", err
-	}
-	token := rand.Text()
-	attempt.tokenHash = tokenHash(token)
-	attempt.expiresAt = now.Add(requestLifetime)
-	attempt.request = &ConnectionRequest{
-		ID: rand.Text(), RequestedAt: now,
-		Host: MachineHost{Name: hostText(host.Name), OS: hostText(host.OS), Cores: max(0, host.Cores)},
-	}
-	service.deps.Logger.Info("a machine asks to be let in", "machine", machine.Name, "host", attempt.request.Host.Name)
-	return machine, token, nil
+	slices.SortFunc(waiting, func(a, b ConnectionRequest) int {
+		return cmp.Or(a.RequestedAt.Compare(b.RequestedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return waiting, nil
 }
 
-func (service *Service) ConnectionState(ctx context.Context, token string) (ConnectionState, error) {
-	if state, found := service.requestState(token); found {
-		return state, nil
+func knownAs(machines []Machine, host MachineHost) string {
+	var known Machine
+	for _, machine := range machines {
+		if isSameComputer(machine, host) && (known.Name == "" || machine.LastSeen.After(known.LastSeen)) {
+			known = machine
+		}
 	}
-	if _, err := service.Authenticate(ctx, token); err != nil {
+	return known.Name
+}
+
+func isSameComputer(machine Machine, host MachineHost) bool {
+	if machine.Host.Name == "" {
+		return strings.EqualFold(machine.Name, host.Name)
+	}
+	return strings.EqualFold(machine.Host.Name, host.Name) && machine.Host.CPU == host.CPU && machine.Host.Cores == host.Cores
+}
+
+func (service *Service) RequestConnection(ctx context.Context, host MachineHost, use HostUse, address string) (string, error) {
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	accepts, err := service.AcceptsRequests(ctx)
+	if err != nil {
 		return "", err
 	}
-	return ConnectionApproved, nil
+	if !accepts {
+		return "", ErrRequestsOff
+	}
+	now := service.now()
+	if !service.hasRoomFor(address, now) {
+		return "", ErrTooManyRequests
+	}
+	token := rand.Text()
+	attempt := &connection{request: ConnectionRequest{
+		ID: rand.Text(), RequestedAt: now, Use: use,
+		Host: MachineHost{
+			Name: hostText(host.Name), OS: hostText(host.OS), CPU: hostText(host.CPU),
+			Cores: max(0, host.Cores), MemoryBytes: max(0, host.MemoryBytes),
+		},
+	}}
+	attempt.heardFrom(now)
+	service.connections[tokenHash(token)] = attempt
+	service.askedFrom[address] = append(service.askedFrom[address], now)
+	service.deps.Logger.Info("a machine asks to be let in", "host", attempt.request.Host.Name)
+	return token, nil
+}
+
+func (service *Service) hasRoomFor(address string, now time.Time) bool {
+	maps.DeleteFunc(service.connections, func(_ string, attempt *connection) bool { return !now.Before(attempt.expiresAt) })
+	asked := 0
+	for asking, times := range service.askedFrom {
+		recent := slices.DeleteFunc(times, func(at time.Time) bool { return now.Sub(at) >= requestLifetime })
+		if len(recent) == 0 {
+			delete(service.askedFrom, asking)
+		} else {
+			service.askedFrom[asking] = recent
+			asked += len(recent)
+		}
+	}
+	waiting := 0
+	for _, attempt := range service.connections {
+		if attempt.isWaiting(now) {
+			waiting++
+		}
+	}
+	return waiting < maxWaitingRequests && asked < maxRecentRequests && len(service.askedFrom[address]) < maxRequestsPerAddress
+}
+
+func (service *Service) ConnectionState(ctx context.Context, token string) (ConnectionState, string, error) {
+	if state, found := service.requestState(token); found {
+		return state, "", nil
+	}
+	machine, err := service.Authenticate(ctx, token)
+	if err != nil {
+		return "", "", err
+	}
+	return ConnectionApproved, machine.Name, nil
 }
 
 func (service *Service) requestState(token string) (ConnectionState, bool) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	now := service.now()
-	_, attempt := service.connectionByToken(token)
-	if attempt == nil || attempt.request == nil || !now.Before(attempt.expiresAt) {
+	attempt, ok := service.connections[tokenHash(token)]
+	if !ok || !now.Before(attempt.expiresAt) {
 		return "", false
 	}
 	if attempt.isRejected {
 		return ConnectionRejected, true
 	}
-	attempt.expiresAt = now.Add(requestLifetime)
+	attempt.heardFrom(now)
 	return ConnectionWaiting, true
 }
 
-func (service *Service) ApproveRequest(ctx context.Context, requestID string) error {
+func (service *Service) ApproveRequest(ctx context.Context, requestID, name string) error {
+	name, err := machineName(name)
+	if err != nil {
+		return err
+	}
 	now := service.now()
-	before, err := service.startSession(ctx, requestID, now)
+	before, err := service.startSession(ctx, requestID, name, now)
 	if err != nil {
 		return err
 	}
@@ -146,52 +226,68 @@ func (service *Service) ApproveRequest(ctx context.Context, requestID string) er
 	return nil
 }
 
-func (service *Service) startSession(ctx context.Context, requestID string, now time.Time) (Machine, error) {
+func (service *Service) startSession(ctx context.Context, requestID, name string, now time.Time) (Machine, error) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	id, attempt := service.waitingRequest(requestID, now)
+	hash, attempt := service.waitingRequest(requestID, now)
 	if attempt == nil {
 		return Machine{}, ErrRequestGone
 	}
-	machine, err := service.machine(ctx, id)
+	machine, err := service.findOrAddMachine(ctx, name)
 	if err != nil {
 		return Machine{}, err
 	}
-	started, err := service.deps.Machines.StartSession(ctx, id, attempt.tokenHash, now)
+	started, err := service.deps.Machines.StartSession(ctx, machine.ID, hash, attempt.request.Host, now)
 	if err != nil {
 		return Machine{}, err
 	}
 	if !started {
-		return Machine{}, fmt.Errorf("%w: %s", ErrMachineNotFound, id)
+		return Machine{}, fmt.Errorf("%w: %s", ErrMachineNotFound, machine.ID)
 	}
-	delete(service.connections, id)
+	delete(service.connections, hash)
+	return machine, nil
+}
+
+func (service *Service) findOrAddMachine(ctx context.Context, name string) (Machine, error) {
+	if _, err := service.deps.Machines.Add(ctx, rand.Text(), name); err != nil {
+		return Machine{}, err
+	}
+	machine, found, err := service.deps.Machines.FindByName(ctx, name)
+	if err != nil {
+		return Machine{}, err
+	}
+	if !found {
+		return Machine{}, fmt.Errorf("%w: %s", ErrMachineNotFound, name)
+	}
 	return machine, nil
 }
 
 func (service *Service) RejectRequest(ctx context.Context, requestID string) error {
 	now := service.now()
-	id, err := service.markRejected(requestID, now)
+	host, err := service.markRejected(requestID, now)
 	if err != nil {
 		return err
 	}
-	machine, err := service.machine(ctx, id)
+	machines, err := service.deps.Machines.List(ctx)
 	if err != nil {
 		return err
 	}
-	service.recordEvent(ctx, MachineEvent{Worker: machine.Name, At: now, Kind: MachineRejected})
+	if name := knownAs(machines, host); name != "" {
+		service.recordEvent(ctx, MachineEvent{Worker: name, At: now, Kind: MachineRejected})
+	}
 	return nil
 }
 
-func (service *Service) markRejected(requestID string, now time.Time) (string, error) {
+func (service *Service) markRejected(requestID string, now time.Time) (MachineHost, error) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	id, attempt := service.waitingRequest(requestID, now)
+	_, attempt := service.waitingRequest(requestID, now)
 	if attempt == nil {
-		return "", ErrRequestGone
+		return MachineHost{}, ErrRequestGone
 	}
 	attempt.isRejected = true
-	attempt.expiresAt = now.Add(requestLifetime)
-	return id, nil
+	attempt.expiresAt = now.Add(requestSilence)
+	return attempt.request.Host, nil
 }
 
 func (service *Service) EndSession(ctx context.Context, token string) error {
@@ -215,12 +311,10 @@ func (service *Service) EndSession(ctx context.Context, token string) error {
 func (service *Service) withdrawRequest(token string) bool {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	id, attempt := service.connectionByToken(token)
-	if attempt == nil || attempt.request == nil {
-		return false
-	}
-	delete(service.connections, id)
-	return true
+	hash := tokenHash(token)
+	_, ok := service.connections[hash]
+	delete(service.connections, hash)
+	return ok
 }
 
 func (service *Service) Authenticate(ctx context.Context, token string) (Machine, error) {
@@ -237,20 +331,10 @@ func (service *Service) Authenticate(ctx context.Context, token string) (Machine
 	return machine, nil
 }
 
-func (service *Service) connectionByToken(token string) (string, *connection) {
-	hash := tokenHash(token)
-	for id, attempt := range service.connections {
-		if attempt.tokenHash == hash {
-			return id, attempt
-		}
-	}
-	return "", nil
-}
-
 func (service *Service) waitingRequest(requestID string, now time.Time) (string, *connection) {
-	for id, attempt := range service.connections {
+	for hash, attempt := range service.connections {
 		if attempt.isWaiting(now) && attempt.request.ID == requestID {
-			return id, attempt
+			return hash, attempt
 		}
 	}
 	return "", nil

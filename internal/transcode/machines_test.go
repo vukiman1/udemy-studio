@@ -17,6 +17,7 @@ type fakeMachines struct {
 	mutex    sync.Mutex
 	machines []Machine
 	hashes   map[string]string
+	isClosed bool
 }
 
 func newFakeMachines() *fakeMachines { return &fakeMachines{hashes: map[string]string{}} }
@@ -59,13 +60,14 @@ func (store *fakeMachines) FindByToken(_ context.Context, hash string) (Machine,
 	return store.find(func(machine Machine) bool { return store.hashes[machine.ID] == hash })
 }
 
-func (store *fakeMachines) StartSession(_ context.Context, id, hash string, at time.Time) (bool, error) {
+func (store *fakeMachines) StartSession(_ context.Context, id, hash string, host MachineHost, at time.Time) (bool, error) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	for position := range store.machines {
 		if store.machines[position].ID == id {
 			store.machines[position].HasSession = true
 			store.machines[position].LastSeen = at
+			store.machines[position].Host = host
 			store.hashes[id] = hash
 			return true, nil
 		}
@@ -108,6 +110,19 @@ func (store *fakeMachines) See(_ context.Context, name string, at time.Time) err
 	return nil
 }
 
+func (store *fakeMachines) AcceptsRequests(context.Context) (bool, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	return !store.isClosed, nil
+}
+
+func (store *fakeMachines) SetAcceptsRequests(_ context.Context, accepts bool) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.isClosed = !accepts
+	return nil
+}
+
 func (store *fakeMachines) Delete(_ context.Context, id string) error {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
@@ -129,10 +144,14 @@ func TestAMachineIsListedWithWhatItIsEncodingUntilItsResultIsIn(t *testing.T) {
 	claimed := claim(t, service, 0)
 	video := claimed.Videos[0]
 	progress := []VideoProgress{{LectureID: video.LectureID, State: VideoEncoding, Encoded: 20 * time.Second}}
-	if err := service.Heartbeat(t.Context(), claimed.ID, progress); err != nil {
+	load := &MachineLoad{CPUPercent: 85, Thermal: ThermalWarm}
+	if err := service.Heartbeat(t.Context(), claimed.ID, progress, load); err != nil {
 		t.Fatalf("Heartbeat: %v", err)
 	}
 	status := onlyMachine(t, service)
+	if status.Load == nil || *status.Load != *load {
+		t.Errorf("load = %+v; want what the machine reported", status.Load)
+	}
 	if status.Name != helper || !status.IsOnline || status.Totals.Videos != 0 || len(status.Videos) != 1 {
 		t.Fatalf("machine = %+v; want it online with one video", status)
 	}
@@ -143,7 +162,7 @@ func TestAMachineIsListedWithWhatItIsEncodingUntilItsResultIsIn(t *testing.T) {
 	service.mutex.Lock()
 	clear(service.claims)
 	service.mutex.Unlock()
-	if err := service.Heartbeat(t.Context(), claimed.ID, progress); err != nil {
+	if err := service.Heartbeat(t.Context(), claimed.ID, progress, nil); err != nil {
 		t.Fatalf("Heartbeat: %v", err)
 	}
 	if rebuilt := onlyMachine(t, service); !slices.Equal(rebuilt.Videos, status.Videos) {
@@ -187,13 +206,11 @@ func TestEachMachineHasASessionOfItsOwn(t *testing.T) {
 	for _, token := range []string{"", "made up"} {
 		wantLockedOut(t, service, token)
 	}
-	for name, want := range map[string]error{"MAC-MINI": ErrMachineExists, "  ": ErrBadMachineName, "Server": ErrBadMachineName, "two\nlines": ErrBadMachineName, strings.Repeat("é", 65): ErrBadMachineName} {
-		if _, err := service.AddMachine(t.Context(), name); !errors.Is(err, want) {
-			t.Errorf("AddMachine(%q) = %v; want %v", name, err, want)
+	requestConnection(t, service)
+	for _, name := range []string{"  ", "Server", "two\nlines", strings.Repeat("é", 65)} {
+		if err := service.ApproveRequest(t.Context(), onlyRequest(t, service).ID, name); !errors.Is(err, ErrBadMachineName) {
+			t.Errorf("ApproveRequest as %q = %v; want ErrBadMachineName", name, err)
 		}
-	}
-	if _, err := service.NewCommand(t.Context(), "gone"); !errors.Is(err, ErrMachineNotFound) {
-		t.Errorf("NewCommand of an unknown machine = %v", err)
 	}
 }
 
@@ -214,7 +231,7 @@ func TestARemovedMachineLosesItsVideosAndTheOthersKeepTheirs(t *testing.T) {
 	if _, err := service.Authenticate(t.Context(), removedToken); !errors.Is(err, ErrBadToken) {
 		t.Errorf("Authenticate of a removed machine = %v; want ErrBadToken", err)
 	}
-	if err := service.Heartbeat(t.Context(), lost.ID, nil); !errors.Is(err, ErrClaimGone) {
+	if err := service.Heartbeat(t.Context(), lost.ID, nil, nil); !errors.Is(err, ErrClaimGone) {
 		t.Errorf("Heartbeat of a removed machine's claim = %v; want ErrClaimGone", err)
 	}
 	if status := onlyMachine(t, service); status.Name != kept.Name || len(status.Videos) != 1 {

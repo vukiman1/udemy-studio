@@ -168,7 +168,7 @@ func (service *Service) leaseFromEnd(ctx context.Context, claimID, workerName st
 }
 
 // Heartbeat keeps a machine's claim on its videos for another lease period and notes how far it is.
-func (service *Service) Heartbeat(ctx context.Context, claimID string, progress []VideoProgress) error {
+func (service *Service) Heartbeat(ctx context.Context, claimID string, progress []VideoProgress, load *MachineLoad) error {
 	now := service.now()
 	held, err := service.deps.Leases.RenewClaim(ctx, claimID, now.Add(leaseDuration), now)
 	if err != nil {
@@ -184,7 +184,7 @@ func (service *Service) Heartbeat(ctx context.Context, claimID string, progress 
 		return nil
 	}
 	service.sawMachine(ctx, leases[0].Worker)
-	service.noteProgress(leases[0].Worker, claimID, leases, progress)
+	service.noteProgress(leases[0].Worker, claimID, leases, progress, load)
 	return nil
 }
 

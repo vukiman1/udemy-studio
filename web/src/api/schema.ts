@@ -756,11 +756,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The machines that may help with compression, and what each is working on */
+        /** The machines that may help with compression, what each is working on, and those waiting to be let in */
         get: operations["listCompressionMachines"];
         put?: never;
-        /** Add a machine; it can help once a command is made for it, run there and approved */
-        post: operations["addCompressionMachine"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -785,7 +784,7 @@ export interface paths {
         patch: operations["updateCompressionMachine"];
         trace?: never;
     };
-    "/api/compression/machines/{machineId}/command": {
+    "/api/compression/requests": {
         parameters: {
             query?: never;
             header?: never;
@@ -793,12 +792,9 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
-        /**
-         * Make the setup token for the command that connects a machine, replacing one not used yet
-         * @description It works once, for 10 minutes, and only asks to be let in. What runs on the machine now carries on until the new run is approved.
-         */
-        post: operations["createCompressionMachineCommand"];
+        /** Choose whether machines may ask to be let in; turning it off drops those waiting */
+        put: operations["setCompressionRequests"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -829,10 +825,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether the machine was let in; a request nobody asks about for 30 seconds is dropped */
+        /** Whether the machine was let in; a request is dropped after 10 minutes, or once nobody asks about it for 30 seconds */
         get: operations["getCompressionSession"];
         put?: never;
-        /** Use up a setup token to ask to be let in */
+        /** Ask to be let in; it opens nothing until approved */
         post: operations["requestCompressionSession"];
         /** End the session at once and give back its videos, as when the machine quits */
         delete: operations["endCompressionSession"];
@@ -918,6 +914,40 @@ export interface paths {
         };
         /** A waiting encode, with Range support, to compare with the original */
         get: operations["getStagedCompressionVideo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The script that asks to be let in and, once approved, runs the one that helps; PowerShell gets one of its own */
+        get: operations["getCompressionJoinScript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page with the command to run on a new machine */
+        get: operations["getCompressionJoinPage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1524,37 +1554,50 @@ export interface components {
             /** @description Videos ffprobe cannot read, such as an unfinished download */
             unreadable: number;
         };
-        CompressionSetupCommand: {
-            token: string;
-            expiresInSeconds: number;
-        };
-        CompressionMachineRequest: {
-            /** @description Unique whatever its case, and kept in the history of each video the machine encodes */
-            name: string;
-        };
+        /** @description A computer as it describes itself */
         CompressionHost: {
-            /** @description The computer's own host name, shown for the learner to recognize it by */
+            /** @description Its own host name */
             name: string;
             os: string;
+            cpu?: string;
             cores: number;
+            /** Format: int64 */
+            memoryBytes?: number;
         };
+        /** @description How busy the computer was when it asked */
+        CompressionHostUse: {
+            /** Format: double */
+            cpuPercent?: number;
+            /** Format: int64 */
+            freeMemoryBytes?: number;
+        };
+        CompressionSessionRequest: components["schemas"]["CompressionHost"] & components["schemas"]["CompressionHostUse"];
         /** @description A computer waiting to be let in */
         CompressionConnectionRequest: {
             id: string;
             host: components["schemas"]["CompressionHost"];
+            use: components["schemas"]["CompressionHostUse"];
+            /** @description The machine that last ran on a computer with this host name */
+            knownAs?: string;
             /** Format: date-time */
             requestedAt: string;
         };
         CompressionRequestAnswer: {
             isApproved: boolean;
+            /** @description Needed to approve. A machine with this name, whatever its case, is used again and its running session ends; otherwise one is added. */
+            name?: string;
+        };
+        CompressionRequestSetting: {
+            acceptsRequests: boolean;
         };
         CompressionSession: {
             token: string;
-            machineName: string;
         };
         CompressionSessionState: {
             /** @enum {string} */
             state: "waiting" | "approved" | "rejected";
+            /** @description The name it was given; only once approved */
+            machineName?: string;
         };
         CompressionMachineChange: {
             mergesAutomatically: boolean;
@@ -1608,6 +1651,9 @@ export interface components {
         };
         CompressionMachines: {
             machines: components["schemas"]["CompressionMachine"][];
+            /** @description The computers waiting to be let in, the first to ask first */
+            requests: components["schemas"]["CompressionConnectionRequest"][];
+            acceptsRequests: boolean;
         };
         CompressionMachine: {
             id: string;
@@ -1621,12 +1667,8 @@ export interface components {
              * @description Absent until it is first let in
              */
             lastSeenAt?: string;
-            /**
-             * @description What became of the command last made for it; absent when there is none or it was used
-             * @enum {string}
-             */
-            command?: "unused" | "expired";
-            request?: components["schemas"]["CompressionConnectionRequest"];
+            host?: components["schemas"]["CompressionHost"];
+            load?: components["schemas"]["CompressionMachineLoad"];
             /** @description Its encodes that replaced their originals, over all courses */
             finished: number;
             /** Format: int64 */
@@ -1635,6 +1677,26 @@ export interface components {
             bytesAfter: number;
             /** @description The videos it holds now */
             videos: components["schemas"]["CompressionMachineVideo"][];
+        };
+        /** @description How busy the machine is while it works */
+        CompressionMachineLoad: {
+            /** Format: double */
+            cpuPercent: number;
+            /**
+             * Format: double
+             * @description The part of the whole CPU its encodes use
+             */
+            encodePercent?: number;
+            /**
+             * Format: double
+             * @description Temperature of the CPU; absent where it cannot be read without administrator rights
+             */
+            celsius?: number;
+            /**
+             * @description What the system says of its heat, where it gives no temperature
+             * @enum {string}
+             */
+            thermalState?: "normal" | "warm" | "hot" | "veryHot";
         };
         CompressionMachineVideo: {
             courseId: string;
@@ -1669,6 +1731,7 @@ export interface components {
         };
         CompressionHeartbeat: {
             videos: components["schemas"]["CompressionVideoProgress"][];
+            load?: components["schemas"]["CompressionMachineLoad"];
         };
         CompressionVideoProgress: {
             id: string;
@@ -2227,6 +2290,24 @@ export interface components {
         };
         /** @description No such course, lecture or attachment */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description It is turned off in the app */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Too many machines wait, or this address asked too often */
+        TooManyRequests: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3653,33 +3734,6 @@ export interface operations {
             503: components["responses"]["CompressionUnavailable"];
         };
     };
-    addCompressionMachine: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CompressionMachineRequest"];
-            };
-        };
-        responses: {
-            /** @description The machine */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CompressionMachine"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            409: components["responses"]["Conflict"];
-            503: components["responses"]["CompressionUnavailable"];
-        };
-    };
     removeCompressionMachine: {
         parameters: {
             query?: never;
@@ -3728,27 +3782,26 @@ export interface operations {
             503: components["responses"]["CompressionUnavailable"];
         };
     };
-    createCompressionMachineCommand: {
+    setCompressionRequests: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                machineId: components["parameters"]["MachineId"];
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionRequestSetting"];
+            };
+        };
         responses: {
-            /** @description The setup token, shown only in this response */
-            201: {
+            /** @description Saved */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["CompressionSetupCommand"];
-                };
+                content?: never;
             };
-            404: components["responses"]["NotFound"];
             503: components["responses"]["CompressionUnavailable"];
         };
     };
@@ -3774,6 +3827,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["CompressionUnavailable"];
         };
@@ -3809,7 +3863,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CompressionHost"];
+                "application/json": components["schemas"]["CompressionSessionRequest"];
             };
         };
         responses: {
@@ -3822,8 +3876,9 @@ export interface operations {
                     "application/json": components["schemas"]["CompressionSession"];
                 };
             };
-            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     endCompressionSession: {
@@ -3968,6 +4023,48 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    getCompressionJoinScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The script, pointed at the address it was fetched from */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getCompressionJoinPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
     getCompressionWorkerScript: {

@@ -50,6 +50,11 @@ type CompressionMachine struct {
 	TokenSha256         sql.NullString
 	LastSeenAt          sql.NullInt64
 	MergesAutomatically int64
+	HostName            string
+	HostOs              string
+	HostCpu             string
+	HostCores           int64
+	HostMemoryBytes     int64
 }
 
 type CompressionQueue struct {
